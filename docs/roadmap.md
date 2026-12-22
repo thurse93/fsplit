@@ -7,8 +7,7 @@ Dieses Dokument hält erledigte Meilensteine, den aktuellen Fokus, bekannte Prob
 ## Aktueller Fokus & Exakter nächster Schritt
 
 * **Aktuelle Phase:** Phase 1 – Spezifikation & Fundament
-* **Nächster Schritt (nächster Chat):** **Tech-Stack, Datenmodell & Sync-/Krypto-Protokoll (`docs/protocol.md`)** festlegen – inklusive Wahl von Backend-/Frontend-Stack, Event-/Datenmodell (mit mehreren Zahlern), WebCrypto-Ableitung, HTTP-Schnittstelle, pragmatischer Teilnehmer-Obergrenze und abgeleiteter maximaler Request-Größe.
-
+* **Nächster Schritt (nächster Chat):** **Schlankes UI-/Screen-Konzept & Interaktionsflüsse (`docs/ui.md`)** festhalten – *inkl. Lebenszyklus-Hinweisen, Undo, Teilen im Offline-Status und Announcement-Banner*.
 ---
 
 ## Meilensteine (v1 – Grundausbau)
@@ -16,7 +15,7 @@ Dieses Dokument hält erledigte Meilensteine, den aktuellen Fokus, bekannte Prob
 ### Phase 1: Spezifikation & Projekt-Setup
 * [x] Arbeitsweise & Snapshot-Workflow definieren (`docs/00_Arbeitsweise.md`, `scripts/snapshot.sh`)
 * [x] Architekturgrundlage & Anti-Goals abnehmen (`docs/architecture.md`)
-* [ ] Tech-Stack, Datenmodell, Krypto & Sync-Protokoll spezifizieren (`docs/protocol.md`)
+* [x] Tech-Stack, Datenmodell, Krypto & Sync-Protokoll spezifizieren (`docs/protocol.md`)
 * [ ] Schlankes UI-/Screen-Konzept & Interaktionsflüsse festhalten (`docs/ui.md`) – *inkl. Lebenszyklus-Hinweisen, Undo, Teilen im Offline-Status und Announcement-Banner*
 * [ ] Projekt-Grundgerüst aufsetzen (Verzeichnisstruktur, Build, Linting, Test-Setup)
 
