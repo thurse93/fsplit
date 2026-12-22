@@ -246,7 +246,9 @@ Ziel ist die minimale Anzahl an Transfers zur vollständigen Begleichung aller S
 
 ## 6. HTTP-API Spezifikation (`/api/v1`)
 
-Alle JSON-Endpunkte erwarten und liefern `Content-Type: application/json; charset=utf-8`.
+* **Format:** Alle JSON-Endpunkte erwarten und liefern `Content-Type: application/json; charset=utf-8`.
+* **Same-Origin-only:** Die API ist ausschließlich für den vom selben Origin ausgelieferten Client bestimmt. Der Server setzt bewusst keine CORS-Header (`Access-Control-Allow-Origin`).
+* **Security-Header:** Für ausgelieferte App-Antworten setzt der Server restriktive Sicherheits-Header, insbesondere eine `Content-Security-Policy` mit `connect-src 'self'` und `frame-ancestors 'none'`.
 
 ### 6.1 Authentifizierung & Anti-Enumeration
 Alle Gruppen-Endpunkte erfordern den Header:
@@ -413,21 +415,30 @@ Die vier Zustände aus `docs/architecture.md` werden clientseitig wie folgt gest
 * **`appState`** (Key: `key`): Lokale App-Einstellungen (`locale`, `dismissedAnnouncementId`)
 
 ### 8.3 Einmaliger Link-Export/-Import (Gerätewechsel)
-Für den Transfer der lokalen Gruppenliste auf ein anderes Gerät definiert der Client ein schlankes, versioniertes JSON-Format (Export als Datei oder Zwischenablage):
+
+Für den Transfer der lokalen Gruppenliste auf ein anderes Gerät definiert der Client ein schlankes, versioniertes JSON-Format (Export als Datei, QR Code oder Zwischenablage):
+
 ```json
 {
   "format": "fsplit-links",
   "version": 1,
+  "origin": "https://split.example.org",
   "exportedAt": "2026-08-10T12:00:00Z",
   "groups": [
     {
       "name": "Urlaub Italien 2026",
-      "url": "https://split.example.org/#v1.<43-zeichen-secret>"
+      "v": 1,
+      "secret": "<43-zeichen-base64url-secret>"
     }
   ]
 }
 ```
-Beim Import validiert der Client das Format, extrahiert die `#v1.<secret>`-Fragmente (unabhängig vom Hostnamen) und fügt nur noch nicht lokal vorhandene Gruppen hinzu.
+
+* **Instanzbindung (`origin`):** Der Origin der Instanz (`window.location.origin`, ohne Pfad oder abschließenden Slash) steht einmalig auf oberster Ebene.
+* **Strikte Validierung beim Import:**
+1. Der Client prüft Schema und Version (`format === "fsplit-links"`, `version === 1`, gültiges `groups`-Array) sowie jeden Eintrag (`v === 1` und syntaktisch gültiges 43-Zeichen-Base64URL-`secret`). Korrupte Dateien werden vollständig abgelehnt.
+2. Der Client prüft `origin === window.location.origin`. Weicht der Origin ab, wird der gesamte Import mit einer klaren Fehlermeldung abgelehnt.
+3. Für jeden gültigen Eintrag wird die `groupId` abgeleitet; bereits lokal vorhandene Gruppen werden übersprungen, neue Gruppen lokal ergänzt und anschließend regulär synchronisiert.
 
 ---
 
@@ -435,11 +446,11 @@ Beim Import validiert der Client das Format, extrahiert die `#v1.<secret>`-Fragm
 
 Alle Konfigurationswerte werden über Umgebungsvariablen gesteuert. Für Werte mit `*_FILE`-Unterstützung liest der Server alternativ den Inhalt der angegebenen Datei (getrimmt); sind beide gesetzt, startet der Server mit einem Konfigurationsfehler.
 
-| Variable | Standardwert | Beschreibung |
-| :--- | :--- | :--- |
-| `FSPLIT_LISTEN_ADDR` | `:8080` | Bind-Adresse und Port des HTTP-Servers |
-| `FSPLIT_DB_PATH` | `./data/fsplit.db` | Pfad zur SQLite-Datenbankdatei (Verzeichnis wird bei Bedarf angelegt) |
-| `FSPLIT_GROUP_TTL_DAYS` | `365` | Tage ohne Schreibaktivität bis zur automatischen Gruppenlöschung (`0` = deaktiviert) |
-| `FSPLIT_ANNOUNCEMENT` | *(leer)* | Optionaler Text für das Betreiber-Banner (unterstützt sichere Basis-Formatierung) |
-| `FSPLIT_ANNOUNCEMENT_FILE` | *(leer)* | Pfad zu einer Datei mit dem Ankündigungstext (Alternative zu `FSPLIT_ANNOUNCEMENT`) |
-| `FSPLIT_LOG_LEVEL` | `info` | Log-Level (`debug`, `info`, `warn`, `error`); sensible Header/Fragmente werden niemals geloggt |
+| Variable                   | Standardwert       | Beschreibung                                                                                   |
+|:---------------------------|:-------------------|:-----------------------------------------------------------------------------------------------|
+| `FSPLIT_LISTEN_ADDR`       | `:8080`            | Bind-Adresse und Port des HTTP-Servers                                                         |
+| `FSPLIT_DB_PATH`           | `./data/fsplit.db` | Pfad zur SQLite-Datenbankdatei (Verzeichnis wird bei Bedarf angelegt)                          |
+| `FSPLIT_GROUP_TTL_DAYS`    | `365`              | Tage ohne Schreibaktivität bis zur automatischen Gruppenlöschung (`0` = deaktiviert)           |
+| `FSPLIT_ANNOUNCEMENT`      | *(leer)*           | Optionaler Text für das Betreiber-Banner (unterstützt sichere Basis-Formatierung)              |
+| `FSPLIT_ANNOUNCEMENT_FILE` | *(leer)*           | Pfad zu einer Datei mit dem Ankündigungstext (Alternative zu `FSPLIT_ANNOUNCEMENT`)            |
+| `FSPLIT_LOG_LEVEL`         | `info`             | Log-Level (`debug`, `info`, `warn`, `error`); sensible Header/Fragmente werden niemals geloggt |

@@ -46,6 +46,7 @@ Ein geteilter Link dient gleichzeitig als Einladung und kryptografischer Schlüs
   * strikte technische Größenbegrenzungen pro einzelner Anfrage/Übertragung (abgeleitet aus dem Datenmodell und der Teilnehmer-Obergrenze),
   * vorgelagertes Rate-Limiting in der Betriebsinfrastruktur (z. B. am Reverse Proxy).
 * **Schutz vor Script-Injection (XSS):** Da geheime Gruppenschlüssel im Browser gespeichert werden, dürfen keinerlei externe oder konfigurierte Texte (insbesondere Betreiber-Ankündigungen oder Nutzereingaben) als ausführbares HTML interpretiert werden.
+* **Strikte Single-Origin-Bindung:** Jede Instanz bildet mit dem von ihr ausgelieferten Client eine geschlossene Einheit. Der Client kommuniziert ausschließlich mit dem eigenen Origin (kein Cross-Origin-Zugriff auf fremde Instanzen); der Server härtet dies zusätzlich über restriktive Sicherheits-Header ab, sodass im Browser gespeicherte Geheimnisse nicht an fremde Server abfließen können.
 
 ---
 
@@ -114,6 +115,7 @@ Ein geteilter Link dient gleichzeitig als Einladung und kryptografischer Schlüs
 * **Kein Papierkorb und kein vollständiges Änderungsprotokoll** (nur direktes Rückgängig nach Bearbeiten/Löschen).
 * **Kein serverseitiges „Gruppe für alle löschen“.**
 * **Kein separates Desktop-Layout.**
+* **Kein instanzübergreifender Client und keine Föderation** (auch Domain-Umzüge bestehender Instanzen sind kein Anwendungsfall der App).
 
 ### 8.2 Bewusst nicht im Grundausbau (v1 – architektonisch offen gehalten)
 
