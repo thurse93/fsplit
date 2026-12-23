@@ -7,6 +7,7 @@ Dieses Dokument hält erledigte Meilensteine, den aktuellen Fokus, bekannte Prob
 ## Aktueller Fokus & Exakter nächster Schritt
 
 * **Aktuelle Phase:** Phase 3 – Client-Kernlogik (UI-unabhängig & voll testbar)
+* **Aktive Notebook-Quellen:** `snapshots/docs.md` + `snapshots/web_core.md`
 * [ ] Lokaler Speicher, Offline-Outbox & Sync-Engine inkl. der vier Gruppen-Lebenszyklus-Zustände
 
 ---
