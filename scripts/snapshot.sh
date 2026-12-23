@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Immer vom Repo-Root aus ausführen, egal aus welchem Unterordner das Skript gestartet wird
+# Always run from the repo root, regardless of the subdirectory the script is invoked from.
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
 OUTPUT_FILE="repo_snapshot.md"
 
-# Hinweis bei uncommitteten Änderungen (gemäß Definition of Done erst nach Commit snapshotten)
+# Warn about uncommitted changes (per Definition of Done, only snapshot after committing).
 if [[ -n "$(git status --porcelain)" ]]; then
   echo "⚠️  Hinweis: Es gibt noch uncommittete Änderungen im Repository."
-  echo "    Gemäß docs/00_Arbeitsweise.md sollte der Snapshot erst nach Test & Commit erstellt werden."
+  echo "    Gemäß docs/ARBEITSWEISE.md sollte der Snapshot erst nach Test & Commit erstellt werden."
   echo ""
 fi
 
-# Ausgeschlossene Muster (zusätzlich zu .gitignore und Repomix-Defaults):
-# - docs/** wird bewusst MITGENOMMEN (1-Datei-Modell: Specs, Arbeitsweise, Roadmap + Code zusammen)
-# - repo_snapshot.md: verhindert Selbst-Einbindung beim nächsten Lauf
-# - Lockfiles, lokale Datenbanken, Build-Artefakte und Secrets
+# Excluded patterns (in addition to .gitignore and Repomix defaults):
+# - docs/** is intentionally INCLUDED (single-file model: specs, workflow, roadmap + code together).
+# - repo_snapshot.md: prevents self-inclusion on subsequent runs.
+# - Lockfiles, local databases, build artifacts, and secrets.
 IGNORE_PATTERNS="${OUTPUT_FILE},**/package-lock.json,**/pnpm-lock.yaml,**/yarn.lock,go.sum,*.db,*.sqlite,*.sqlite3,**/dist/**,build/**,coverage/**,.env,.env.*"
 
 repomix \

@@ -27,8 +27,8 @@ Inhalte sauber nach Dateien im Git-Repository:
 
 **Hygiene-Regeln fürs Notebook:**
 
-* **Genau eine Snapshot-Quelle:** Nach jedem getesteten Commit wird die bisherige `repo_snapshot.md` im Notebook *
-  *ersetzt** – niemals mehrere Versionen (`v1`, `v2`, `final`) parallel stehen lassen.
+* **Genau eine Snapshot-Quelle:** Nach jedem getesteten Commit wird die bisherige `repo_snapshot.md` im Notebook
+  **ersetzt** – niemals mehrere Versionen (`v1`, `v2`, `final`) parallel stehen lassen.
 * **Einmaliges Aufräumen nach dem Repo-Start:** Sobald das Git-Repo steht, alle Dateien (inklusive
   `docs/ARBEITSWEISE.md` und `scripts/snapshot.sh`) committed sind und die erste `repo_snapshot.md` hochgeladen
   wurde, werden die vorläufigen Einzel-Quellen und Roh-Chats aus dem Notebook entfernt.
@@ -62,6 +62,13 @@ Jeder Chat folgt demselben festen Zyklus: **Scope klären → Umsetzen → Lokal
   ungefragtes Umschreiben anderer Module, kein Over-Engineering, keine Nebenbaustellen.
 * **Spec vor Code:** Widerspricht eine Idee oder Änderung einer bestehenden Spec, weise kurz darauf hin und schlage
   zuerst die Anpassung der entsprechenden Datei in `docs/` vor.
+* **Ausgabeformat (direkt kopierbares Markdown):** Alle Vorschläge und Änderungen im Repository werden ausschließlich
+  als direkt aus dem Chat kopierbares Markdown gerendert (mit eindeutigem Zielpfad und vollständigen kopierbaren
+  Codeblöcken; bei Markdown-Dateien mit eigenen Codeblöcken in einem äußeren 4-Backtick-Block) – keine separaten
+  Datei-Downloads oder Artefakte.
+* **Code-Kommentare auf Englisch:** Alle Code-Kommentare und technischen Hinweise im Code (inkl. Doc-Kommentaren,
+  Inline-Hinweisen und TODOs) sind ausschließlich auf Englisch zu verfassen. *(Die Chat-Kommunikation und die
+  Konzept-Dokumentation in `docs/` bleiben davon unberührt auf Deutsch.)*
 * **Klare Übergabe am Ende:** Sobald das Arbeitspaket umgesetzt und getestet ist, fasse am Ende kurz zusammen:
     1. welche Dateien im Repo vor dem Commit noch aktualisiert werden müssen (ggf. Specs, `docs/roadmap.md`),
     2. Erinnerung an Commit → `./scripts/snapshot.sh` → `repo_snapshot.md` im Notebook ersetzen,

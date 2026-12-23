@@ -14,7 +14,7 @@ Dieses Dokument hält erledigte Meilensteine, den aktuellen Fokus, bekannte Prob
 ## Meilensteine (v1 – Grundausbau)
 
 ### Phase 1: Spezifikation & Projekt-Setup
-* [x] Arbeitsweise & Snapshot-Workflow definieren (`docs/00_Arbeitsweise.md`, `scripts/snapshot.sh`)
+* [x] Arbeitsweise & Snapshot-Workflow definieren (`docs/ARBEITSWEISE.md`, `scripts/snapshot.sh`)
 * [x] Architekturgrundlage & Anti-Goals abnehmen (`docs/architecture.md`)
 * [x] Tech-Stack, Datenmodell, Krypto & Sync-Protokoll spezifizieren (`docs/protocol.md`)
 * [x] Schlankes UI-/Screen-Konzept & Interaktionsflüsse festhalten (`docs/ui.md`) – *inkl. Lebenszyklus-Hinweisen, Undo, Teilen im Offline-Status und Announcement-Banner*

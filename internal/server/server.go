@@ -76,7 +76,7 @@ func newSPAHandler(staticFS fs.FS) http.Handler {
 			return
 		}
 
-		// Fehlende Asset-Dateien (mit Dateiendung) nicht still auf index.html umbiegen.
+		// Do not silently fall back to index.html for missing asset files (paths with an extension).
 		if path.Ext(cleanPath) != "" {
 			http.NotFound(w, r)
 			return
