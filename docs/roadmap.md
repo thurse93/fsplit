@@ -7,7 +7,7 @@ Dieses Dokument hält erledigte Meilensteine, den aktuellen Fokus, bekannte Prob
 ## Aktueller Fokus & Exakter nächster Schritt
 
 * **Aktuelle Phase:** Phase 1 – Spezifikation & Fundament
-* **Nächster Schritt (nächster Chat):** **Schlankes UI-/Screen-Konzept & Interaktionsflüsse (`docs/ui.md`)** festhalten – *inkl. Lebenszyklus-Hinweisen, Undo, Teilen im Offline-Status und Announcement-Banner*.
+* [ ] Projekt-Grundgerüst aufsetzen (Verzeichnisstruktur, Build, Linting, Test-Setup)
 ---
 
 ## Meilensteine (v1 – Grundausbau)
@@ -16,7 +16,7 @@ Dieses Dokument hält erledigte Meilensteine, den aktuellen Fokus, bekannte Prob
 * [x] Arbeitsweise & Snapshot-Workflow definieren (`docs/00_Arbeitsweise.md`, `scripts/snapshot.sh`)
 * [x] Architekturgrundlage & Anti-Goals abnehmen (`docs/architecture.md`)
 * [x] Tech-Stack, Datenmodell, Krypto & Sync-Protokoll spezifizieren (`docs/protocol.md`)
-* [ ] Schlankes UI-/Screen-Konzept & Interaktionsflüsse festhalten (`docs/ui.md`) – *inkl. Lebenszyklus-Hinweisen, Undo, Teilen im Offline-Status und Announcement-Banner*
+* [x] Schlankes UI-/Screen-Konzept & Interaktionsflüsse festhalten (`docs/ui.md`) – *inkl. Lebenszyklus-Hinweisen, Undo, Teilen im Offline-Status und Announcement-Banner*
 * [ ] Projekt-Grundgerüst aufsetzen (Verzeichnisstruktur, Build, Linting, Test-Setup)
 
 ### Phase 2: Blind-Peer-Backend
@@ -32,7 +32,7 @@ Dieses Dokument hält erledigte Meilensteine, den aktuellen Fokus, bekannte Prob
 ### Phase 4: PWA-Oberfläche & Integration
 * [ ] App-Shell, Mobile-First-Layout (richtungsneutral für späteres RTL) & i18n-Grundgerüst (Standard: Englisch + mind. Deutsch)
 * [ ] Lokale Gruppenübersicht („Deine Gruppen“) inkl. Link-Export/-Import für Gerätewechsel
-* [ ] Gruppenansicht: Teilnehmerverwaltung, Ausgaben & Ausgleichszahlungen erfassen/bearbeiten/löschen (inkl. direktem Rückgängig), Ausgleichsansicht & Gesamtausgaben
+* [ ] Gruppenansicht: Teilnehmerverwaltung, Ausgaben & Ausgleichszahlungen erfassen/bearbeiten/löschen (inkl. direktem Rückgängig nach dem Löschen), Ausgleichsansicht & Gesamtausgaben
 * [ ] Teilen-Dialog (inkl. QR-Code & Transparenz bei noch nicht synchronisierter Gruppe) sowie sicher geparstes, wegklickbares Announcement-Banner
 * [ ] PWA-Offline-Härtung (Service Worker, stille Updates, Flugmodus- & iOS-Homescreen-Tests)
 

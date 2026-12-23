@@ -196,7 +196,7 @@ Jeder Eintrag wird als **unteilbare Einheit** geschrieben.
 ### 3.3 Deterministischer Reducer, Konfliktlösung & Undo
 * **Projektion:** Alle bestätigten Server-Events werden strikt in aufsteigender `seq`-Reihenfolge reduziert; darauf aufbauend werden lokal noch nicht synchronisierte Outbox-Events in lokaler Erstellungsreihenfolge für die sofortige Anzeige angewendet.
 * **Last-Write-Wins (LWW):** Ein `entry.upsert` überschreibt den vorherigen Zustand derselben `entryId` vollständig (inkl. Reaktivierung nach einem vorherigen `entry.delete`). Bei paralleler Offline-Bearbeitung gewinnt deterministisch die später beim Server eingetroffene Version (höhere `seq`).
-* **Undo-Mechanik:** Das kurzfristige „Rückgängig“ nach Bearbeiten oder Löschen erzeugt einfach ein neues `entry.upsert`-Event mit dem zuvor gesicherten Snapshot des Eintrags (kein separater Papierkorb, keine blockierte Outbox).
+* **Undo-Mechanik:** Das kurzfristige „Rückgängig“ nach dem Löschen erzeugt einfach ein neues `entry.upsert`-Event mit dem zuvor gesicherten Snapshot des Eintrags (kein separater Papierkorb, keine blockierte Outbox).
 * **Offline-Konflikt bei Teilnehmer-Löschung:** Löscht Client A offline einen Teilnehmer `P`, während Client B offline eine Ausgabe für `P` anlegt, darf kein Datenverlust entstehen: Der Reducer markiert `P` als `deleted: true`, behält aber Namen und ID als Fallback-Auflösung bei, solange ein aktiver Eintrag `P` referenziert.
 * **Vorwärtskompatibilität:** Unbekannte Event-Typen oder zusätzliche Felder innerhalb bekannter Events werden vom Reducer ohne Abbruch ignoriert.
 
@@ -409,14 +409,14 @@ Die vier Zustände aus `docs/architecture.md` werden clientseitig wie folgt gest
 4. **`not_found`:** Ein erstmals geöffneter Link liefert bei `GET .../events?after=0` ein `404 Not Found`. Die Gruppe wird nicht dauerhaft als aktiv gespeichert; der Nutzer erhält einen Hinweis inkl. erneuter Prüfoption.
 
 ### 8.2 IndexedDB-Struktur (`fsplit_db`, Version 1)
-* **`groups`** (Key: `groupId`): `{ groupId, secret, status, lastSyncedSeq, cachedName, cachedCurrency, lastOpenedAt }`
+* **`groups`** (Key: `groupId`): `{ groupId, secret, status, lastSyncedSeq, cachedName, cachedCurrency, lastOpenedAt, selfParticipantId?, lastUsedPayerId? }`
 * **`events`** (Key: `[groupId, seq]`): Bestätigte, entschlüsselbare Event-Envelopes (`groupId`, `seq`, `eventId`, `v`, `iv`, `payload`)
 * **`outbox`** (Key: `[groupId, localOrder]`): Noch nicht synchronisierte lokale Events (`groupId`, `localOrder`, `eventId`, `v`, `iv`, `payload`)
 * **`appState`** (Key: `key`): Lokale App-Einstellungen (`locale`, `dismissedAnnouncementId`)
 
 ### 8.3 Einmaliger Link-Export/-Import (Gerätewechsel)
 
-Für den Transfer der lokalen Gruppenliste auf ein anderes Gerät definiert der Client ein schlankes, versioniertes JSON-Format (Export als Datei, QR Code oder Zwischenablage):
+Für den Transfer der lokalen Gruppenliste auf ein anderes Gerät definiert der Client ein schlankes, versioniertes JSON-Format (Export als Datei oder Zwischenablage):
 
 ```json
 {

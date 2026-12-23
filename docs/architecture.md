@@ -33,7 +33,7 @@ Ein geteilter Link dient gleichzeitig als Einladung und kryptografischer Schlüs
 * **Kennzahlen & Schuldenausgleich (Grundausbau):**
   * **Gesamtausgaben:** Die App weist die Gesamtausgaben der Gruppe aus. Ausgleichszahlungen fließen explizit **nicht** in die Gesamtausgaben ein.
   * **Minimaler Schuldenausgleich:** Die App berechnet stets die minimale Anzahl erforderlicher Ausgleichszahlungen innerhalb der Gruppe.
-* **Fehlerkorrektur:** Bearbeiten und Löschen von Einträgen bieten eine unmittelbare, kurzfristige „Rückgängig“-Möglichkeit. Es gibt keinen Papierkorb und keine einsehbare Änderungshistorie.
+* **Fehlerkorrektur:** Das Löschen von Einträgen bietet eine unmittelbare, kurzfristige „Rückgängig“-Möglichkeit. Es gibt keinen Papierkorb und keine einsehbare Änderungshistorie.
 
 ---
 
@@ -112,7 +112,7 @@ Ein geteilter Link dient gleichzeitig als Einladung und kryptografischer Schlüs
 * **Keine Datei-Anhänge / Belegfotos.**
 * **Keine Kategorien und Budgets.**
 * **Keine Abrechnungs-Exporte** (PDF, CSV, formatierter Messenger-Text) – die App selbst dient als Referenz.
-* **Kein Papierkorb und kein vollständiges Änderungsprotokoll** (nur direktes Rückgängig nach Bearbeiten/Löschen).
+* **Kein Papierkorb und kein vollständiges Änderungsprotokoll** (nur direktes Rückgängig nach dem Löschen).
 * **Kein serverseitiges „Gruppe für alle löschen“.**
 * **Kein separates Desktop-Layout.**
 * **Kein instanzübergreifender Client und keine Föderation** (auch Domain-Umzüge bestehender Instanzen sind kein Anwendungsfall der App).

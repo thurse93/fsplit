@@ -1,0 +1,212 @@
+# UI-/Screen-Konzept & Interaktionsflüsse
+
+Dieses Dokument spezifiziert die Benutzeroberfläche, Screen-Architektur, Interaktionsflüsse und UI-Leitplanken von **fsplit** (Grundausbau v1). Es baut verbindlich auf `docs/architecture.md` und `docs/protocol.md` auf.
+
+---
+
+## 1. Layout-Prinzipien & App-Shell
+
+* **Mobile-First & Einheits-Layout:** Primär für einhändige Smartphone-Bedienung entworfen. Auf Smartphones nutzt die App die volle Viewport-Breite; auf Tablets und Desktop wird derselbe Content-Container zentriert auf maximal **`512 px`** (`max-w-lg`) begrenzt und dezent vom Außenbereich abgegrenzt. Es gibt kein separates Desktop-Layout.
+* **Flache Hierarchie:** Keine App-weite Bottom-Tabbar. Es existieren lediglich zwei Navigationsebenen (Startseite ↔ geöffnete Gruppe) sowie modale Bottom-Sheets für Formulare und Einstellungen.
+* **Daumen-Zone:** Navigation, Titel und Status liegen oben im kompakten Sticky-Header. Die primäre Schreibaktion (`+ Neue Gruppe` auf der Startseite, `+` in der Gruppenansicht) liegt unten auf der `end`-Seite in der Daumen-Zone (oberhalb der Safe-Area).
+* **Announcement-Banner:** Falls vom Server geliefert, erscheint es ganz oben im `512 px`-Container oberhalb des Headers und **scrollt mit dem Seiteninhalt weg** (nicht sticky).
+
+---
+
+## 2. Screen- & Dialog-Inventar
+
+| Typ | Ansicht / Overlay | Aufgabe |
+| :--- | :--- | :--- |
+| **Screen** | **Startseite („Deine Gruppen“)** | Liste lokal gespeicherter Gruppen, „Neue Gruppe“, Zugang zu App-Einstellungen |
+| **Screen** | **Gruppenansicht** | Hauptarbeitsbereich mit 2 Tabs (*Ausgaben* & *Salden*) |
+| **Screen** | **Link-Status-Screen** | Dedizierte Ansicht bei Erstaufruf für `not_found`, Offline-Erstaufruf oder ungültige/unbekannte Links |
+| **Bottom-Sheet** | **Neue Gruppe** | Gruppenname, Währung und erste Teilnehmer (mind. 2) anlegen |
+| **Bottom-Sheet** | **Ausgabe erfassen / bearbeiten** | Ausgabe (`expense`) anlegen, bearbeiten, im `expired`-Zustand lesen oder löschen |
+| **Bottom-Sheet** | **Ausgleichszahlung erfassen / bearbeiten** | Ausgleichszahlung (`settlement`) vorausgefüllt oder frei erfassen, bearbeiten oder löschen |
+| **Bottom-Sheet** | **Teilen-Dialog** | Gruppenlink kopieren, System-Share, QR-Code + Offline-/Sync-Hinweise |
+| **Bottom-Sheet** | **Gruppen-Einstellungen** | Gruppe umbenennen, Teilnehmer & „Das bin ich“ verwalten, Gruppe lokal entfernen |
+| **Bottom-Sheet** | **App-Einstellungen & Gerätewechsel** | Sprache wählen, Link-Export/-Import (Datei & Zwischenablage) |
+| **Dialog** | **Entfernen bestätigen** | Expliziter Bestätigungsdialog vor dem lokalen Entfernen einer Gruppe |
+
+---
+
+## 3. Startseite („Deine Gruppen“), Neue Gruppe & Gerätewechsel
+
+### 3.1 Startseite („Deine Gruppen“)
+* **Header:** App-Titel `fsplit` auf der `start`-Seite, ein einzelnes Einstellungen-Icon (`⚙`) auf der `end`-Seite.
+* **Gruppenliste:**
+    * Sortiert nach `lastOpenedAt` absteigend (zuletzt geöffnete Gruppe oben).
+    * Jede Zeile zeigt Gruppenname und Währungscode (z. B. `EUR`).
+    * **Status-Hinweis nur bei Abweichung:** Synchronisierte aktive Gruppen tragen kein Badge. Sonderzustände zeigen eine dezente Statuszeile:
+        * `Nur lokal` (bzw. `Nur lokal · X ausstehend`) bei `local_pending`
+        * `X ausstehend` bei ungesendeten Offline-Änderungen einer `active`-Gruppe
+        * `Abgelaufen · Nur Lesen` bei `expired`
+    * **Kein Löschen auf der Startseite:** Kein Swipe-to-Delete und kein Lösch-Icon in der Liste, um versehentlichen Schlüsselverlust zu verhindern. Das Entfernen aus der lokalen Liste liegt geschützt in den Gruppen-Einstellungen.
+* **Primäraktion:** Prominenter **`+ Neue Gruppe`**-Button unten auf der `end`-Seite.
+* **Empty State (keine lokalen Gruppen):** Kurzer Erklärtext (*„Ausgaben teilen ohne Account – der Gruppenlink ist dein Schlüssel.“*), primärer Button **„Neue Gruppe erstellen“** und sekundäre Aktion **„Gruppen von anderem Gerät importieren“**.
+
+### 3.2 Bottom-Sheet „Neue Gruppe“
+* **Felder:**
+    1. **Gruppenname** *(Pflicht, 1–100 Zeichen, Fokus beim Öffnen)*
+    2. **Währung** *(Pflicht, ISO-4217)*: Auswahl mit häufigen Währungen oben (`EUR`, `USD`, `CHF`, `GBP`, …) plus Suchfeld über die eingebaute Währungsliste (setzt `minorUnitDigits` automatisch). Dezenter Hinweis: *„Kann nach dem Erstellen nicht geändert werden.“*
+    3. **Teilnehmer** *(Pflicht, mindestens 2, maximal 50)*: Eingabezeile (`Name` + Enter/`+`). Angelegte Personen erscheinen als Chips/Zeilen mit Entfern-Button sowie einem optionalen Marker **„Das bin ich“** (speichert lokal `selfParticipantId` für die Zahler-Vorbelegung).
+* **Ablauf nach „Erstellen“:**
+    * Die Gruppe wird sofort lokal im Zustand `local_pending` gespeichert (inkl. `group.init` und `participant.upsert`-Events in der Outbox) und geöffnet – funktioniert auch vollständig offline.
+    * Im Hintergrund startet unmittelbar der erste Sync-Versuch (`POST /api/v1/groups`).
+    * Solange noch keine Einträge existieren, zeigt der Tab *Ausgaben* eine kompakte Startkarte mit **„Gruppe teilen“** (inkl. Hinweis bei `local_pending`) sowie dem **`+`-Button** für die erste Ausgabe.
+
+### 3.3 Bottom-Sheet „App-Einstellungen & Gerätewechsel“
+Erreichbar über `⚙` im Header der Startseite, gegliedert in zwei Abschnitte:
+
+1. **Sprache:** Direkte Auswahl der Oberflächensprache (`appState.locale`; Standard bei Erststart: Browser-Sprache falls unterstützt, sonst Englisch; v1: Englisch & Deutsch).
+2. **Gerätewechsel (Gruppenlinks übertragen):**
+    * **Sicherheitshinweis:** *„Der Export enthält die geheimen Schlüssel deiner Gruppen. Übertrage ihn nur direkt auf dein eigenes Gerät.“*
+    * **Exportieren** *(erzeugt das versionierte `fsplit-links`-JSON mit `origin`)*:
+        * **Als Datei speichern** (`.json`)
+        * **In Zwischenablage kopieren** (mit kurzem Bestätigungs-Feedback)
+        * *(Kein QR-Code für den Multi-Gruppen-Export im Grundausbau.)*
+    * **Importieren:**
+        * **Datei auswählen** (`.json`)
+        * **Text einfügen** (Textarea / Zwischenablage)
+    * **Validierung & Rückmeldung:** Strikte Prüfung von Schema, Version, Secret-Syntax und `origin === window.location.origin`. Bei Erfolg klare Zusammenfassung (*„3 Gruppen importiert, 1 bereits vorhanden“*) und regulärer Sync der neu ergänzten Gruppen; bei Abweichung oder defekter Datei vollständige Ablehnung mit konkreter Inline-Fehlermeldung.
+
+---
+
+## 4. Gruppenansicht & Kern-Interaktionsflüsse
+
+### 4.1 Gruppen-Header & Manueller Sync
+Zweizeiliger, ruhiger Sticky-Header mit maximal zwei Aktions-Icons auf der `end`-Seite:
+
+```text
+[ ← ]  Urlaub in Italien 2026        [ ↗ ] [ ⚙ ]
+       ↻ Synchronisiert
+```
+
+* **`start`-Seite:** Zurück-Button (`←`) zur Startseite.
+* **Mitte:** Gruppenname (einzeilig mit Ellipsis) und darunter die **antippbare Sync-Status-Unterzeile**. Ein Tipp auf die Unterzeile stößt jederzeit einen manuellen Sync an (kein Pull-to-Refresh in v1).
+* **`end`-Seite:** **Teilen-Icon (`↗`)** und **Gruppen-Einstellungen-Icon (`⚙`)**.
+
+### 4.2 Lokale Zuordnung „Das bin ich“ (Zahler-Vorbelegung)
+Zur Beschleunigung der Eingabe kann jedes Gerät rein lokal speichern, welcher Teilnehmer der eigene Name ist (`selfParticipantId` in IndexedDB – ohne Einfluss auf Protokoll, Sync oder Gleichberechtigung):
+
+* **Bei Gruppenerstellung:** Optional direkt an einem der angelegten Teilnehmer markierbar.
+* **Beim erstmaligen Öffnen eines geteilten Links:** Kein blockierendes Modal, sondern ein dezentes, wegklickbares Banner oben in der Gruppe (*„Wer bist du?“* → bestehenden Namen antippen, **„Mich hinzufügen“** oder **„Überspringen“**).
+* **Jederzeit änderbar:** Direkt an den Teilnehmern in den Gruppen-Einstellungen.
+* **Vorbelegung für „Bezahlt von“ bei neuen Ausgaben:** `selfParticipantId` (falls gesetzt und aktiv) → sonst zuletzt auf diesem Gerät genutzter Zahler (`lastUsedPayerId`) → sonst leer/bewusst wählbar.
+
+### 4.3 Tab 1: „Ausgaben“ (Standard-Tab)
+* **Gesamtausgaben-Zeile:** Kompakte Kennzahl oben mit den Gesamtausgaben in der Gruppenwährung (summiert ausschließlich `expense`-Einträge, keine `settlement`-Einträge).
+* **Chronologischer Feed:** Sortiert nach `date` absteigend (Tie-Breaker: `updatedAt` bzw. `seq` absteigend).
+    * **Ausgabe (`expense`):** Beschreibung, lokalisiertes Datum, „Bezahlt von *Name*“ (bei abweichender Aufteilung kompakter Hinweis wie *„für 3 von 5“* oder *„ungleich“*) und Betrag auf der `end`-Seite (`tabular-nums`).
+    * **Ausgleichszahlung (`settlement`):** Visuell klar von Ausgaben abgehoben (Transfer-Pfeil `Alex → Sam`, optionale Notiz, zurückhaltende Typografie/Farbgebung).
+    * **Antippen:** Öffnet das jeweilige Bearbeiten-Sheet (im Zustand `expired` als schreibgeschützte Detailansicht).
+* **Primäraktion:** Prominenter **`+`-Button** unten auf der `end`-Seite (im Zustand `expired` ausgeblendet).
+
+### 4.4 Bottom-Sheet „Ausgabe erfassen / bearbeiten“
+* **Standard-Felder (immer sichtbar):**
+    1. **Betrag** – prominentes Eingabefeld mit Währungssymbol/-code (Details siehe Abschnitt 6.2).
+    2. **Beschreibung** *(Pflicht, 1–200 Zeichen)*.
+    3. **Bezahlt von** – kompakte Einzelauswahl (v1-UI bedient einen einzelnen Zahler; Vorbelegung gemäß Abschnitt 4.2).
+    4. **Datum** – vorbelegt mit heutigem lokalem Datum (`YYYY-MM-DD`), änderbar über nativen Date-Picker.
+    5. **Aufgeteilt auf** – standardmäßig **`equal`** mit allen aktiven Teilnehmern vorausgewählt (einzeln per Tipp an-/abwählbar, mind. 1 Teilnehmer; Live-Anzeige des Anteils, z. B. *„je 15,17 €“*).
+* **Erweiterte Aufteilung (Segmented Control im Split-Bereich):**
+    * **Gleichmäßig (`equal`)** *(Standard)*
+    * **Beträge (`exact`):** Betragseingabe pro Teilnehmer inkl. Live-Restbetragszeile (*„Noch 4,50 € übrig“*, *„2,00 € zu viel“* bzw. *„Passend ✓“*).
+    * **Anteile (`shares`):** Ganzzahliges Gewicht pro Teilnehmer (`0` = nicht beteiligt, `1×`, `2×`, … per Stepper oder Direkteingabe) mit Live-Vorschau des deterministisch gerundeten Einzelbetrags.
+* **Bearbeiten & Löschen:**
+    * Beim Bearbeiten erscheint ein dezenter **„Löschen“**-Button. Antippen löscht den Eintrag sofort ohne Bestätigungs-Modal und löst den **Undo-Toast** (Abschnitt 5.3) aus.
+    * **Vorwärtskompatibilität (mehrere Zahler):** Öffnet v1 eine Ausgabe aus einer späteren Version mit `payers.length > 1`, werden alle Zahler schreibgeschützt angezeigt und das Bearbeiten mit einem klaren Hinweis vor versehentlichem Überschreiben geschützt.
+
+### 4.5 Tab 2: „Salden“ & Bottom-Sheet „Ausgleichszahlung“
+* **Abschnitt 1 – Vorgeschlagene Ausgleichszahlungen (minimaler Schuldenausgleich):**
+    * Bei ausgeglichener Gruppe: ruhiger Status *„Alle sind quitt.“*
+    * Sonst pro Transfer eine Karte: **„Alex zahlt 22,75 € an Sam“** + Button **„Ausgleichen“** (im Zustand `expired` ausgeblendet).
+    * Ein Tipp auf **„Ausgleichen“** öffnet das **Ausgleichszahlung-Sheet** vorausgefüllt (`Von`, `An`, `Betrag`, `Datum = heute`, optionale `Notiz`), damit Betrag (z. B. Teilzahlung) oder Notiz vor dem Speichern angepasst werden können – kein 1-Tap-Speichern.
+    * Darunter eine sekundäre Aktion **„Eigene Ausgleichszahlung erfassen“** für freie Zahlungen.
+* **Abschnitt 2 – Salden pro Teilnehmer:**
+    * Liste aller aktiven Teilnehmer, sortiert nach Saldo absteigend (Gläubiger mit `+Betrag` oben, `0` in der Mitte, Schuldner mit `−Betrag` unten).
+    * **Konflikt-Fallback:** Ein durch Offline-Konflikt als gelöscht markierter Teilnehmer, der noch in aktiven Einträgen vorkommt, bleibt in Salden und Einträgen sichtbar mit dem Zusatz *(entfernt)*.
+
+### 4.6 Bottom-Sheet „Gruppen-Einstellungen“
+Erreichbar über `⚙` im Gruppen-Header, gegliedert in drei Abschnitte:
+
+1. **Gruppe:** Gruppenname ändern (`group.meta.update`, im Zustand `expired` schreibgeschützt), feste Währung nur lesbar.
+2. **Teilnehmer (`X / 50`):**
+    * Neuen Teilnehmer hinzufügen (deaktiviert bei Erreichen von 50 aktiven Teilnehmern).
+    * Bestehende Teilnehmer umbenennen (`participant.upsert` mit stabiler `participantId`), lokal als **„Das bin ich“** markieren oder löschen.
+    * **Löschen** ist nur aktiv, solange der Teilnehmer an keinem aktiven Eintrag beteiligt ist (sonst deaktiviert mit Hinweis *„An Einträgen beteiligt“*).
+3. **Gefahrenbereich:**
+    * **„Gruppe von diesem Gerät entfernen“** (auch im Zustand `expired` verfügbar) öffnet immer einen expliziten **Bestätigungsdialog**:
+        * Standard (`active`/`expired`): *„Die Gruppe wird nur aus deiner lokalen Übersicht entfernt. Ohne den Gruppenlink kannst du sie nicht erneut öffnen.“*
+        * Bei `local_pending`: verschärfte Warnung (*„Diese Gruppe wurde noch nie synchronisiert. Wenn du sie jetzt entfernst, gehen alle Einträge endgültig verloren.“*).
+
+---
+
+## 5. Sonderzustände & Querschnittsfunktionen
+
+### 5.1 Gruppen-Lebenszyklus & Link-Randfälle
+
+| Zustand / Fall | Header-Unterzeile | Verhalten & Nutzerhinweis |
+| :--- | :--- | :--- |
+| **`local_pending`** *(offline erstellt)* | `Nur lokal` bzw. `Nur lokal · X ausstehend` | Voll bedienbar. Tipp auf Unterzeile versucht `POST /api/v1/groups`. Beim Teilen greift die Offline-Warnung (5.2), beim lokalen Entfernen die Datenverlust-Warnung. |
+| **`active`** *(mind. 1× synchronisiert)* | `Synchronisiert` · `Synchronisiere…` · `Offline · X ausstehend` · `Sync fehlgeschlagen · X ausstehend` | Regulärer Sync (App-Start, `visibilitychange`, nach Eingabe, manueller Tipp). Bei `404` dauerhafter Wechsel zu `expired`. |
+| **`expired`** *(serverseitig bereinigt)* | `Abgelaufen · Nur Lesen` | Keine weiteren Sync-Versuche. Info-Banner unter dem Header (*„Diese Gruppe ist auf dem Server abgelaufen oder nicht mehr vorhanden. Lokale Einträge bleiben dauerhaft lesbar.“*). `+`-Button und Ausgleichen-Buttons ausgeblendet; Einträge öffnen schreibgeschützt; Gruppenname/Teilnehmer gesperrt; lokales Entfernen bleibt möglich. |
+| **`not_found`** *(Erstaufruf, Server `404`)* | Eigener Screen | Erklärt die drei möglichen Ursachen (ungültiger Link, abgelaufen, Ersteller noch offline). Aktionen: **„Erneut prüfen“** und **„Zur Übersicht“**. Wird nicht als aktive Gruppe gespeichert. |
+| **Erstaufruf offline / Netzwerkfehler** | Eigener Screen | Zeigt kein „Nicht gefunden“, sondern *„Keine Verbindung – Gruppe kann derzeit nicht geladen werden.“* + **„Erneut prüfen“** und **„Zur Übersicht“**. |
+| **Ungültiger / nicht unterstützter Link** | Eigener Screen | Klare Meldung (*„Ungültiger Gruppenlink“* bzw. *„Nicht unterstützte Link-Version – bitte App aktualisieren“*). Aktion: **„Zur Übersicht“**. |
+
+### 5.2 Teilen-Dialog & Teilen im Offline-Status
+* **Standard-Elemente im Teilen-Sheet:**
+    * **Link kopieren** (inkl. kurzem *„Kopiert“*-Feedback und schreibgeschütztem Link-Feld als Fallback).
+    * **System-Teilen** (`navigator.share`, nur sichtbar wenn vom Browser unterstützt).
+    * **QR-Code** der Gruppen-URL (`https://<host>/#v1.<secret>`), direkt mit jeder Smartphone-Kamera scannbar.
+    * Vertrauenshinweis: *„Jeder mit diesem Link kann die Gruppe sehen und bearbeiten.“*
+* **Statusabhängige Transparenz:**
+    * **`local_pending`:** Prominenter Warnkasten ganz oben im Sheet (*„Diese Gruppe ist noch nicht synchronisiert. Andere sehen ‚Gruppe nicht gefunden‘, bis dein Gerät einmal online war.“*) mit direktem Button **„Jetzt synchronisieren“** (wechselt bei Erfolg sofort auf `active` und blendet die Warnung aus). Kopieren/Teilen bleibt bewusst möglich, aber niemals unbemerkt.
+    * **`active` mit ungesendeten Änderungen (`outbox > 0`):** Dezenterer Hinweis (*„X neue Änderungen sind noch nicht synchronisiert. Andere sehen den aktuellen Stand, sobald du wieder online bist.“*).
+    * **`expired`:** Deutlicher Hinweis, dass der Link auf dem Server nicht mehr existiert; QR-Code wird ausgeblendet.
+
+### 5.3 Undo (Rückgängig beim Löschen)
+* **Geltungsbereich:** Ausschließlich beim **Löschen** von Einträgen (`expense` und `settlement`). Kein Undo beim Bearbeiten, bei Gruppen-/Teilnehmer-Änderungen oder beim lokalen Entfernen einer Gruppe. Kein Redo.
+* **Ablauf:** Löschen schreibt sofort `entry.delete` in die Outbox (keine blockierte Warteschlange). Ein Tipp auf **„Rückgängig“** erzeugt unmittelbar ein neues `entry.upsert`-Event mit dem gesicherten Snapshot des Eintrags.
+* **Darstellung:** Schwebende Snackbar oberhalb der Safe-Area und des `+`-Buttons (`aria-live="polite"`), genau **1 Slot** (neues Löschen ersetzt vorherigen Toast).
+* **Text & Timing:** *„Ausgabe gelöscht“* bzw. *„Ausgleichszahlung gelöscht“* + Button **„Rückgängig“** + `×`. Anzeigedauer **8 Sekunden**, pausiert bei Maus-Hover oder Tastatur-Fokus.
+
+### 5.4 Announcement-Banner
+* **Bezug:** Dynamisch von `GET /api/v1/meta` (`Cache-Control: no-store`) beim App-Start und bei `visibilitychange`. Offline, bei Fehler oder wenn `announcement === null` wird kein Banner angezeigt.
+* **Platzierung:** Kompakter Hinweisbalken ganz oben im `512 px`-Container oberhalb des Headers (auf Startseite und Gruppenansicht); scrollt normal mit dem Inhalt weg.
+* **Sicheres Rendering:** Strikter Token-Parser ohne HTML-Interpretation ausschließlich für `**fett**`, `*kursiv*` und `[Label](url)` mit Schema-Whitelist (`https://`, `http://`; `target="_blank" rel="noopener noreferrer"`). Text bricht mehrzeilig um.
+* **Ausblenden:** `×`-Button auf der `end`-Seite speichert `announcement.id` in `appState.dismissedAnnouncementId`. Ändert der Betreiber den Text (neuer Hash), erscheint das Banner automatisch wieder.
+
+---
+
+## 6. UI-Leitplanken (Theme, Eingaben, Validierung, i18n & Barrierefreiheit)
+
+### 6.1 Visuelle Linie & Dark-Mode-First-Ausrichtung
+* **Automatisches Theme:** Folgt ausschließlich der Systemeinstellung (`prefers-color-scheme`) über Tailwind `dark:`-Klassen – kein manueller Theme-Umschalter in v1.
+* **Dark Mode als primärer Alltagsmodus:** Da der Dark Mode voraussichtlich häufiger genutzt wird, wird er gleichwertig bzw. vorrangig gestaltet: abgestufte dunkle Flächen statt reinem `#000000`, klare Abgrenzung von Karten und Bottom-Sheets über feine Rahmen/Flächenkontraste sowie entsättigte, augenschonende Statusfarben (Grün, Rot, Amber) mit vollem WCAG-AA-Kontrast.
+* **Farbsemantik nie isoliert:** Guthaben (`+`), Schulden (`−`), Fehler und Warnungen kombinieren Farbe immer mit Vorzeichen, Icon oder Text.
+* **Zahlen-Typografie:** Durchgehend `tabular-nums` für Beträge und Salden.
+
+### 6.2 Zahlen-, Währungs- & Datumseingabe
+* **Betragseingabe:** Textfeld mit `inputmode="decimal"` (bzw. `inputmode="numeric"` bei `minorUnitDigits === 0`). Akzeptiert unabhängig von der App-Sprache sowohl `.` als auch `,` als Dezimaltrenner.
+* **Strikte Dezimaltrenner-Regel (Tausenderpunkt-Schutz):** Erlaubt sind ausschließlich Ziffern sowie maximal **ein** Dezimaltrenner (`.` oder `,`) mit höchstens `minorUnitDigits` Nachkommastellen – **keine** Tausendertrennzeichen. Abweichende Eingaben (z. B. `1.200,50` oder `1.200` bei EUR) werden nicht stillschweigend bereinigt oder abgeschnitten, sondern explizit als Fehler gemeldet (*„Maximal 2 Nachkommastellen – bitte ohne Tausenderpunkte eingeben“*).
+* **Anzeige:** Beträge über `Intl.NumberFormat` mit `currencyCode` und `minorUnitDigits` aus `group.init`; Daten über `Intl.DateTimeFormat` auf Basis des lokalen Datumsstrings `YYYY-MM-DD`.
+
+### 6.3 Validierung & Fehlerkommunikation in Sheets
+Prinzip **„Spät warnen, früh entwarnen“**:
+* **Aktiver Speichern-Button:** Primäre Aktionen („Speichern“, „Erstellen“, „Importieren“) bleiben aktiv (kein stummes `disabled`). Beim Auslösen werden alle Regeln geprüft; das Sheet scrollt automatisch zum ersten fehlerhaften Feld und fokussiert es.
+* **Inline-Fehlermeldungen:** Jedes ungültige Feld erhält Fehlerrahmen, Icon und eine konkrete Meldung direkt darunter (z. B. *„Mindestens 2 Teilnehmer erforderlich“*, *„Betrag muss größer als 0 sein“*). Beim Korrigieren verschwindet der Fehler sofort live.
+* **Bereichs-Fehler:** Feldübergreifende Prüfungen erscheinen direkt am betroffenen Abschnitt (z. B. Teilnehmerliste, Split-Bereich bei Abweichung in `exact`, Ausgleichszahlung bei identischem Zahler/Empfänger, Import-Dialog bei abweichendem `origin` oder defektem JSON).
+* **Live-Hilfen:** Laufende Restbetrags-Anzeige beim `exact`-Split; Zeichenbegrenzung per `maxlength` (Gruppenname 100, Teilnehmer 60, Beschreibung/Notiz 200) mit dezentem Zähler ab ~80 % Auslastung.
+* **Barrierefreiheit:** Fehlerfelder setzen `aria-invalid="true"` und `aria-describedby`; Bereichsfehler nutzen `role="alert"`.
+
+### 6.4 Internationalisierung (i18n) & RTL-Kompatibilität
+* **Sprachen in v1:** Englisch (Standard) und Deutsch. Sämtliche sichtbaren Texte, Platzhalter, Fehlermeldungen, Pluralformen und `aria-label`-Texte liegen vollständig in typisierten Sprachdateien (keine hardcodierten Strings in Komponenten).
+* **RTL-Vorbereitung:** Strikte Nutzung logischer CSS-/Tailwind-Eigenschaften (`ps-*`, `pe-*`, `ms-*`, `me-*`, `start-*`, `end-*`, `text-start`, `text-end`). Richtungsgebundene Icons (Zurück-Pfeil, Transfer-Pfeil) spiegeln im RTL-Modus automatisch (`rtl:scale-x-[-1]`). Aktive RTL-Sprachpakete bleiben außerhalb von v1.
+
+### 6.5 Mobile- & PWA-Ergonomie
+* **Touch-Ziele:** Mindestens `44 × 44 px` für alle interaktiven Elemente.
+* **Safe-Areas & Tastatur:** Berücksichtigung von `env(safe-area-inset-top/bottom)`. Bottom-Sheets nutzen dynamische Viewport-Höhen (`dvh`) mit fixierter Kopf-/Aktionsleiste und scrollbarem Formularbereich, sodass mobile Bildschirmtastaturen den Speichern-Button nicht verdecken.
+* **Tastatur & Screenreader:** Semantische Landmarken (`header`, `main`), Fokus-Trap und `Escape`-Schließen in allen Sheets/Dialogen (`role="dialog"`, `aria-modal="true"`), Kontrast mindestens WCAG AA.
+* **Stille PWA-Updates:** Kein Update-Banner und kein manueller Reload-Dialog; neue Versionen laden im Hintergrund und werden spätestens beim nächsten App-Start aktiv.
