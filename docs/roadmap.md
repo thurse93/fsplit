@@ -1,14 +1,8 @@
-# Roadmap & Projektstatus
-
-Dieses Dokument hält erledigte Meilensteine, den aktuellen Fokus, bekannte Probleme und den exakten nächsten Schritt fest. Jede offene Teilaufgabe ist so geschnitten, dass sie in einem eigenen, frischen Chat umgesetzt und lokal getestet werden kann.
-
----
-
 ## Aktueller Fokus & Exakter nächster Schritt
 
 * **Aktuelle Phase:** Phase 4 – PWA-Oberfläche & Integration
 * **Aktive Notebook-Quellen:** `snapshots/docs.md` + `snapshots/web_core_api.md` + `snapshots/web_ui.md`
-* [ ] App-Shell, Mobile-First-Layout (richtungsneutral für späteres RTL) & i18n-Grundgerüst (Standard: Englisch + mind. Deutsch)
+* [ ] Lokale Gruppenübersicht („Deine Gruppen“) inkl. Link-Export/-Import für Gerätewechsel
 
 ---
 
@@ -32,7 +26,7 @@ Dieses Dokument hält erledigte Meilensteine, den aktuellen Fokus, bekannte Prob
 * [x] Lokaler Speicher, Offline-Outbox & Sync-Engine inkl. der vier Gruppen-Lebenszyklus-Zustände
 
 ### Phase 4: PWA-Oberfläche & Integration
-* [ ] App-Shell, Mobile-First-Layout (richtungsneutral für späteres RTL) & i18n-Grundgerüst (Standard: Englisch + mind. Deutsch)
+* [x] App-Shell, Mobile-First-Layout (richtungsneutral für späteres RTL) & i18n-Grundgerüst (Standard: Englisch + mind. Deutsch)
 * [ ] Lokale Gruppenübersicht („Deine Gruppen“) inkl. Link-Export/-Import für Gerätewechsel
 * [ ] Gruppenansicht: Teilnehmerverwaltung, Ausgaben & Ausgleichszahlungen erfassen/bearbeiten/löschen (inkl. direktem Rückgängig nach dem Löschen), Ausgleichsansicht & Gesamtausgaben
 * [ ] Teilen-Dialog (inkl. QR-Code & Transparenz bei noch nicht synchronisierter Gruppe) sowie sicher geparstes, wegklickbares Announcement-Banner
@@ -52,4 +46,8 @@ Dieses Dokument hält erledigte Meilensteine, den aktuellen Fokus, bekannte Prob
 
 ## Backlog (nach v1 – architektonisch offen gehalten)
 
-* [ ] Weiterführende client
+* [ ] Weiterführende clientseitige Auswertungen & Diagramme (z. B. Ausgaben pro Person, Zeitverlauf)
+* [ ] Access Logs für das Backend
+* [ ] Unterstützung mehrerer Zahler in der Benutzeroberfläche (im Datenmodell ab v1 vorbereitet)
+* [ ] Weitere Sprachpakete (z. B. Französisch, Italienisch, Spanisch; optional RTL-Sprachen)
+* [ ] Zusätzliche Datenbank-Backends (z. B. PostgreSQL über die gekapselte Speicherschnittstelle)

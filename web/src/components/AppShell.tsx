@@ -1,0 +1,62 @@
+import type { ComponentChildren } from 'preact';
+
+export interface AppShellProps {
+  /** Optional non-sticky banner rendered above the header (e.g. operator announcement). */
+  readonly banner?: ComponentChildren;
+  readonly headerStart?: ComponentChildren;
+  readonly headerTitle: ComponentChildren;
+  readonly headerSubtitle?: ComponentChildren;
+  readonly headerEnd?: ComponentChildren;
+  /** Optional floating primary action anchored in the thumb zone on the logical end side. */
+  readonly fab?: ComponentChildren;
+  readonly children: ComponentChildren;
+}
+
+/**
+ * Unified mobile-first single-column application shell (max-w-lg / 512px).
+ * Uses strictly logical CSS properties for future RTL compatibility.
+ */
+export function AppShell({
+  banner,
+  headerStart,
+  headerTitle,
+  headerSubtitle,
+  headerEnd,
+  fab,
+  children,
+}: AppShellProps) {
+  return (
+    <div class="mx-auto flex min-h-dvh w-full max-w-lg flex-col bg-white sm:border-x sm:border-zinc-200 dark:bg-zinc-900 dark:sm:border-zinc-800">
+      {banner ? <div class="pt-safe">{banner}</div> : null}
+
+      <header
+        class={`sticky top-0 z-20 border-b border-zinc-200/80 bg-white/95 backdrop-blur-sm dark:border-zinc-800 dark:bg-zinc-900/95 ${banner ? '' : 'pt-safe'}`}
+      >
+        <div class="flex min-h-14 items-center gap-2 px-3 py-2">
+          {headerStart ? <div class="flex shrink-0 items-center">{headerStart}</div> : null}
+
+          <div class="min-w-0 flex-1 ps-1 text-start">
+            <div class="truncate text-lg font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
+              {headerTitle}
+            </div>
+            {headerSubtitle ? (
+              <div class="truncate text-xs text-zinc-600 dark:text-zinc-400">{headerSubtitle}</div>
+            ) : null}
+          </div>
+
+          {headerEnd ? <div class="flex shrink-0 items-center gap-1">{headerEnd}</div> : null}
+        </div>
+      </header>
+
+      <main class={`flex-1 px-4 pt-4 ${fab ? 'pb-24' : 'pb-8'} pb-safe`}>{children}</main>
+
+      {fab ? (
+        <div class="pointer-events-none fixed inset-x-0 bottom-0 z-30">
+          <div class="mx-auto flex max-w-lg justify-end px-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]">
+            <div class="pointer-events-auto">{fab}</div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
