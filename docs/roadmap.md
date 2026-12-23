@@ -6,8 +6,9 @@ Dieses Dokument hält erledigte Meilensteine, den aktuellen Fokus, bekannte Prob
 
 ## Aktueller Fokus & Exakter nächster Schritt
 
-* **Aktuelle Phase:** Phase 2 – Blind-Peer-Backend
-* [ ] Konfiguration über Umgebungsvariablen & dynamischer Announcement-Endpunkt
+* **Aktuelle Phase:** Phase 3 – Client-Kernlogik (UI-unabhängig & voll testbar)
+* [ ] Krypto-Modul (URL-Fragment-Parsing, Schlüsselableitung, Ver-/Entschlüsselung)
+
 ---
 
 ## Meilensteine (v1 – Grundausbau)
@@ -22,7 +23,7 @@ Dieses Dokument hält erledigte Meilensteine, den aktuellen Fokus, bekannte Prob
 ### Phase 2: Blind-Peer-Backend
 * [x] Speicherschnittstelle & dateibasierte Persistenz implementieren (inkl. Inaktivitäts-Bereinigung)
 * [x] HTTP-API für verschlüsselte Gruppen/Events (inkl. strikter Unterscheidung Neuanlage vs. Update, Request-Größenlimit, Idempotenz)
-* [ ] Konfiguration über Umgebungsvariablen & dynamischer Announcement-Endpunkt
+* [x] Konfiguration über Umgebungsvariablen & dynamischer Announcement-Endpunkt
 
 ### Phase 3: Client-Kernlogik (UI-unabhängig & voll testbar)
 * [ ] Krypto-Modul (URL-Fragment-Parsing, Schlüsselableitung, Ver-/Entschlüsselung)

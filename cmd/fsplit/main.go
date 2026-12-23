@@ -10,25 +10,25 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/thurse93/fsplit/internal/config"
 	"github.com/thurse93/fsplit/internal/server"
 	"github.com/thurse93/fsplit/internal/store"
 	"github.com/thurse93/fsplit/web"
 )
 
-const defaultGroupTTL = 365 * 24 * time.Hour
-
 func main() {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	bootstrapLogger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 
-	addr := os.Getenv("FSPLIT_LISTEN_ADDR")
-	if addr == "" {
-		addr = ":8080"
+	cfg, err := config.LoadFromEnv()
+	if err != nil {
+		bootstrapLogger.Error("invalid configuration", "error", err)
+		os.Exit(1)
 	}
 
-	dbPath := os.Getenv("FSPLIT_DB_PATH")
-	if dbPath == "" {
-		dbPath = "./data/fsplit.db"
-	}
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
+		Level: cfg.LogLevel,
+	}))
+	slog.SetDefault(logger)
 
 	distFS, err := web.DistFS()
 	if err != nil {
@@ -40,24 +40,33 @@ func main() {
 	defer stop()
 
 	st, err := store.OpenSQLite(ctx, store.SQLiteOptions{
-		Path: dbPath,
-		TTL:  defaultGroupTTL,
+		Path: cfg.DBPath,
+		TTL:  cfg.GroupTTL,
 	})
 	if err != nil {
-		logger.Error("failed to initialize sqlite store", "path", dbPath, "error", err)
+		logger.Error("failed to initialize sqlite store", "path", cfg.DBPath, "error", err)
 		os.Exit(1)
 	}
 
 	workerCtx, cancelWorker := context.WithCancel(ctx)
 	cleanupDone := make(chan struct{})
-	go func() {
-		defer close(cleanupDone)
-		store.RunCleanupWorker(workerCtx, st, store.DefaultCleanupInterval, logger)
-	}()
+	if cfg.GroupTTL > 0 {
+		go func() {
+			defer close(cleanupDone)
+			store.RunCleanupWorker(workerCtx, st, store.DefaultCleanupInterval, logger)
+		}()
+	} else {
+		logger.Info("group ttl cleanup disabled")
+		close(cleanupDone)
+	}
 
 	srv := &http.Server{
-		Addr:              addr,
-		Handler:           server.New(distFS, st),
+		Addr: cfg.ListenAddr,
+		Handler: server.New(
+			distFS,
+			st,
+			server.WithAnnouncement(cfg.Announcement),
+		),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -66,7 +75,13 @@ func main() {
 
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("starting fsplit server", "addr", addr, "dbPath", dbPath)
+		logger.Info("starting fsplit server",
+			"addr", cfg.ListenAddr,
+			"dbPath", cfg.DBPath,
+			"groupTTLDays", cfg.GroupTTLDays,
+			"logLevel", cfg.LogLevel.String(),
+			"announcementConfigured", cfg.Announcement != "",
+		)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}

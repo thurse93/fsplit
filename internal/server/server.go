@@ -25,6 +25,20 @@ const contentSecurityPolicy = "" +
 	"frame-ancestors 'none'; " +
 	"object-src 'none'"
 
+// Option configures optional server behavior.
+type Option func(*options)
+
+type options struct {
+	announcement string
+}
+
+// WithAnnouncement configures the optional operator announcement exposed via GET /api/v1/meta.
+func WithAnnouncement(text string) Option {
+	return func(o *options) {
+		o.announcement = text
+	}
+}
+
 type errorEnvelope struct {
 	Error errorBody `json:"error"`
 }
@@ -35,9 +49,17 @@ type errorBody struct {
 }
 
 // New constructs the HTTP handler with API routes, healthcheck, security headers, and embedded SPA serving.
-func New(staticFS fs.FS, st store.Store) http.Handler {
+func New(staticFS fs.FS, st store.Store, opts ...Option) http.Handler {
+	var cfg options
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", handleHealthz(st))
+	mux.HandleFunc("GET /api/v1/meta", handleMeta(cfg.announcement))
 	mux.HandleFunc("POST /api/v1/groups", handleCreateGroup(st))
 	mux.HandleFunc("GET /api/v1/groups/{groupId}/events", handleListEvents(st))
 	mux.HandleFunc("POST /api/v1/groups/{groupId}/events", handleAppendEvents(st))

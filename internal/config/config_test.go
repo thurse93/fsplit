@@ -1,0 +1,221 @@
+package config_test
+
+import (
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/thurse93/fsplit/internal/config"
+)
+
+func mapLookup(values map[string]string) func(string) (string, bool) {
+	return func(key string) (string, bool) {
+		v, ok := values[key]
+		return v, ok
+	}
+}
+
+func TestLoadDefaults(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		env  map[string]string
+	}{
+		{
+			name: "unset variables",
+			env:  map[string]string{},
+		},
+		{
+			name: "empty and whitespace variables",
+			env: map[string]string{
+				"FSPLIT_LISTEN_ADDR":    "   ",
+				"FSPLIT_DB_PATH":        "\t",
+				"FSPLIT_GROUP_TTL_DAYS": "",
+				"FSPLIT_ANNOUNCEMENT":   "  \n ",
+				"FSPLIT_LOG_LEVEL":      " ",
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg, err := config.Load(mapLookup(tc.env))
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+
+			if cfg.ListenAddr != config.DefaultListenAddr {
+				t.Errorf("ListenAddr = %q, want %q", cfg.ListenAddr, config.DefaultListenAddr)
+			}
+			if cfg.DBPath != config.DefaultDBPath {
+				t.Errorf("DBPath = %q, want %q", cfg.DBPath, config.DefaultDBPath)
+			}
+			if cfg.GroupTTLDays != config.DefaultGroupTTLDays {
+				t.Errorf("GroupTTLDays = %d, want %d", cfg.GroupTTLDays, config.DefaultGroupTTLDays)
+			}
+			wantTTL := time.Duration(config.DefaultGroupTTLDays) * 24 * time.Hour
+			if cfg.GroupTTL != wantTTL {
+				t.Errorf("GroupTTL = %v, want %v", cfg.GroupTTL, wantTTL)
+			}
+			if cfg.Announcement != "" {
+				t.Errorf("Announcement = %q, want empty", cfg.Announcement)
+			}
+			if cfg.LogLevel != config.DefaultLogLevel {
+				t.Errorf("LogLevel = %v, want %v", cfg.LogLevel, config.DefaultLogLevel)
+			}
+		})
+	}
+}
+
+func TestLoadCustomValues(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := config.Load(mapLookup(map[string]string{
+		"FSPLIT_LISTEN_ADDR":    " 127.0.0.1:9090 ",
+		"FSPLIT_DB_PATH":        " /var/lib/fsplit/app.db ",
+		"FSPLIT_GROUP_TTL_DAYS": " 30 ",
+		"FSPLIT_ANNOUNCEMENT":   "  Maintenance at **03:00 UTC**.  \n",
+		"FSPLIT_LOG_LEVEL":      " DEBUG ",
+	}))
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+
+	if cfg.ListenAddr != "127.0.0.1:9090" {
+		t.Errorf("ListenAddr = %q, want 127.0.0.1:9090", cfg.ListenAddr)
+	}
+	if cfg.DBPath != "/var/lib/fsplit/app.db" {
+		t.Errorf("DBPath = %q, want /var/lib/fsplit/app.db", cfg.DBPath)
+	}
+	if cfg.GroupTTLDays != 30 {
+		t.Errorf("GroupTTLDays = %d, want 30", cfg.GroupTTLDays)
+	}
+	if cfg.GroupTTL != 30*24*time.Hour {
+		t.Errorf("GroupTTL = %v, want %v", cfg.GroupTTL, 30*24*time.Hour)
+	}
+	if cfg.Announcement != "Maintenance at **03:00 UTC**." {
+		t.Errorf("Announcement = %q, want trimmed text", cfg.Announcement)
+	}
+	if cfg.LogLevel != slog.LevelDebug {
+		t.Errorf("LogLevel = %v, want %v", cfg.LogLevel, slog.LevelDebug)
+	}
+}
+
+func TestLoadTTLDisabledWhenZero(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := config.Load(mapLookup(map[string]string{
+		"FSPLIT_GROUP_TTL_DAYS": "0",
+	}))
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.GroupTTLDays != 0 || cfg.GroupTTL != 0 {
+		t.Fatalf("TTL = (%d days, %v), want (0, 0)", cfg.GroupTTLDays, cfg.GroupTTL)
+	}
+}
+
+func TestLoadLogLevels(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		raw  string
+		want slog.Level
+	}{
+		{raw: "debug", want: slog.LevelDebug},
+		{raw: "INFO", want: slog.LevelInfo},
+		{raw: "Warn", want: slog.LevelWarn},
+		{raw: "error", want: slog.LevelError},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.raw, func(t *testing.T) {
+			t.Parallel()
+
+			cfg, err := config.Load(mapLookup(map[string]string{
+				"FSPLIT_LOG_LEVEL": tc.raw,
+			}))
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			if cfg.LogLevel != tc.want {
+				t.Fatalf("LogLevel = %v, want %v", cfg.LogLevel, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoadValidationErrors(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		env         map[string]string
+		wantErrPart string
+	}{
+		{
+			name:        "listen addr missing colon",
+			env:         map[string]string{"FSPLIT_LISTEN_ADDR": "8080"},
+			wantErrPart: "FSPLIT_LISTEN_ADDR",
+		},
+		{
+			name:        "listen addr missing port",
+			env:         map[string]string{"FSPLIT_LISTEN_ADDR": "127.0.0.1:"},
+			wantErrPart: "FSPLIT_LISTEN_ADDR",
+		},
+		{
+			name:        "negative ttl",
+			env:         map[string]string{"FSPLIT_GROUP_TTL_DAYS": "-1"},
+			wantErrPart: "FSPLIT_GROUP_TTL_DAYS",
+		},
+		{
+			name:        "non-integer ttl",
+			env:         map[string]string{"FSPLIT_GROUP_TTL_DAYS": "30d"},
+			wantErrPart: "FSPLIT_GROUP_TTL_DAYS",
+		},
+		{
+			name:        "overflow ttl",
+			env:         map[string]string{"FSPLIT_GROUP_TTL_DAYS": "999999"},
+			wantErrPart: "FSPLIT_GROUP_TTL_DAYS",
+		},
+		{
+			name:        "unknown log level",
+			env:         map[string]string{"FSPLIT_LOG_LEVEL": "trace"},
+			wantErrPart: "FSPLIT_LOG_LEVEL",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := config.Load(mapLookup(tc.env))
+			if err == nil {
+				t.Fatalf("Load() error = nil, want error containing %q", tc.wantErrPart)
+			}
+			if !strings.Contains(err.Error(), tc.wantErrPart) {
+				t.Fatalf("Load() error = %q, want substring %q", err.Error(), tc.wantErrPart)
+			}
+		})
+	}
+}
+
+func TestLoadFromEnv(t *testing.T) {
+	t.Setenv("FSPLIT_LISTEN_ADDR", "[::1]:18080")
+	t.Setenv("FSPLIT_DB_PATH", ":memory:")
+	t.Setenv("FSPLIT_GROUP_TTL_DAYS", "14")
+	t.Setenv("FSPLIT_ANNOUNCEMENT", "Hello")
+	t.Setenv("FSPLIT_LOG_LEVEL", "warn")
+
+	cfg, err := config.LoadFromEnv()
+	if err != nil {
+		t.Fatalf("LoadFromEnv() error = %v", err)
+	}
+	if cfg.ListenAddr != "[::1]:18080" || cfg.DBPath != ":memory:" || cfg.GroupTTLDays != 14 || cfg.Announcement != "Hello" || cfg.LogLevel != slog.LevelWarn {
+		t.Fatalf("unexpected config: %+v", cfg)
+	}
+}
