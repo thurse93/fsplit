@@ -15,36 +15,38 @@ BASE_IGNORE="${OUT_DIR}/**,repo_snapshot.md,**/package-lock.json,**/pnpm-lock.ya
 TEST_IGNORE="**/*_test.go,**/*.test.ts,**/*.test.tsx,**/*.spec.ts"
 
 # Default profiles generated when no arguments are passed.
-DEFAULT_PROFILES=(docs backend web_core web_core_api web_ui)
+DEFAULT_PROFILES=(meta specs backend web_core web_core_api web_ui)
 
 usage() {
   cat <<'EOF'
 Verwendung: ./scripts/snapshot.sh [profil ...]
 
 Profile:
-  all           Standard-Snapshots erzeugen (docs, backend, web_core, web_core_api, web_ui)
-  docs          Spezifikationen, Roadmap, Arbeitsweise, Build-/Config-Dateien + Datei-Index
+  all           Standard-Snapshots erzeugen (meta, specs, backend, web_core, web_core_api, web_ui)
+  meta          Arbeitsweise, Roadmap, Makefile, Repo-/Build-/Lint-Configs + Datei-Index
+  specs         Fach-Spezifikationen (architecture.md, protocol.md, ui.md)
   backend       Go-Backend (cmd/, internal/, web/embed.go) ohne Tests
   web_core      Frontend-Kernlogik (crypto/, domain/, storage/, sync/) im Volltext ohne Tests
   web_core_api  Frontend-Kernlogik komprimiert via --compress (nur Signaturen & Typen)
-  web_ui        Frontend-UI (web/index.html, web/src/ ohne Kernlogik, Tests & statischen Ballast)
+  web_ui        Frontend-UI (web/index.html, web/src/ inkl. de.ts, ohne Kernlogik, Tests & currencies.ts)
   e2e           Playwright-E2E-Tests & Konfiguration (nur bei Bedarf)
 
 Beispiele:
   ./scripts/snapshot.sh
-  ./scripts/snapshot.sh docs web_core
+  ./scripts/snapshot.sh meta web_ui
   ./scripts/snapshot.sh e2e
 EOF
 }
 
 profile_hint() {
   case "$1" in
-    docs)         echo "immer im Notebook" ;;
+    meta)         echo "immer im Notebook (nach jedem Commit ersetzen)" ;;
+    specs)        echo "immer im Notebook (nur bei Spec-Änderung ersetzen)" ;;
     backend)      echo "nur bei Backend-/Phase-5-Arbeit" ;;
     web_core)     echo "Phase 3: Volltext ohne Tests" ;;
     web_core_api) echo "Phase 4: komprimierte Signaturen/Typen" ;;
-    web_ui)       echo "Phase 4: UI-Volltext ohne Tests" ;;
-    e2e)          echo "nur bei E2E-Testarbeit" ;;
+    web_ui)       echo "Phase 4 & E2E: UI-Volltext inkl. de.ts, ohne Tests" ;;
+    e2e)          echo "Phase 5: nur bei E2E-Testarbeit" ;;
     *)            echo "" ;;
   esac
 }
@@ -75,9 +77,9 @@ generate_snapshot() {
 
   repomix "${args[@]}" >/dev/null
 
-  # Append the full git-tracked file list to docs.md so the entire repo structure remains visible
+  # Append the full git-tracked file list to meta.md so the entire repo structure remains visible
   # even when individual code layers are omitted from the notebook.
-  if [[ "$name" == "docs" ]]; then
+  if [[ "$name" == "meta" ]]; then
     {
       echo ""
       echo "## Full Repository File Index (git ls-files)"
@@ -91,10 +93,17 @@ generate_snapshot() {
 run_profile() {
   local profile="$1"
   case "$profile" in
-    docs)
+    meta)
       generate_snapshot \
-        "docs" \
-        "docs/**,Makefile,go.mod,web/package.json,web/tsconfig.json,web/vite.config.ts,README.md,scripts/snapshot.sh" \
+        "meta" \
+        "docs/ARBEITSWEISE.md,docs/roadmap.md,Makefile,.gitignore,lefthook.yml,README.md,Dockerfile*,Containerfile*,.dockerignore,go.mod,web/package.json,web/tsconfig.json,web/vite.config.ts,web/.prettierrc,web/eslint.config.js,scripts/snapshot.sh" \
+        "" \
+        "full"
+      ;;
+    specs)
+      generate_snapshot \
+        "specs" \
+        "docs/architecture.md,docs/protocol.md,docs/ui.md" \
         "" \
         "full"
       ;;
@@ -120,12 +129,12 @@ run_profile() {
         "compress"
       ;;
     web_ui)
-      # Exclude core modules (provided via web_core or web_core_api), tests, secondary locale
-      # dictionaries (de.ts), and static currency lookup tables (currencies.ts) to avoid bloat.
+      # Exclude core modules (provided via web_core or web_core_api), tests, and static currency
+      # lookup tables (currencies.ts); keep i18n/de.ts so both v1 locales stay in sync.
       generate_snapshot \
         "web_ui" \
         "web/index.html,web/src/**" \
-        "${TEST_IGNORE},web/src/crypto/**,web/src/domain/**,web/src/storage/**,web/src/sync/**,web/src/i18n/de.ts,**/currencies.ts" \
+        "${TEST_IGNORE},web/src/crypto/**,web/src/domain/**,web/src/storage/**,web/src/sync/**,**/currencies.ts" \
         "full"
       ;;
     e2e)

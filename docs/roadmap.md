@@ -1,7 +1,7 @@
 ## Aktueller Fokus & Exakter nächster Schritt
 
 * **Aktuelle Phase:** Phase 4 – PWA-Oberfläche & Integration
-* **Aktive Notebook-Quellen:** `snapshots/docs.md` + `snapshots/web_core_api.md` + `snapshots/web_ui.md`
+* **Aktive Notebook-Quellen:** `snapshots/meta.md` + `snapshots/specs.md` + `snapshots/web_core_api.md` + `snapshots/web_ui.md`
 * [ ] Gruppenansicht: Teilnehmerverwaltung, Ausgaben & Ausgleichszahlungen erfassen/bearbeiten/löschen (inkl. direktem Rückgängig nach dem Löschen), Ausgleichsansicht & Gesamtausgaben
 
 ---

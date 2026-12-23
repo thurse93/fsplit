@@ -9,8 +9,8 @@ der konkrete Projektstand liegen getrennt in ihren jeweiligen Fach-Dateien im Re
   gemeinsam als schlichte Text-/Markdown-Dateien im Repository. Alles bleibt jederzeit lokal und unabhängig nutzbar.
 * **Notebook-Quellen = Langzeitgedächtnis (Modulares Snapshot-Modell):** Um den Kontext auch bei wachsender Codebasis
   kompakt und präzise zu halten, erzeugt `./scripts/snapshot.sh` getrennte, klar geschnittene Snapshots im
-  git-ignorierten Ordner `snapshots/`. Im Gemini Notebook liegen immer nur `snapshots/docs.md` als fester Kern sowie
-  die **1–2 Code-Snapshots**, die für die aktuelle Phase wirklich gebraucht werden.
+  git-ignorierten Ordner `snapshots/`. Im Gemini Notebook liegen immer nur `snapshots/meta.md` und `snapshots/specs.md`
+  als fester Kern sowie die **1–2 Code-Snapshots**, die für die aktuelle Phase wirklich gebraucht werden.
 * **Chats = kurzlebige Werkbank:** Wir arbeiten iterativ im Dialog („Human in the Loop“) mit **einem frischen Chat pro
   kleinem, testbarem Arbeitspaket** statt in einem endlosen Gesamt-Chat.
 
@@ -28,27 +28,29 @@ Inhalte sauber nach Dateien im Git-Repository:
 
 **Snapshot-Profile (`snapshots/`):**
 
-| Datei                       | Inhalt                                                                                       | Einsatz im Notebook                             |
-|:----------------------------|:---------------------------------------------------------------------------------------------|:------------------------------------------------|
-| `snapshots/docs.md`         | Alle `docs/*.md`, `Makefile`, `go.mod`, `web/package.json`, `scripts/snapshot.sh` + kompletter `git ls-files`-Index | **Immer aktiv** (fester Kern)                   |
-| `snapshots/backend.md`      | `cmd/`, `internal/`, `web/embed.go` (ohne `*_test.go`)                                       | Nur bei Backend-Arbeit, Bugs oder Phase 5       |
-| `snapshots/web_core.md`     | `web/src/{crypto,domain,storage,sync}/` im Volltext (ohne `*.test.ts`)                       | Aktiv in Phase 3                                |
-| `snapshots/web_core_api.md` | Wie `web_core.md`, aber via `repomix --compress` auf Typen & exportierte Signaturen gekürzt  | Aktiv in Phase 4 (Vertrag für die UI-Schicht)   |
-| `snapshots/web_ui.md`       | `web/index.html` & `web/src/` ohne Kernlogik, Tests, Zweitsprache (`de.ts`) & `currencies.ts` | Aktiv in Phase 4                                |
-| `snapshots/e2e.md`          | `web/e2e/` & `web/playwright.config.ts` (nur auf Abruf: `./scripts/snapshot.sh e2e`)         | Nur bei E2E-Testarbeit (Phase 5)                |
+| Datei                       | Inhalt                                                                                                                  | Einsatz im Notebook                                    |
+|:----------------------------|:------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------|
+| `snapshots/meta.md`         | `ARBEITSWEISE.md`, `roadmap.md`, `Makefile`, `.gitignore`, `lefthook.yml`, `README.md`, Container-/Build-/Lint-Configs, `scripts/snapshot.sh` + `git ls-files` | **Immer aktiv** (nach jedem Commit ersetzen)           |
+| `snapshots/specs.md`        | `docs/architecture.md`, `docs/protocol.md`, `docs/ui.md`                                                                | **Immer aktiv** (nur bei Spec-Änderung ersetzen)       |
+| `snapshots/backend.md`      | `cmd/`, `internal/`, `web/embed.go` (ohne `*_test.go`)                                                                  | Nur bei Backend-Arbeit, Bugs oder Phase 5              |
+| `snapshots/web_core.md`     | `web/src/{crypto,domain,storage,sync}/` im Volltext (ohne `*.test.ts`)                                                  | Aktiv in Phase 3                                       |
+| `snapshots/web_core_api.md` | Wie `web_core.md`, aber via `repomix --compress` auf Typen & exportierte Signaturen gekürzt                             | Aktiv in Phase 4 (Vertrag für die UI-Schicht)          |
+| `snapshots/web_ui.md`       | `web/index.html` & `web/src/` inkl. `i18n/de.ts`, ohne Kernlogik, Tests & `currencies.ts`                               | Aktiv in Phase 4 sowie bei E2E-Abnahme (Phase 5)       |
+| `snapshots/e2e.md`          | `web/e2e/` & `web/playwright.config.ts` (nur auf Abruf: `./scripts/snapshot.sh e2e`)                                    | Nur bei E2E-Testarbeit (Phase 5)                       |
 
 **Hygiene-Regeln fürs Notebook:**
 
 * **Schlankes Prinzip (1× Volltext + Verträge):** Maximal **ein** aktiver Arbeitsbereich liegt im Volltext im Notebook
   (z. B. `web_core.md` in Phase 3 oder `web_ui.md` in Phase 4). Fertige, aber genutzte Schichten liegen nur komprimiert
-  vor (`web_core_api.md`); unbeteiligte Schichten (z. B. `backend.md` während Phase 3/4) werden aus dem Notebook
-  entfernt.
+  vor (`web_core_api.md`); unbeteiligte Schichten (z. B. `backend.md` während Phase 4) werden aus dem Notebook entfernt.
+* **Keine Chat-Verläufe als Quelle:** Abgeschlossene Chats nicht als Quelle im Notebook belassen, damit lange
+  Verläufe beim Quellenabruf keine kompakten Repo-Dateien (`Makefile`, `ARBEITSWEISE.md`, Code) verdrängen.
 * **Tests standardmäßig draußen lassen:** Unit- und API-Tests (`*_test.go`, `*.test.ts`) fliegen pauschal aus den
   Code-Snapshots. Wird eine einzelne Testdatei ausnahmsweise benötigt, wird sie direkt im Chat eingefügt (oder für
   Playwright kurzfristig `snapshots/e2e.md` hochgeladen).
 * **Striktes Ersetzen pro Snapshot-Typ:** Nach jedem getesteten Commit werden im Notebook **nur die tatsächlich
-  geänderten** aktiven Snapshot-Dateien ersetzt – niemals Versions-Leichen (`v1`, `v2`, `final`) parallel stehen
-  lassen.
+  geänderten** aktiven Snapshot-Dateien ersetzt (`specs.md` also nur, wenn eine Fach-Spec geändert wurde) – niemals
+  Versions-Leichen (`v1`, `v2`, `final`) parallel stehen lassen.
 * **Keine Drift:** Lokale Hand-Korrekturen immer erst im Repo committen und die betroffenen Snapshots im Notebook
   aktualisieren, bevor der nächste Chat darauf aufbaut.
 
@@ -56,9 +58,11 @@ Inhalte sauber nach Dateien im Git-Repository:
 
 Jeder Chat folgt demselben festen Zyklus: **Scope klären → Umsetzen → Lokal testen → Erst dann übernehmen.**
 
-1. **Start (Fokus & Abgrenzung):** Zu Beginn eines Chats legen wir fest, welches konkrete Arbeitspaket aus der
-   `docs/roadmap.md` dran ist – und was explizit **nicht** Teil dieses Chats ist.
-2. **Umsetzung & Test:** Wir erarbeiten das Paket Schritt für Schritt und testen es lokal, bis es stabil läuft.
+1. **Start (Fokus & Abgrenzung):** Zu Beginn eines Chats benennen wir das konkrete Arbeitspaket aus der
+   `docs/roadmap.md` (möglichst schon kurz im Startprompt) – und grenzen ab, was explizit **nicht** Teil dieses
+   Chats ist.
+2. **Umsetzung & Test:** Wir erarbeiten das Paket Schritt für Schritt und testen es lokal über die `Makefile`-Targets,
+   bis es stabil läuft.
 3. **Abschlusskriterien (Definition of Done):** Ein Chat gilt erst als abgeschlossen, wenn:
     * [ ] das Arbeitspaket lokal getestet ist und fehlerfrei läuft,
     * [ ] bei Schnittstellen- oder Designänderungen **zuerst die betroffene Spec** in `docs/` angepasst wurde und danach
@@ -73,11 +77,18 @@ Jeder Chat folgt demselben festen Zyklus: **Scope klären → Umsetzen → Lokal
 
 ## 4. Verbindliche Regeln für Gemini (in jedem Chat)
 
-* **Kontext aus den Snapshots ziehen:** Behandle die in `docs.md` enthaltenen Specs und `docs/roadmap.md` als
+* **Kontext aus den Snapshots ziehen:** Behandle `meta.md` und die in `specs.md` enthaltenen Fach-Specs als
   verbindlichen Vertrag. Bringe bereits verworfene Ansätze nicht erneut ins Spiel.
-* **Nicht raten bei ausgeblendetem Code:** Wenn eine für die aktuelle Aufgabe relevante Datei nur im Datei-Index von
-  `docs.md` oder nur komprimiert in `*_api.md` sichtbar ist und deren konkrete Implementierung für eine sichere
-  Aussage benötigt wird, weise kurz darauf hin und bitte gezielt um den entsprechenden Ausschnitt statt zu raten.
+* **Erst Quellen prüfen, nicht unnötig nachfragen – und nicht raten:** Prüfe vor Rückfragen, ob eine benötigte Datei
+  in den aktiven Snapshots (`meta.md`, `specs.md`, `web_core_api.md`, `web_ui.md`) enthalten ist. Nur wenn eine für die
+  Aufgabe relevante Datei ausschließlich im Datei-Index von `meta.md` steht (z. B. Tests, `currencies.ts`) oder in
+  `*_api.md` komprimiert ist und die konkrete Implementierung benötigt wird, weise kurz darauf hin und bitte gezielt um
+  den Ausschnitt statt zu raten.
+* **Makefile zuerst:** Für Formatierung, Linting, Tests, Build und Dev-Server ausschließlich die Targets aus dem
+  `Makefile` verwenden (`make format`, `make lint`, `make test-go`, `make test-web`, `make test-e2e`, `make build`,
+  `make dev-api`, `make dev-web`) – keine direkten `cd web && npm run ...`-Kommandos vorschlagen.
+* **Stack-Leitplanken (Preact 11):** Keine `JSX.TargetedEvent`-Typen verwenden (stattdessen Standard-DOM-Events wie
+  `Event`/`KeyboardEvent` mit `event.currentTarget` nutzen) und bei `RefObject`-Props explizit `| null` zulassen.
 * **Strikt im Scope bleiben:** Bearbeite ausschließlich das vereinbarte Arbeitspaket des aktuellen Chats – kein
   ungefragtes Umschreiben anderer Module, kein Over-Engineering, keine Nebenbaustellen.
 * **Spec vor Code:** Widerspricht eine Idee oder Änderung einer bestehenden Spec, weise kurz darauf hin und schlage
