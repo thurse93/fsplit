@@ -7,6 +7,8 @@ export interface BottomSheetProps {
   readonly open: boolean;
   readonly onClose: () => void;
   readonly title: string;
+  /** Optional element to receive initial focus when the sheet opens. */
+  readonly initialFocusRef?: { readonly current: HTMLElement | null };
   readonly footer?: ComponentChildren;
   readonly children: ComponentChildren;
 }
@@ -24,10 +26,19 @@ const FOCUSABLE_SELECTOR = [
  * Accessible mobile-first modal bottom sheet with dvh sizing, Escape handling,
  * keyboard focus trap, and focus restoration on close.
  */
-export function BottomSheet({ open, onClose, title, footer, children }: BottomSheetProps) {
+export function BottomSheet({
+  open,
+  onClose,
+  title,
+  initialFocusRef,
+  footer,
+  children,
+}: BottomSheetProps) {
   const { t } = useI18n();
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
@@ -38,7 +49,10 @@ export function BottomSheet({ open, onClose, title, footer, children }: BottomSh
     document.body.style.overflow = 'hidden';
 
     const dialogEl = dialogRef.current;
-    if (dialogEl) {
+    const preferredTarget = initialFocusRef?.current;
+    if (preferredTarget) {
+      preferredTarget.focus();
+    } else if (dialogEl) {
       const focusables = dialogEl.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
       const firstFocusable = focusables[0];
       if (firstFocusable) {
@@ -51,7 +65,7 @@ export function BottomSheet({ open, onClose, title, footer, children }: BottomSh
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
 
@@ -86,7 +100,7 @@ export function BottomSheet({ open, onClose, title, footer, children }: BottomSh
       document.body.style.overflow = prevOverflow;
       previouslyFocused?.focus();
     };
-  }, [open, onClose]);
+  }, [open, initialFocusRef]);
 
   if (!open) {
     return null;

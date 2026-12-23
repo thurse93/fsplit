@@ -16,7 +16,7 @@ web/test-results/
 
 # local overrides & databases
 lefthook-local.yml
-data/
+/data/
 *.db
 *.db-shm
 *.db-wal
