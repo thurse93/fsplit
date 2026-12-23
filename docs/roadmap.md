@@ -44,7 +44,7 @@ Dieses Dokument hält erledigte Meilensteine, den aktuellen Fokus, bekannte Prob
 
 ## Bekannte Bugs & Offene Punkte
 
-* *(aktuell keine)*
+* *WAL-Konfiguration in SQLite* - derzeit unklar, die vorgeschlagene WAL-Konfiguration vollumfänglich greift. Bei der Implementierung drauf achten, sonst erstmal ignorieren.
 
 ---
 
