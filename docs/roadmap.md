@@ -7,7 +7,8 @@ Dieses Dokument hält erledigte Meilensteine, den aktuellen Fokus, bekannte Prob
 ## Aktueller Fokus & Exakter nächster Schritt
 
 * **Aktuelle Phase:** Phase 1 – Spezifikation & Fundament
-* [ ] Projekt-Grundgerüst aufsetzen (Verzeichnisstruktur, Build, Linting, Test-Setup)
+* [ ] Projekt-Grundgerüst aufsetzen (Verzeichnisstruktur, Build, Linting, Test-Setup: Go, Vitest & Playwright-Smoke-Test gegen das gebaute Binary)
+
 ---
 
 ## Meilensteine (v1 – Grundausbau)
@@ -38,7 +39,7 @@ Dieses Dokument hält erledigte Meilensteine, den aktuellen Fokus, bekannte Prob
 
 ### Phase 5: Betrieb & Release v1
 * [ ] Container-Build (einzelnes leichtgewichtiges Image) & Konfigurations-/Reverse-Proxy-Dokumentation (`README.md`)
-* [ ] End-to-End-Abnahme aller Kern- und Randfälle (Offline-Erstellung, Ablauf/Read-Only, Konflikt-Auflösung, Link-Transfer)
+* [ ] End-to-End-Abnahme aller Kern- und Randfälle über die E2E-Suite (Offline-Erstellung, Ablauf/Read-Only, Konflikt-Auflösung, Undo, Link-Transfer)
 
 ---
 

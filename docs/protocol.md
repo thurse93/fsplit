@@ -1,69 +1,108 @@
 # Tech-Stack, Datenmodell, Krypto & Sync-Protokoll
 
-Dieses Dokument spezifiziert verbindlich den technischen Stack, das Kryptographie-Protokoll, das Event- und Domänenmodell sowie die HTTP-Schnittstelle von **fsplit**. Es konkretisiert die Leitprinzipien aus `docs/architecture.md` und bildet den Vertrag zwischen Backend und Client.
+Dieses Dokument spezifiziert verbindlich den technischen Stack, das Kryptographie-Protokoll, das Event- und
+Domänenmodell sowie die HTTP-Schnittstelle von **fsplit**. Es konkretisiert die Leitprinzipien aus`docs/architecture.md`
+und bildet den Vertrag zwischen Backend und Client.
 
 ---
 
 ## 1. Tech-Stack
 
 ### 1.1 Backend (Blind-Peer-Server)
+
 * **Sprache & Runtime:** Go (aktuelle stabile Version, ≥ 1.27), ausgeliefert als einzelnes statisches Binary.
-* **HTTP-Server:** Go-Standardbibliothek (`net/http` inkl. Method-/Pattern-Routing). Das gebaute Frontend wird über `embed.FS` direkt in das Binary eingebettet.
-* **Persistenz:** SQLite im **WAL-Modus** (`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;`) über den reinen Go-Treiber `modernc.org/sqlite` (kein CGO erforderlich).
-* **Abstraktion:** Sämtliche Datenbankzugriffe werden hinter einem schlanken Go-Interface (`Store`) gekapselt, um spätere alternative Backends (z. B. PostgreSQL) ohne Änderung der HTTP-Schicht zu ermöglichen.
+* **HTTP-Server:** Go-Standardbibliothek (`net/http` inkl. Method-/Pattern-Routing). Das gebaute Frontend wird über
+  `embed.FS` direkt in das Binary eingebettet.
+* **Persistenz:** SQLite im **WAL-Modus** (`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;`)
+  über den reinen Go-Treiber `modernc.org/sqlite` (kein CGO erforderlich).
+* **Abstraktion:** Sämtliche Datenbankzugriffe werden hinter einem schlanken Go-Interface (`Store`) gekapselt, um
+  spätere alternative Backends (z. B. PostgreSQL) ohne Änderung der HTTP-Schicht zu ermöglichen.
 
 ### 1.2 Frontend (Local-First PWA)
-* **Sprache & Build:** TypeScript (`strict: true`), Vite, `vite-plugin-pwa` (Workbox-basierter Service Worker mit stillen Hintergrund-Updates).
-* **UI-Framework:** **Preact** – minimale Runtime (~4 kB), Standard-JSX, strikte Trennung zwischen UI-Schicht und frameworkfreier Kernlogik.
-* **Styling:** Tailwind CSS unter strikter Verwendung logischer CSS-Eigenschaften (`ps-*`, `pe-*`, `ms-*`, `me-*`, `text-start`, `text-end`) für spätere RTL-Kompatibilität.
-* **Lokaler Speicher:** **IndexedDB** über den minimalen Wrapper `idb` (robuster gegenüber iOS-PWA-Speichergrenzen und für Event-Log/Outbox besser geeignet als `localStorage`).
-* **Kryptographie:** Ausschließlich native Browser-**WebCrypto API** (`crypto.subtle` und `crypto.getRandomValues`) – keine Drittanbieter-Kryptobibliotheken.
-* **Testing:** Vitest für Unit- und Integrationstests der UI-unabhängigen Kernlogik (Krypto, Domänenarithmetik, Reducer, Sync-Engine); Go `testing` + `httptest` für Backend- und API-Tests.
+
+* **Sprache & Build:** TypeScript (`strict: true`), Vite, `vite-plugin-pwa` (Workbox-basierter Service Worker mit
+  stillen Hintergrund-Updates).
+* **UI-Framework:** **Preact** – minimale Runtime (~4 kB), Standard-JSX, strikte Trennung zwischen UI-Schicht und
+  frameworkfreier Kernlogik.
+* **Styling:** Tailwind CSS unter strikter Verwendung logischer CSS-Eigenschaften (`ps-*`, `pe-*`, `ms-*`, `me-*`,
+  `text-start`, `text-end`) für spätere RTL-Kompatibilität.
+* **Lokaler Speicher:** **IndexedDB** über den minimalen Wrapper `idb` (robuster gegenüber iOS-PWA-Speichergrenzen und
+  für Event-Log/Outbox besser geeignet als `localStorage`).
+* **Kryptographie:** Ausschließlich native Browser-**WebCrypto API** (`crypto.subtle` und `crypto.getRandomValues`) –
+  keine Drittanbieter-Kryptobibliotheken.
+
+### 1.3 Teststrategie & Verantwortlichkeiten
+
+Die Qualitätssicherung folgt einer schlanken **3-Schichten-Aufteilung** mit klar getrennten Zuständigkeiten – bewusst *
+*ohne** zusätzlichen UI-Komponententest-Layer dazwischen:
+
+| Schicht                          | Tooling                     | Was wird hier getestet? (Verantwortlichkeit)                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Bewusst **nicht** hier                                                                        |
+|:---------------------------------|:----------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:----------------------------------------------------------------------------------------------|
+| **1. Backend-Unit- & API-Tests** | Go `testing` + `httptest`   | SQLite-`Store` (WAL, Transaktionen, Kaskadenlöschung, TTL-Prüfung & Cleanup-Worker), HTTP-API-Vertrag, Auth & Anti-Enumeration (`404` statt `403`), Idempotenz bei Retries, Zombie-Gruppen-Schutz, Größenlimits (`400`/`413`), Config-Parsing, Security-Header                                                                                                                                                                                                                                           | Browser-Verhalten, Krypto-Klartexte, UI-Logik                                                 |
+| **2. Client-Kernlogik-Tests**    | Vitest                      | UI-unabhängige Logik: WebCrypto/HKDF/AES-256-GCM-Testvektoren, URL-Fragment- & Link-Export/-Import-Validierung, strikte Zahlen-Eingabeparsing-Regeln, exakte Ganzzahl-Arithmetik & deterministische Rundung, minimaler Schuldenausgleich, Event-Reducer (LWW, Undo, Offline-Teilnehmer-Konflikt, Vorwärtskompatibilität), Sync-Engine (Lebenszyklus-Übergänge, Batching, Fehlerbehandlung), sicherer Announcement-Token-Parser                                                                           | DOM-Rendering, CSS/Layout, echtes Backend                                                     |
+| **3. Browser-E2E-Tests**         | Playwright *(nur Chromium)* | Schlanke Critical-Path-Suite (~5–10 Tests) direkt gegen das **gebaute Go-Binary** (inkl. eingebettetem Frontend via `embed.FS`) und eine temporäre SQLite-DB: Integration & Security-Header, reale Browser-APIs (WebCrypto, IndexedDB, URL-Fragment, Service Worker) sowie Kern-User-Journeys inkl. Mehrgeräte- & Offline-Szenarien: Smoke-Test, Offline-Erstellung (`local_pending`) & Sync, Teilen/Öffnen auf Gerät B, Konflikt-Auflösung, `expired`/Read-Only, Undo nach Löschen, Link-Export/-Import | Detail-Randfälle von Arithmetik, Rundung oder Parsern (bereits durch Schicht 1 & 2 abgedeckt) |
 
 ---
 
 ## 2. Kryptographie- & Link-Protokoll (`v1`)
 
-Sämtliche fachlichen Daten werden rein symmetrisch Ende-zu-Ende-verschlüsselt. Alle Kodierungen binärer Werte im Protokoll nutzen **Base64URL ohne Padding** (RFC 4648 §5, Zeichenvorrat `[A-Za-z0-9_-]`).
+Sämtliche fachlichen Daten werden rein symmetrisch Ende-zu-Ende-verschlüsselt. Alle Kodierungen binärer Werte im
+Protokoll nutzen **Base64URL ohne Padding** (RFC 4648 §5, Zeichenvorrat `[A-Za-z0-9_-]`).
 
 ### 2.1 Gruppenlink-Format
+
 ```text
 https://<host>/#v1.<secret>
 ```
+
 * **`v1.`**: Protokollversions-Präfix.
-* **`<secret>`**: 32 kryptografisch zufällige Bytes (256 Bit, erzeugt via `crypto.getRandomValues`), Base64URL-kodiert ohne Padding (exakt 43 Zeichen).
-* Da das Geheimnis im URL-Fragment (`#...`) steht, wird es vom Browser niemals in HTTP-Requests an den Server übermittelt.
+* **`<secret>`**: 32 kryptografisch zufällige Bytes (256 Bit, erzeugt via `crypto.getRandomValues`), Base64URL-kodiert
+  ohne Padding (exakt 43 Zeichen).
+* Da das Geheimnis im URL-Fragment (`#...`) steht, wird es vom Browser niemals in HTTP-Requests an den Server
+  übermittelt.
 
 ### 2.2 Schlüsselableitung (HKDF-SHA-256)
-Aus den rohen 32 Bytes des `<secret>` (Input Keying Material, IKM) leitet der Client deterministisch mittels **HKDF-SHA-256** (RFC 5869, `salt` = 32 Null-Bytes) drei streng getrennte Werte ab:
 
-| Abgeleiteter Wert | HKDF `info` (UTF-8) | Länge | Verwendung |
-| :--- | :--- | :--- | :--- |
-| **`groupId`** | `fsplit:v1:group-id` | 16 Bytes (128 Bit) | Base64URL-kodiert (22 Zeichen) als Gruppen-Identifier in der HTTP-API |
-| **`encKey`** | `fsplit:v1:enc-key` | 32 Bytes (256 Bit) | AES-256-GCM-Schlüssel (`extractable: false`) für Event-Payloads |
+Aus den rohen 32 Bytes des `<secret>` (Input Keying Material, IKM) leitet der Client deterministisch mittels *
+*HKDF-SHA-256** (RFC 5869, `salt` = 32 Null-Bytes) drei streng getrennte Werte ab:
+
+| Abgeleiteter Wert | HKDF `info` (UTF-8)      | Länge              | Verwendung                                                                          |
+|:------------------|:-------------------------|:-------------------|:------------------------------------------------------------------------------------|
+| **`groupId`**     | `fsplit:v1:group-id`     | 16 Bytes (128 Bit) | Base64URL-kodiert (22 Zeichen) als Gruppen-Identifier in der HTTP-API               |
+| **`encKey`**      | `fsplit:v1:enc-key`      | 32 Bytes (256 Bit) | AES-256-GCM-Schlüssel (`extractable: false`) für Event-Payloads                     |
 | **`accessToken`** | `fsplit:v1:access-token` | 32 Bytes (256 Bit) | Base64URL-kodiert (43 Zeichen) im HTTP-Header `Authorization: Bearer <accessToken>` |
 
-* **Schutz gegen Log-Leaks:** Der Server speichert niemals den `accessToken` im Klartext, sondern ausschließlich dessen **SHA-256-Hash** über die UTF-8-Bytes des Base64URL-Strings (`access_token_hash`, 32 Bytes). Vergleiche erfolgen in konstanter Zeit (`crypto/subtle.ConstantTimeCompare`). Selbst wenn eine `groupId` in Reverse-Proxy-Access-Logs sichtbar wird, sind ohne Kenntnis des Links weder Lese- noch Schreibzugriffe möglich.
+* **Schutz gegen Log-Leaks:** Der Server speichert niemals den `accessToken` im Klartext, sondern ausschließlich dessen*
+  *SHA-256-Hash** über die UTF-8-Bytes des Base64URL-Strings (`access_token_hash`, 32 Bytes). Vergleiche erfolgen in
+  konstanter Zeit (`crypto/subtle.ConstantTimeCompare`). Selbst wenn eine `groupId` in Reverse-Proxy-Access-Logs
+  sichtbar wird, sind ohne Kenntnis des Links weder Lese- noch Schreibzugriffe möglich.
 
 ### 2.3 Event-Verschlüsselung (AES-256-GCM)
+
 Jedes Event wird einzeln verschlüsselt:
+
 * **Algorithmus:** `AES-GCM` mit 256-Bit-`encKey` und 128-Bit-Authentifizierungs-Tag (16 Bytes).
-* **Nonce (`iv`):** Pro Event exakt 12 frisch erzeugte zufällige Bytes (`crypto.getRandomValues`), Base64URL-kodiert (16 Zeichen). Eine Nonce darf niemals wiederverwendet werden.
+* **Nonce (`iv`):** Pro Event exakt 12 frisch erzeugte zufällige Bytes (`crypto.getRandomValues`), Base64URL-kodiert (16
+  Zeichen). Eine Nonce darf niemals wiederverwendet werden.
 * **Klartext:** UTF-8-kodiertes JSON des Event-Payloads (Abschnitt 3.2).
 * **Additional Authenticated Data (AAD):** UTF-8-Bytes des kanonischen Strings:
   ```text
   fsplit:v1|<groupId>|<eventId>
   ```
-  Da weder `groupId` (Base64URL) noch `eventId` (UUIDv4) das Zeichen `|` enthalten, bindet dies den Ciphertext eindeutig an Protokollversion, Gruppe und Event-ID und verhindert Replay-/Umetikettierungs- sowie Cross-Group-Manipulationen.
-* **Ciphertext (`payload`):** Ausgabe von WebCrypto `AES-GCM` (Ciphertext inklusive angehängtem 16-Byte-Auth-Tag), Base64URL-kodiert.
+  Da weder `groupId` (Base64URL) noch `eventId` (UUIDv4) das Zeichen `|` enthalten, bindet dies den Ciphertext eindeutig
+  an Protokollversion, Gruppe und Event-ID und verhindert Replay-/Umetikettierungs- sowie Cross-Group-Manipulationen.
+* **Ciphertext (`payload`):** Ausgabe von WebCrypto `AES-GCM` (Ciphertext inklusive angehängtem 16-Byte-Auth-Tag),
+  Base64URL-kodiert.
 
 ---
 
 ## 3. Event- & Domänenmodell
 
-Die Synchronisation basiert auf einem **Append-Only Event-Log** pro Gruppe. Der Server kennt lediglich die äußere Hülle (Envelope); die gesamte fachliche Projektion geschieht deterministisch im Client.
+Die Synchronisation basiert auf einem **Append-Only Event-Log** pro Gruppe. Der Server kennt lediglich die äußere
+Hülle (Envelope); die gesamte fachliche Projektion geschieht deterministisch im Client.
 
 ### 3.1 Event-Envelope (Server-seitig sichtbar)
+
 ```json
 {
   "seq": 12,
@@ -73,14 +112,19 @@ Die Synchronisation basiert auf einem **Append-Only Event-Log** pro Gruppe. Der 
   "payload": "<base64url-ciphertext-mit-tag>"
 }
 ```
-* **`seq`**: Strikt monoton steigende, 1-basierte Ganzzahl pro Gruppe, ausschließlich vom Server bei Speicherung vergeben (fehlt bei noch nicht synchronisierten Outbox-Events).
-* **`eventId`**: Clientseitig erzeugte UUIDv4 (`crypto.randomUUID()`), Kleinbuchstaben mit Bindestrichen. Dient der Idempotenz bei Netzwerk-Retries.
+
+* **`seq`**: Strikt monoton steigende, 1-basierte Ganzzahl pro Gruppe, ausschließlich vom Server bei Speicherung
+  vergeben (fehlt bei noch nicht synchronisierten Outbox-Events).
+* **`eventId`**: Clientseitig erzeugte UUIDv4 (`crypto.randomUUID()`), Kleinbuchstaben mit Bindestrichen. Dient der
+  Idempotenz bei Netzwerk-Retries.
 * **`v`**: Protokollversion des Events (aktuell `1`).
 
 ### 3.2 Verschlüsselte Event-Payloads (Klartext im Client)
+
 Jeder entschlüsselte Payload ist ein JSON-Objekt mit `type` und `data`:
 
 #### 1. `group.init` (Initialisierung der Gruppe – zwingend `seq = 1`)
+
 ```json
 {
   "type": "group.init",
@@ -92,11 +136,14 @@ Jeder entschlüsselte Payload ist ein JSON-Objekt mit `type` und `data`:
   }
 }
 ```
+
 * `name`: 1–100 Zeichen (getrimmt).
 * `currencyCode`: ISO-4217-Code (3 ASCII-Großbuchstaben, z. B. `EUR`, `USD`, `JPY`). Unveränderlich nach Anlage.
-* `minorUnitDigits`: Ganzzahl `0..4` (z. B. `2` für EUR/USD, `0` für JPY). Wird direkt gespeichert, damit historische Gruppen unabhängig von externen Währungstabellen dauerhaft korrekt berechnet werden.
+* `minorUnitDigits`: Ganzzahl `0..4` (z. B. `2` für EUR/USD, `0` für JPY). Wird direkt gespeichert, damit historische
+  Gruppen unabhängig von externen Währungstabellen dauerhaft korrekt berechnet werden.
 
 #### 2. `group.meta.update` (Umbenennen der Gruppe)
+
 ```json
 {
   "type": "group.meta.update",
@@ -107,6 +154,7 @@ Jeder entschlüsselte Payload ist ein JSON-Objekt mit `type` und `data`:
 ```
 
 #### 3. `participant.upsert` (Teilnehmer anlegen oder umbenennen)
+
 ```json
 {
   "type": "participant.upsert",
@@ -116,9 +164,11 @@ Jeder entschlüsselte Payload ist ein JSON-Objekt mit `type` und `data`:
   }
 }
 ```
+
 * `participantId`: Stabile UUIDv4. Umbenennungen senden denselben Identifier mit neuem `name` (1–60 Zeichen, getrimmt).
 
 #### 4. `participant.delete` (Teilnehmer löschen)
+
 ```json
 {
   "type": "participant.delete",
@@ -127,12 +177,15 @@ Jeder entschlüsselte Payload ist ein JSON-Objekt mit `type` und `data`:
   }
 }
 ```
+
 * Die UI erlaubt das Löschen nur, solange der Teilnehmer an keinem aktiven Eintrag beteiligt ist.
 
 #### 5. `entry.upsert` (Ausgabe oder Ausgleichszahlung anlegen / vollständig ersetzen)
+
 Jeder Eintrag wird als **unteilbare Einheit** geschrieben.
 
 **Variante A – Ausgabe (`kind: "expense"`):**
+
 ```json
 {
   "type": "entry.upsert",
@@ -143,29 +196,40 @@ Jeder Eintrag wird als **unteilbare Einheit** geschrieben.
     "date": "2026-08-02",
     "amount": 4550,
     "payers": [
-      { "participantId": "3f2504e0-4f89-41d3-9a0c-0305e82c3301", "amount": 4550 }
+      {
+        "participantId": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+        "amount": 4550
+      }
     ],
     "split": {
       "mode": "equal",
       "participants": [
-        { "participantId": "3f2504e0-4f89-41d3-9a0c-0305e82c3301" },
-        { "participantId": "7c9e6679-7425-40de-944b-e07fc1f90ae7" }
+        {
+          "participantId": "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
+        },
+        {
+          "participantId": "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+        }
       ]
     },
     "updatedAt": "2026-08-02T20:10:00Z"
   }
 }
 ```
+
 * `description`: 1–200 Zeichen (getrimmt).
 * `date`: Lokales Kalendardatum `YYYY-MM-DD` (vermeidet Zeitzonen-Verschiebungen).
 * `amount`: Positive Ganzzahl (`1 .. 999_999_999_999`) in kleinsten Währungseinheiten.
-* `payers`: Mindestens 1 Eintrag, eindeutige `participantId`s, jeder `amount > 0`, Summe aller `payers[].amount === entry.amount`. *(Die UI bedient in v1 einen einzelnen Zahler; das Datenmodell unterstützt mehrere Zahler ab Tag 1.)*
+* `payers`: Mindestens 1 Eintrag, eindeutige `participantId`s, jeder `amount > 0`, Summe aller
+  `payers[].amount === entry.amount`. *(Die UI bedient in v1 einen einzelnen Zahler; das Datenmodell unterstützt mehrere
+  Zahler ab Tag 1.)*
 * `split.mode`:
     * `"equal"`: `participants` enthält `{ participantId }` (mind. 1, eindeutig).
     * `"exact"`: `participants` enthält `{ participantId, amount }` (`amount >= 0`, Summe `=== entry.amount`).
     * `"shares"`: `participants` enthält `{ participantId, shares }` (positive Ganzzahl `shares >= 1`, mind. 1 Eintrag).
 
 **Variante B – Ausgleichszahlung (`kind: "settlement"`):**
+
 ```json
 {
   "type": "entry.upsert",
@@ -181,9 +245,11 @@ Jeder Eintrag wird als **unteilbare Einheit** geschrieben.
   }
 }
 ```
+
 * `fromParticipantId !== toParticipantId`, `amount > 0`, `note` optional (0–200 Zeichen).
 
 #### 6. `entry.delete` (Eintrag löschen – Tombstone)
+
 ```json
 {
   "type": "entry.delete",
@@ -194,11 +260,20 @@ Jeder Eintrag wird als **unteilbare Einheit** geschrieben.
 ```
 
 ### 3.3 Deterministischer Reducer, Konfliktlösung & Undo
-* **Projektion:** Alle bestätigten Server-Events werden strikt in aufsteigender `seq`-Reihenfolge reduziert; darauf aufbauend werden lokal noch nicht synchronisierte Outbox-Events in lokaler Erstellungsreihenfolge für die sofortige Anzeige angewendet.
-* **Last-Write-Wins (LWW):** Ein `entry.upsert` überschreibt den vorherigen Zustand derselben `entryId` vollständig (inkl. Reaktivierung nach einem vorherigen `entry.delete`). Bei paralleler Offline-Bearbeitung gewinnt deterministisch die später beim Server eingetroffene Version (höhere `seq`).
-* **Undo-Mechanik:** Das kurzfristige „Rückgängig“ nach dem Löschen erzeugt einfach ein neues `entry.upsert`-Event mit dem zuvor gesicherten Snapshot des Eintrags (kein separater Papierkorb, keine blockierte Outbox).
-* **Offline-Konflikt bei Teilnehmer-Löschung:** Löscht Client A offline einen Teilnehmer `P`, während Client B offline eine Ausgabe für `P` anlegt, darf kein Datenverlust entstehen: Der Reducer markiert `P` als `deleted: true`, behält aber Namen und ID als Fallback-Auflösung bei, solange ein aktiver Eintrag `P` referenziert.
-* **Vorwärtskompatibilität:** Unbekannte Event-Typen oder zusätzliche Felder innerhalb bekannter Events werden vom Reducer ohne Abbruch ignoriert.
+
+* **Projektion:** Alle bestätigten Server-Events werden strikt in aufsteigender `seq`-Reihenfolge reduziert; darauf
+  aufbauend werden lokal noch nicht synchronisierte Outbox-Events in lokaler Erstellungsreihenfolge für die sofortige
+  Anzeige angewendet.
+* **Last-Write-Wins (LWW):** Ein `entry.upsert` überschreibt den vorherigen Zustand derselben `entryId` vollständig (
+  inkl. Reaktivierung nach einem vorherigen `entry.delete`). Bei paralleler Offline-Bearbeitung gewinnt deterministisch
+  die später beim Server eingetroffene Version (höhere `seq`).
+* **Undo-Mechanik:** Das kurzfristige „Rückgängig“ nach dem Löschen erzeugt einfach ein neues `entry.upsert`-Event mit
+  dem zuvor gesicherten Snapshot des Eintrags (kein separater Papierkorb, keine blockierte Outbox).
+* **Offline-Konflikt bei Teilnehmer-Löschung:** Löscht Client A offline einen Teilnehmer `P`, während Client B offline
+  eine Ausgabe für `P` anlegt, darf kein Datenverlust entstehen: Der Reducer markiert `P` als `deleted: true`, behält
+  aber Namen und ID als Fallback-Auflösung bei, solange ein aktiver Eintrag `P` referenziert.
+* **Vorwärtskompatibilität:** Unbekannte Event-Typen oder zusätzliche Felder innerhalb bekannter Events werden vom
+  Reducer ohne Abbruch ignoriert.
 
 ---
 
@@ -207,58 +282,77 @@ Jeder Eintrag wird als **unteilbare Einheit** geschrieben.
 Sämtliche Berechnungen erfolgen ausschließlich in **Ganzzahlen** (kleinste Währungseinheit) ohne Fließkomma-Arithmetik.
 
 ### 4.1 Deterministische Aufteilung (`split`)
+
 * **`exact`:** Die gespeicherten Beträge werden direkt übernommen.
 * **`equal`:** Bei Betrag $A$ und $n$ Beteiligten:
     1. Beteiligte aufsteigend lexikografisch nach `participantId` (ASCII/Codepoint-Sortierung) ordnen.
     2. Basisanteil $b = \lfloor A / n \rfloor$, Rest $r = A \bmod n$.
     3. Die ersten $r$ Beteiligten erhalten $b + 1$, die übrigen $b$.
-* **`shares` (Größter-Rest-Verfahren / Hamilton):** Bei Betrag $A$, Gewichten $w_i \in \mathbb{N}^+$ und $W = \sum w_i$ (Zwischenprodukte mit `BigInt` berechnen):
+* **`shares` (Größter-Rest-Verfahren / Hamilton):** Bei Betrag $A$, Gewichten $w_i \in \mathbb{N}^+$und $W = \sum w_i$ (
+  Zwischenprodukte mit `BigInt` berechnen):
     1. Basisanteil $b_i = \lfloor (A \cdot w_i) / W \rfloor$ und ganzzahliger Rest $r_i = (A \cdot w_i) \bmod W$.
-    2. Rest-Cents $d = A - \sum b_i$ einzeln (+1) an die $d$ Beteiligten mit dem größten $r_i$ verteilen; bei identischem $r_i$ gewinnt die lexikografisch kleinere `participantId`.
+    2. Rest-Cents $d = A - \sum b_i$ einzeln (+1) an die $d$ Beteiligten mit dem größten $r_i$ verteilen; bei
+       identischem $r_i$ gewinnt die lexikografisch kleinere `participantId`.
 
 ### 4.2 Salden & Gesamtausgaben
+
 * **Saldo pro Teilnehmer:**
     * Für jede aktive `expense`: Zahler erhalten `+payer.amount`, Beteiligte erhalten `-splitAmount`.
-    * Für jede aktive `settlement`: `fromParticipantId` erhält `+amount` (Schuld sinkt), `toParticipantId` erhält `-amount` (Guthaben sinkt).
+    * Für jede aktive `settlement`: `fromParticipantId` erhält `+amount` (Schuld sinkt), `toParticipantId` erhält
+      `-amount` (Guthaben sinkt).
     * **Invariante:** Die Summe aller Salden in einer Gruppe beträgt immer exakt `0`.
-* **Gesamtausgaben:** Summe über `amount` aller aktiven Einträge mit `kind === "expense"`. Einträge mit `kind === "settlement"` fließen explizit **nicht** ein.
+* **Gesamtausgaben:** Summe über `amount` aller aktiven Einträge mit `kind === "expense"`. Einträge mit
+  `kind === "settlement"` fließen explizit **nicht** ein.
 
 ### 4.3 Minimaler Schuldenausgleich
+
 Ziel ist die minimale Anzahl an Transfers zur vollständigen Begleichung aller Salden (deterministisch auf jedem Gerät):
+
 1. Alle Teilnehmer mit Saldo `0` herausfiltern. Verbleiben $k$ Teilnehmer.
-2. **Exakte Lösung für $k \le 16$:** Zerlegung der $k$ Salden in die maximale Anzahl disjunkter Teilmengen mit Teilsumme `0` mittels Bitmasken-DP ($2^{16} = 65\,536$ Zustände, Rechenzeit < 2 ms). Jede irreduzible Null-Summen-Teilmenge der Größe $m$ wird in exakt $m - 1$ Transfers aufgelöst.
-3. **Skalierungs-Fallback für $k > 16$:** Zunächst exakte Gegenpaare ($s_a + s_b = 0$) direkt matchen (Tie-Breaking nach lexikografisch kleinerer `participantId`), danach deterministischer Greedy-Ausgleich (größter Schuldner zahlt an größten Gläubiger, Tie-Breaking nach `participantId`).
+2. **Exakte Lösung für $k \le 16$:** Zerlegung der $k$ Salden in die maximale Anzahl disjunkter Teilmengen mit Teilsumme
+   `0` mittels Bitmasken-DP ($2^{16} = 65\,536$ Zustände, Rechenzeit < 2 ms). Jede irreduzible Null-Summen-Teilmenge der
+   Größe $m$ wird in exakt $m - 1$ Transfers aufgelöst.
+3. **Skalierungs-Fallback für $k > 16$:** Zunächst exakte Gegenpaare ($s_a + s_b = 0$) direkt matchen (Tie-Breaking nach
+   lexikografisch kleinerer `participantId`), danach deterministischer Greedy-Ausgleich (größter Schuldner zahlt an
+   größten Gläubiger, Tie-Breaking nach `participantId`).
 
 ---
 
 ## 5. Leitplanken & Technische Limits
 
-| Parameter | Limit | Durchsetzung & Begründung |
-| :--- | :--- | :--- |
-| **Max. aktive Teilnehmer pro Gruppe** | **50** | Clientseitig erzwungen; schützt Bedienung und Event-Größe |
-| **Max. Ciphertext-Größe pro Event** | **16 KiB (16.384 Bytes)** | Server prüft dekodierte `payload`-Größe; voll belegter 50-Personen-Eintrag liegt bei ~4–5 KiB (> 3× Puffer) |
-| **Max. Events pro Push-Request** | **50 Events** | Server lehnt größere Batches mit `400 Bad Request` ab |
-| **Max. HTTP-Request-Body** | **256 KiB (262.144 Bytes)** | Server erzwingt Limit via `http.MaxBytesReader` (`413 Payload Too Large`) |
-| **Max. Events pro Pull-Seite** | **500 Events** | Server-Pagination über `hasMore: true` |
-| **Max. Einträge pro Gruppe** | **Kein fachliches Limit** | Bewusst unbegrenzt für langlebige Gruppen |
+| Parameter                             | Limit                       | Durchsetzung & Begründung                                                                                   |
+|:--------------------------------------|:----------------------------|:------------------------------------------------------------------------------------------------------------|
+| **Max. aktive Teilnehmer pro Gruppe** | **50**                      | Clientseitig erzwungen; schützt Bedienung und Event-Größe                                                   |
+| **Max. Ciphertext-Größe pro Event**   | **16 KiB (16.384 Bytes)**   | Server prüft dekodierte `payload`-Größe; voll belegter 50-Personen-Eintrag liegt bei ~4–5 KiB (> 3× Puffer) |
+| **Max. Events pro Push-Request**      | **50 Events**               | Server lehnt größere Batches mit `400 Bad Request` ab                                                       |
+| **Max. HTTP-Request-Body**            | **256 KiB (262.144 Bytes)** | Server erzwingt Limit via `http.MaxBytesReader` (`413 Payload Too Large`)                                   |
+| **Max. Events pro Pull-Seite**        | **500 Events**              | Server-Pagination über `hasMore: true`                                                                      |
+| **Max. Einträge pro Gruppe**          | **Kein fachliches Limit**   | Bewusst unbegrenzt für langlebige Gruppen                                                                   |
 
 ---
 
 ## 6. HTTP-API Spezifikation (`/api/v1`)
 
 * **Format:** Alle JSON-Endpunkte erwarten und liefern `Content-Type: application/json; charset=utf-8`.
-* **Same-Origin-only:** Die API ist ausschließlich für den vom selben Origin ausgelieferten Client bestimmt. Der Server setzt bewusst keine CORS-Header (`Access-Control-Allow-Origin`).
-* **Security-Header:** Für ausgelieferte App-Antworten setzt der Server restriktive Sicherheits-Header, insbesondere eine `Content-Security-Policy` mit `connect-src 'self'` und `frame-ancestors 'none'`.
+* **Same-Origin-only:** Die API ist ausschließlich für den vom selben Origin ausgelieferten Client bestimmt. Der Server
+  setzt bewusst keine CORS-Header (`Access-Control-Allow-Origin`).
+* **Security-Header:** Für ausgelieferte App-Antworten setzt der Server restriktive Sicherheits-Header, insbesondere
+  eine `Content-Security-Policy` mit `connect-src 'self'` und `frame-ancestors 'none'`.
 
 ### 6.1 Authentifizierung & Anti-Enumeration
+
 Alle Gruppen-Endpunkte erfordern den Header:
+
 ```http
 Authorization: Bearer <accessToken>
 ```
+
 * Fehlt der Header oder ist syntaktisch ungültig → `401 Unauthorized`.
-* Existiert die `groupId` nicht, ist die Gruppe abgelaufen **oder** stimmt der `accessToken` nicht mit dem gespeicherten Hash überein → einheitlich `404 Not Found` (verhindert Rückschlüsse auf existierende Gruppen-IDs).
+* Existiert die `groupId` nicht, ist die Gruppe abgelaufen **oder** stimmt der `accessToken` nicht mit dem gespeicherten
+  Hash überein → einheitlich `404 Not Found` (verhindert Rückschlüsse auf existierende Gruppen-IDs).
 
 ### 6.2 Einheitliches Fehlerformat
+
 ```json
 {
   "error": {
@@ -271,7 +365,9 @@ Authorization: Bearer <accessToken>
 ### 6.3 Endpunkte
 
 #### `POST /api/v1/groups` — Erstmalige Gruppenanlage
+
 Wird ausschließlich von Clients im Zustand `local_pending` aufgerufen.
+
 * **Request:**
   ```json
   {
@@ -283,8 +379,11 @@ Wird ausschließlich von Clients im Zustand `local_pending` aufgerufen.
   ```
   *(Mindestens 1 Event, maximal 50 Events; das erste Event ist das `group.init`-Event.)*
 * **Verhalten:**
-    * Legt die Gruppe atomar mit `access_token_hash`, `created_at = now`, `last_activity_at = now` und den initialen Events (`seq = 1..N`) an → **`201 Created`**.
-    * **Idempotenz bei Retry nach Netzwerkabbruch:** Existiert `groupId` bereits, stimmt `access_token_hash` überein **und** stimmt `events[0].eventId` mit dem gespeicherten Event `seq = 1` überein, werden alle weiteren noch fehlenden Events des Batches idempotent ergänzt → **`200 OK`**.
+    * Legt die Gruppe atomar mit `access_token_hash`, `created_at = now`, `last_activity_at = now` und den initialen
+      Events (`seq = 1..N`) an → **`201 Created`**.
+    * **Idempotenz bei Retry nach Netzwerkabbruch:** Existiert `groupId` bereits, stimmt `access_token_hash` überein *
+      *und** stimmt `events[0].eventId` mit dem gespeicherten Event `seq = 1` überein, werden alle weiteren noch
+      fehlenden Events des Batches idempotent ergänzt → **`200 OK`**.
     * Existiert `groupId` bereits mit anderem Token oder anderem Initial-Event → **`409 Conflict`**.
 * **Response (`201 Created` / `200 OK`):**
   ```json
@@ -298,6 +397,7 @@ Wird ausschließlich von Clients im Zustand `local_pending` aufgerufen.
   ```
 
 #### `GET /api/v1/groups/{groupId}/events` — Events nachladen (Pull)
+
 * **Query-Parameter:** `after` (Ganzzahl `>= 0`, Default `0`), `limit` (Ganzzahl `1..500`, Default `500`).
 * **Verhalten:**
     * Setzt `last_activity_at` ausdrücklich **nicht** zurück (reiner Lesezugriff).
@@ -314,6 +414,7 @@ Wird ausschließlich von Clients im Zustand `local_pending` aufgerufen.
   ```
 
 #### `POST /api/v1/groups/{groupId}/events` — Events anhängen (Push)
+
 * **Request:**
   ```json
   {
@@ -324,8 +425,10 @@ Wird ausschließlich von Clients im Zustand `local_pending` aufgerufen.
   ```
   *(1..50 Events)*
 * **Verhalten:**
-    * **Zombie-Gruppen-Schutz:** Fehlt die Gruppe oder ist ihre TTL abgelaufen, liefert der Server strikt **`404 Not Found`** und legt die Gruppe niemals implizit neu an.
-    * **Idempotenz:** Bereits gespeicherte `(groupId, eventId)` werden übersprungen und mit ihrer bestehenden `seq` gemeldet. Neue Events erhalten fortlaufende `seq`.
+    * **Zombie-Gruppen-Schutz:** Fehlt die Gruppe oder ist ihre TTL abgelaufen, liefert der Server strikt *
+      *`404 Not Found`** und legt die Gruppe niemals implizit neu an.
+    * **Idempotenz:** Bereits gespeicherte `(groupId, eventId)` werden übersprungen und mit ihrer bestehenden `seq`
+      gemeldet. Neue Events erhalten fortlaufende `seq`.
     * **TTL-Reset:** Wurde mindestens ein neues Event gespeichert, wird `last_activity_at = now` aktualisiert.
 * **Response (`200 OK`):**
   ```json
@@ -338,6 +441,7 @@ Wird ausschließlich von Clients im Zustand `local_pending` aufgerufen.
   ```
 
 #### `GET /api/v1/meta` — Instanz-Metadaten & Betreiber-Ankündigung
+
 * Kein `Authorization`-Header erforderlich.
 * Response-Header: `Cache-Control: no-store` (verhindert Caching veralteter Ankündigungen im Browser/Service Worker).
 * **Response (`200 OK`):**
@@ -351,72 +455,149 @@ Wird ausschließlich von Clients im Zustand `local_pending` aufgerufen.
   }
   ```
     * Ist keine Ankündigung konfiguriert, ist `"announcement": null`.
-    * `id` ist der SHA-256-Hex-Hash des getrimmten `text`-Werts. Der Client speichert nur die zuletzt weggeklickte `id`; bei geänderter Nachricht erscheint das Banner automatisch wieder.
-    * **Sichere Textformatierung (kein HTML):** Der Client parst den Text mit einem minimalen Token-Parser und unterstützt ausschließlich `**fett**`, `*kursiv*` und `[Label](url)` (strikte Schema-Whitelist: nur `https://` und `http://`; Links öffnen mit `rel="noopener noreferrer"`). Alle anderen Zeichen werden als reiner Text gerendert.
+    * `id` ist der SHA-256-Hex-Hash des getrimmten `text`-Werts. Der Client speichert nur die zuletzt weggeklickte `id`;
+      bei geänderter Nachricht erscheint das Banner automatisch wieder.
+    * **Sichere Textformatierung (kein HTML):** Der Client parst den Text mit einem minimalen Token-Parser und
+      unterstützt ausschließlich `**fett**`, `*kursiv*` und `[Label](url)` (strikte Schema-Whitelist: nur `https://` und
+      `http://`; Links öffnen mit `rel="noopener noreferrer"`). Alle anderen Zeichen werden als reiner Text gerendert.
 
 #### `GET /healthz` — Healthcheck
-* Prüft die Datenbank-Erreichbarkeit (`SELECT 1`) und liefert `200 OK` mit `{ "status": "ok" }` (bzw. `503 Service Unavailable`).
+
+* Prüft die Datenbank-Erreichbarkeit (`SELECT 1`) und liefert `200 OK` mit `{ "status": "ok" }` (bzw.
+  `503 Service Unavailable`).
 
 ---
 
 ## 7. Server-Datenhaltung & Inaktivitäts-Bereinigung (TTL)
 
 ### 7.1 SQLite-Schema
+
 ```sql
-CREATE TABLE IF NOT EXISTS groups (
-    group_id          TEXT PRIMARY KEY,
-    access_token_hash BLOB NOT NULL,
-    last_seq          INTEGER NOT NULL DEFAULT 0,
-    created_at        INTEGER NOT NULL, -- Unix-Timestamp (Sekunden UTC)
-    last_activity_at  INTEGER NOT NULL  -- Unix-Timestamp (Sekunden UTC)
+CREATE TABLE IF NOT EXISTS groups
+(
+    group_id
+    TEXT
+    PRIMARY
+    KEY,
+    access_token_hash
+    BLOB
+    NOT
+    NULL,
+    last_seq
+    INTEGER
+    NOT
+    NULL
+    DEFAULT
+    0,
+    created_at
+    INTEGER
+    NOT
+    NULL, -- Unix-Timestamp (Sekunden UTC)
+    last_activity_at
+    INTEGER
+    NOT
+    NULL  -- Unix-Timestamp (Sekunden UTC)
 );
 
 CREATE INDEX IF NOT EXISTS idx_groups_last_activity
     ON groups (last_activity_at);
 
-CREATE TABLE IF NOT EXISTS events (
-    group_id         TEXT NOT NULL,
-    seq              INTEGER NOT NULL,
-    event_id         TEXT NOT NULL,
-    protocol_version INTEGER NOT NULL,
-    iv               TEXT NOT NULL,
-    payload          TEXT NOT NULL,
-    PRIMARY KEY (group_id, seq),
-    UNIQUE (group_id, event_id),
-    FOREIGN KEY (group_id) REFERENCES groups(group_id) ON DELETE CASCADE
-);
+CREATE TABLE IF NOT EXISTS events
+(
+    group_id
+    TEXT
+    NOT
+    NULL,
+    seq
+    INTEGER
+    NOT
+    NULL,
+    event_id
+    TEXT
+    NOT
+    NULL,
+    protocol_version
+    INTEGER
+    NOT
+    NULL,
+    iv
+    TEXT
+    NOT
+    NULL,
+    payload
+    TEXT
+    NOT
+    NULL,
+    PRIMARY
+    KEY
+(
+    group_id,
+    seq
+),
+    UNIQUE
+(
+    group_id,
+    event_id
+),
+    FOREIGN KEY
+(
+    group_id
+) REFERENCES groups
+(
+    group_id
+) ON DELETE CASCADE
+    );
 ```
 
 ### 7.2 Inaktivitäts-Ablauf (TTL)
-* `last_activity_at` wird ausschließlich bei **Schreibzugriffen** (Gruppenanlage und Speicherung mindestens eines neuen Events) aktualisiert – niemals bei reinen Lesezugriffen (`GET`).
-* Bei jedem Zugriff auf eine Gruppe prüft der Server zusätzlich zur Hintergrund-Bereinigung direkt, ob `now - last_activity_at > ttl` (sofern `ttl > 0`). Falls ja, wird die Gruppe sofort als abgelaufen (`404 Not Found`) behandelt.
-* Ein periodischer Cleanup-Worker (beim Start sowie stündlich) löscht abgelaufene Gruppen endgültig aus `groups` (inkl. Kaskadenlöschung der zugehörigen `events`).
+
+* `last_activity_at` wird ausschließlich bei **Schreibzugriffen** (Gruppenanlage und Speicherung mindestens eines neuen
+  Events) aktualisiert – niemals bei reinen Lesezugriffen (`GET`).
+* Bei jedem Zugriff auf eine Gruppe prüft der Server zusätzlich zur Hintergrund-Bereinigung direkt, ob
+  `now - last_activity_at > ttl` (sofern `ttl > 0`). Falls ja, wird die Gruppe sofort als abgelaufen (`404 Not Found`)
+  behandelt.
+* Ein periodischer Cleanup-Worker (beim Start sowie stündlich) löscht abgelaufene Gruppen endgültig aus `groups` (inkl.
+  Kaskadenlöschung der zugehörigen `events`).
 
 ---
 
 ## 8. Client-Speicher, Sync-Ablauf & Link-Transfer
 
 ### 8.1 Gruppen-Lebenszyklus & Sync-Engine
+
 Die vier Zustände aus `docs/architecture.md` werden clientseitig wie folgt gesteuert:
-1. **`local_pending`:** Offline neu angelegte Gruppe. Beim Sync sendet der Client den ersten Outbox-Batch (max. 50 Events) an `POST /api/v1/groups`. Bei `201`/`200` wechselt der Zustand auf `active`; weitere Outbox-Batches folgen über `POST /api/v1/groups/{groupId}/events`.
-2. **`active`:** Synchronisationszyklus pro Trigger (App-Start, Sichtbarkeitswechsel/`visibilitychange`, nach eigener Eingabe, manueller Refresh):
+
+1. **`local_pending`:** Offline neu angelegte Gruppe. Beim Sync sendet der Client den ersten Outbox-Batch (max. 50
+   Events) an `POST /api/v1/groups`. Bei `201`/`200` wechselt der Zustand auf `active`; weitere Outbox-Batches folgen
+   über `POST /api/v1/groups/{groupId}/events`.
+2. **`active`:** Synchronisationszyklus pro Trigger (App-Start, Sichtbarkeitswechsel/`visibilitychange`, nach eigener
+   Eingabe, manueller Refresh):
     * **Schritt 1 (Pull):** `GET .../events?after=lastSyncedSeq` in einer Schleife bis `hasMore === false`.
-    * **Schritt 2 (Push):** Vorhandene Outbox-Events in Batches zu max. 50 Events an `POST .../events` senden; bestätigte Events aus der Outbox ins lokale Event-Log übernehmen.
-    * **Schritt 3 (Nach-Pull):** Hat sich `lastSeq` beim Push über die eigene erwartete Sequenz hinaus erhöht (parallele Schreibvorgänge anderer Geräte), erfolgt ein abschließender Pull.
-    * Liefert einer der Aufrufe `404 Not Found`, wechselt die Gruppe endgültig in **`expired`** (keine weiteren Sync-Versuche, keine Bearbeitung mehr, lokal dauerhaft lesbar).
+    * **Schritt 2 (Push):** Vorhandene Outbox-Events in Batches zu max. 50 Events an `POST .../events` senden;
+      bestätigte Events aus der Outbox ins lokale Event-Log übernehmen.
+    * **Schritt 3 (Nach-Pull):** Hat sich `lastSeq` beim Push über die eigene erwartete Sequenz hinaus erhöht (parallele
+      Schreibvorgänge anderer Geräte), erfolgt ein abschließender Pull.
+    * Liefert einer der Aufrufe `404 Not Found`, wechselt die Gruppe endgültig in **`expired`** (keine weiteren
+      Sync-Versuche, keine Bearbeitung mehr, lokal dauerhaft lesbar).
     * Bei Netzwerkfehlern, Timeouts oder `5xx` bleibt der Zustand unverändert und die Outbox vollständig erhalten.
 3. **`expired`:** Nur-Lesen-Zustand; rein lokale Anzeige aus IndexedDB ohne Netzwerkzugriffe.
-4. **`not_found`:** Ein erstmals geöffneter Link liefert bei `GET .../events?after=0` ein `404 Not Found`. Die Gruppe wird nicht dauerhaft als aktiv gespeichert; der Nutzer erhält einen Hinweis inkl. erneuter Prüfoption.
+4. **`not_found`:** Ein erstmals geöffneter Link liefert bei `GET .../events?after=0` ein `404 Not Found`. Die Gruppe
+   wird nicht dauerhaft als aktiv gespeichert; der Nutzer erhält einen Hinweis inkl. erneuter Prüfoption.
 
 ### 8.2 IndexedDB-Struktur (`fsplit_db`, Version 1)
-* **`groups`** (Key: `groupId`): `{ groupId, secret, status, lastSyncedSeq, cachedName, cachedCurrency, lastOpenedAt, selfParticipantId?, lastUsedPayerId? }`
-* **`events`** (Key: `[groupId, seq]`): Bestätigte, entschlüsselbare Event-Envelopes (`groupId`, `seq`, `eventId`, `v`, `iv`, `payload`)
-* **`outbox`** (Key: `[groupId, localOrder]`): Noch nicht synchronisierte lokale Events (`groupId`, `localOrder`, `eventId`, `v`, `iv`, `payload`)
+
+* **`groups`** (Key: `groupId`):
+  `{ groupId, secret, status, lastSyncedSeq, cachedName, cachedCurrency, lastOpenedAt, selfParticipantId?, lastUsedPayerId? }`
+* **`events`** (Key: `[groupId, seq]`): Bestätigte, entschlüsselbare Event-Envelopes (`groupId`, `seq`, `eventId`, `v`,
+  `iv`, `payload`)
+* **`outbox`** (Key: `[groupId, localOrder]`): Noch nicht synchronisierte lokale Events (`groupId`, `localOrder`,
+  `eventId`, `v`, `iv`, `payload`)
 * **`appState`** (Key: `key`): Lokale App-Einstellungen (`locale`, `dismissedAnnouncementId`)
 
 ### 8.3 Einmaliger Link-Export/-Import (Gerätewechsel)
 
-Für den Transfer der lokalen Gruppenliste auf ein anderes Gerät definiert der Client ein schlankes, versioniertes JSON-Format (Export als Datei oder Zwischenablage):
+Für den Transfer der lokalen Gruppenliste auf ein anderes Gerät definiert der Client ein schlankes, versioniertes
+JSON-Format (Export als Datei oder Zwischenablage):
 
 ```json
 {
@@ -434,17 +615,25 @@ Für den Transfer der lokalen Gruppenliste auf ein anderes Gerät definiert der 
 }
 ```
 
-* **Instanzbindung (`origin`):** Der Origin der Instanz (`window.location.origin`, ohne Pfad oder abschließenden Slash) steht einmalig auf oberster Ebene.
+* **Instanzbindung (`origin`):** Der Origin der Instanz (`window.location.origin`, ohne Pfad oder abschließenden Slash)
+  steht einmalig auf oberster Ebene.
 * **Strikte Validierung beim Import:**
-1. Der Client prüft Schema und Version (`format === "fsplit-links"`, `version === 1`, gültiges `groups`-Array) sowie jeden Eintrag (`v === 1` und syntaktisch gültiges 43-Zeichen-Base64URL-`secret`). Korrupte Dateien werden vollständig abgelehnt.
-2. Der Client prüft `origin === window.location.origin`. Weicht der Origin ab, wird der gesamte Import mit einer klaren Fehlermeldung abgelehnt.
-3. Für jeden gültigen Eintrag wird die `groupId` abgeleitet; bereits lokal vorhandene Gruppen werden übersprungen, neue Gruppen lokal ergänzt und anschließend regulär synchronisiert.
+
+1. Der Client prüft Schema und Version (`format === "fsplit-links"`, `version === 1`, gültiges `groups`-Array) sowie
+   jeden Eintrag (`v === 1` und syntaktisch gültiges 43-Zeichen-Base64URL-`secret`). Korrupte Dateien werden vollständig
+   abgelehnt.
+2. Der Client prüft `origin === window.location.origin`. Weicht der Origin ab, wird der gesamte Import mit einer klaren
+   Fehlermeldung abgelehnt.
+3. Für jeden gültigen Eintrag wird die `groupId` abgeleitet; bereits lokal vorhandene Gruppen werden übersprungen, neue
+   Gruppen lokal ergänzt und anschließend regulär synchronisiert.
 
 ---
 
 ## 9. Server-Konfiguration (Umgebungsvariablen)
 
-Alle Konfigurationswerte werden über Umgebungsvariablen gesteuert. Für Werte mit `*_FILE`-Unterstützung liest der Server alternativ den Inhalt der angegebenen Datei (getrimmt); sind beide gesetzt, startet der Server mit einem Konfigurationsfehler.
+Alle Konfigurationswerte werden über Umgebungsvariablen gesteuert. Für Werte mit `*_FILE`-Unterstützung liest der Server
+alternativ den Inhalt der angegebenen Datei (getrimmt); sind beide gesetzt, startet der Server mit einem
+Konfigurationsfehler.
 
 | Variable                   | Standardwert       | Beschreibung                                                                                   |
 |:---------------------------|:-------------------|:-----------------------------------------------------------------------------------------------|
