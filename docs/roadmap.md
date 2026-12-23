@@ -40,6 +40,17 @@
 
 ## Bekannte Bugs & Offene Punkte
 
+* **Gruppen-Sync-Aktualisierung**
+  * Beobachtetes Verhalten: Wenn eine neue Gruppe angelegt wurde, ist der Sync-Status in der UI solange auf lokal, bis die Seite neu geladen wurde.
+  * Erwartetes Verhalten: Sobald die Gruppe angelegt wurde, aktualisiert sich die UI automatisch. Beobachtet in: Firefox
+* **Auswahl-Menü Währung ist unintuitiv**: Suche und Währungsliste sind zwei optisch getrennte Elemente.
+  Besser wäre es, Suche und Liste optisch und funktional zu einem Element zusammenzufassen. Verschiedene Ideen dazu (schließen sich tw. aus):
+  * Idee: Währungsauswahl ist ein Dropdown-Menü, das durchsucht werden kann
+  * Idee: Die Liste kommt zuerst, das Suchfeld ist Teilelement der Liste
+  * Idee: Erstes Element im Ergebnis der Währungssuche sollte per Enter ausgewählt werden können
+  * Alles unter Wahrung der Barrierefreiheit
+* **Import JSON komprimieren**: Das Import-JSON wird aktuell mit allen Whitespaces erstellt. Da es sich hier nur um ein Transfer-Format handelt, dass normalerweise kein Mensch lesen muss,
+  könnte man sich überlegen, die Whitespaces zugunsten einer kleineren Datei / Zwischenablage wegzulassen.
 * **currency-Definitionen nötig?** Aktuell definieren wir unterstütze Währungen hartkodiert im Client. Ist das nötig? Gibt es nicht eine entsprechende Browser API?
 
 ---
