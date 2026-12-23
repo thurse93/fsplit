@@ -7,7 +7,7 @@ Dieses Dokument hält erledigte Meilensteine, den aktuellen Fokus, bekannte Prob
 ## Aktueller Fokus & Exakter nächster Schritt
 
 * **Aktuelle Phase:** Phase 3 – Client-Kernlogik (UI-unabhängig & voll testbar)
-* [ ] Domänenlogik: exakte Cent-Arithmetik, deterministische Rundung, Gesamtausgaben (ohne Ausgleichszahlungen) & minimaler Schuldenausgleich
+* [ ] Lokaler Speicher, Offline-Outbox & Sync-Engine inkl. der vier Gruppen-Lebenszyklus-Zustände
 
 ---
 
@@ -27,7 +27,7 @@ Dieses Dokument hält erledigte Meilensteine, den aktuellen Fokus, bekannte Prob
 
 ### Phase 3: Client-Kernlogik (UI-unabhängig & voll testbar)
 * [x] Krypto-Modul (URL-Fragment-Parsing, Schlüsselableitung, Ver-/Entschlüsselung)
-* [ ] Domänenlogik: exakte Cent-Arithmetik, deterministische Rundung, Gesamtausgaben (ohne Ausgleichszahlungen) & minimaler Schuldenausgleich
+* [x] Domänenlogik: exakte Cent-Arithmetik, deterministische Rundung, Gesamtausgaben (ohne Ausgleichszahlungen) & minimaler Schuldenausgleich
 * [ ] Lokaler Speicher, Offline-Outbox & Sync-Engine inkl. der vier Gruppen-Lebenszyklus-Zustände
 
 ### Phase 4: PWA-Oberfläche & Integration
