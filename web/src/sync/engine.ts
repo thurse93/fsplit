@@ -1,0 +1,742 @@
+import {
+  CryptoError,
+  decryptEvent,
+  deriveGroupKeys,
+  encryptEvent,
+  generateGroupSecret,
+  type EncryptedEventEnvelope,
+  type GroupKeys,
+} from '../crypto';
+import {
+  MAX_ACTIVE_PARTICIPANTS,
+  parseGroupInitData,
+  parseParticipantUpsertData,
+  projectGroupState,
+  type ConfirmedDomainEvent,
+  type DomainEventPayload,
+  type GroupState,
+  type PendingDomainEvent,
+} from '../domain';
+import {
+  StorageError,
+  type FsplitStorage,
+  type GroupRecord,
+  type StoredConfirmedEvent,
+  type StoredOutboxEvent,
+} from '../storage';
+import {
+  ApiError,
+  DEFAULT_PULL_LIMIT,
+  MAX_EVENTS_PER_PUSH,
+  type FsplitApiClient,
+  type ServerAnnouncement,
+} from './apiClient';
+import { parseAnnouncementText, type AnnouncementToken } from './announcement';
+
+export const MIN_INITIAL_PARTICIPANTS = 2;
+
+export interface CreateLocalGroupInput {
+  readonly name: string;
+  readonly currencyCode: string;
+  readonly minorUnitDigits: number;
+  readonly participantNames: readonly string[];
+  readonly selfParticipantIndex?: number;
+  readonly now?: Date;
+}
+
+export interface LoadedGroup {
+  readonly group: GroupRecord;
+  readonly state: GroupState;
+  readonly pendingCount: number;
+}
+
+export interface CreatedLocalGroup extends LoadedGroup {
+  readonly keys: GroupKeys;
+}
+
+export type OpenGroupFromSecretResult =
+  | {
+      readonly status: 'existing';
+      readonly group: GroupRecord;
+      readonly keys: GroupKeys;
+    }
+  | {
+      readonly status: 'opened';
+      readonly group: GroupRecord;
+      readonly state: GroupState;
+      readonly keys: GroupKeys;
+    }
+  | {
+      readonly status: 'not_found';
+      readonly groupId: string;
+    }
+  | {
+      readonly status: 'offline_or_error';
+      readonly groupId: string;
+      readonly error: ApiError;
+    }
+  | {
+      readonly status: 'corrupted';
+      readonly groupId: string;
+      readonly error: CryptoError;
+    };
+
+export type SyncOutcome =
+  | {
+      readonly status: 'synced';
+      readonly groupStatus: 'active';
+      readonly pulledCount: number;
+      readonly pushedCount: number;
+      readonly lastSyncedSeq: number;
+    }
+  | {
+      readonly status: 'expired';
+      readonly groupStatus: 'expired';
+    }
+  | {
+      readonly status: 'offline_or_error';
+      readonly groupStatus: 'local_pending' | 'active';
+      readonly pendingCount: number;
+      readonly error: ApiError;
+    }
+  | {
+      readonly status: 'conflict';
+      readonly groupStatus: 'local_pending';
+      readonly pendingCount: number;
+      readonly error: ApiError;
+    };
+
+export interface ActiveAnnouncement {
+  readonly id: string;
+  readonly text: string;
+  readonly tokens: readonly AnnouncementToken[];
+}
+
+export interface SyncEngineOptions {
+  readonly storage: FsplitStorage;
+  readonly api: FsplitApiClient;
+  readonly generateId?: () => string;
+  readonly now?: () => number;
+  readonly pullLimit?: number;
+  readonly pushBatchSize?: number;
+}
+
+function toWireEnvelope(event: StoredOutboxEvent): EncryptedEventEnvelope {
+  return {
+    eventId: event.eventId,
+    v: event.v,
+    iv: event.iv,
+    payload: event.payload,
+  };
+}
+
+/**
+ * Coordinates client cryptography, domain projection, local IndexedDB persistence,
+ * and synchronization with the Blind-Peer server across all four group lifecycle states.
+ */
+export class SyncEngine {
+  private readonly storage: FsplitStorage;
+  private readonly api: FsplitApiClient;
+  private readonly generateId: () => string;
+  private readonly now: () => number;
+  private readonly pullLimit: number;
+  private readonly pushBatchSize: number;
+
+  private readonly keysCache = new Map<string, GroupKeys>();
+  private readonly inFlightSyncs = new Map<string, Promise<SyncOutcome>>();
+  private readonly pendingReruns = new Set<string>();
+
+  constructor(options: SyncEngineOptions) {
+    this.storage = options.storage;
+    this.api = options.api;
+    this.generateId = options.generateId ?? (() => crypto.randomUUID());
+    this.now = options.now ?? (() => Date.now());
+    this.pullLimit = options.pullLimit ?? DEFAULT_PULL_LIMIT;
+    this.pushBatchSize = options.pushBatchSize ?? MAX_EVENTS_PER_PUSH;
+  }
+
+  private async getKeysForSecret(secret: string): Promise<GroupKeys> {
+    const derived = await deriveGroupKeys(secret);
+    this.keysCache.set(derived.groupId, derived);
+    return derived;
+  }
+
+  private async getKeysForGroup(group: GroupRecord): Promise<GroupKeys> {
+    const cached = this.keysCache.get(group.groupId);
+    if (cached && cached.secret === group.secret) {
+      return cached;
+    }
+    return this.getKeysForSecret(group.secret);
+  }
+
+  private async decryptConfirmed(
+    keys: GroupKeys,
+    stored: readonly StoredConfirmedEvent[],
+  ): Promise<ConfirmedDomainEvent[]> {
+    const result: ConfirmedDomainEvent[] = [];
+    for (const ev of stored) {
+      try {
+        const payload = await decryptEvent(keys, ev);
+        result.push({ seq: ev.seq, eventId: ev.eventId, payload });
+      } catch (error) {
+        // Forward compatibility: skip events written by a newer protocol version.
+        if (error instanceof CryptoError && error.code === 'unsupported_version') {
+          continue;
+        }
+        throw error;
+      }
+    }
+    return result;
+  }
+
+  private async decryptOutbox(
+    keys: GroupKeys,
+    stored: readonly StoredOutboxEvent[],
+  ): Promise<PendingDomainEvent[]> {
+    const result: PendingDomainEvent[] = [];
+    for (const ev of stored) {
+      try {
+        const payload = await decryptEvent(keys, ev);
+        result.push({ localOrder: ev.localOrder, eventId: ev.eventId, payload });
+      } catch (error) {
+        if (error instanceof CryptoError && error.code === 'unsupported_version') {
+          continue;
+        }
+        throw error;
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Creates a new group completely offline in state `local_pending` and queues
+   * `group.init` plus initial `participant.upsert` events into the local outbox.
+   */
+  async createLocalGroup(input: CreateLocalGroupInput): Promise<CreatedLocalGroup> {
+    const createdDate = input.now ?? new Date(this.now());
+    const initData = parseGroupInitData({
+      name: input.name,
+      currencyCode: input.currencyCode,
+      minorUnitDigits: input.minorUnitDigits,
+      createdAt: createdDate.toISOString(),
+    });
+    if (!initData) {
+      throw new Error('Invalid group initialization data.');
+    }
+
+    if (
+      input.participantNames.length < MIN_INITIAL_PARTICIPANTS ||
+      input.participantNames.length > MAX_ACTIVE_PARTICIPANTS
+    ) {
+      throw new Error(
+        `Initial participant count must be between ${MIN_INITIAL_PARTICIPANTS} and ${MAX_ACTIVE_PARTICIPANTS}.`,
+      );
+    }
+
+    const participantEvents: { participantId: string; name: string }[] = [];
+    for (const rawName of input.participantNames) {
+      const parsed = parseParticipantUpsertData({
+        participantId: this.generateId(),
+        name: rawName,
+      });
+      if (!parsed) {
+        throw new Error('Invalid participant name.');
+      }
+      participantEvents.push(parsed);
+    }
+
+    const secret = generateGroupSecret();
+    const keys = await this.getKeysForSecret(secret);
+
+    const payloads: DomainEventPayload[] = [
+      { type: 'group.init', data: initData },
+      ...participantEvents.map((participant) => ({
+        type: 'participant.upsert' as const,
+        data: participant,
+      })),
+    ];
+
+    const envelopes: EncryptedEventEnvelope[] = [];
+    const pendingDomainEvents: PendingDomainEvent[] = [];
+
+    for (let i = 0; i < payloads.length; i += 1) {
+      const payload = payloads[i];
+      if (!payload) continue;
+      const eventId = this.generateId();
+      const envelope = await encryptEvent(keys, eventId, payload);
+      envelopes.push(envelope);
+      pendingDomainEvents.push({
+        localOrder: i + 1,
+        eventId,
+        payload,
+      });
+    }
+
+    const selfParticipant =
+      input.selfParticipantIndex !== undefined
+        ? participantEvents[input.selfParticipantIndex]
+        : undefined;
+
+    const record: GroupRecord = {
+      groupId: keys.groupId,
+      secret,
+      status: 'local_pending',
+      lastSyncedSeq: 0,
+      cachedName: initData.name,
+      cachedCurrency: initData.currencyCode,
+      lastOpenedAt: createdDate.getTime(),
+      ...(selfParticipant ? { selfParticipantId: selfParticipant.participantId } : {}),
+    };
+
+    await this.storage.createLocalGroup(record, envelopes);
+    const state = projectGroupState([], pendingDomainEvents);
+
+    return {
+      group: record,
+      keys,
+      state,
+      pendingCount: envelopes.length,
+    };
+  }
+
+  /**
+   * Encrypts and appends one or more domain events to a group's local outbox.
+   * Works fully offline and rejects writes to missing or expired groups.
+   */
+  async enqueueGroupEvents(
+    groupId: string,
+    payloads: readonly DomainEventPayload[],
+  ): Promise<StoredOutboxEvent[]> {
+    const group = await this.storage.getGroup(groupId);
+    if (!group) {
+      throw new StorageError('group_not_found', `Group ${groupId} does not exist`);
+    }
+    if (group.status === 'expired') {
+      throw new StorageError('group_expired', `Group ${groupId} is expired and read-only`);
+    }
+
+    const keys = await this.getKeysForGroup(group);
+
+    // Encrypt all payloads before opening the IndexedDB write transaction.
+    const envelopes: EncryptedEventEnvelope[] = [];
+    let updatedName: string | undefined;
+
+    for (const payload of payloads) {
+      const eventId = this.generateId();
+      const envelope = await encryptEvent(keys, eventId, payload);
+      envelopes.push(envelope);
+      if (payload.type === 'group.meta.update') {
+        updatedName = payload.data.name.trim();
+      }
+    }
+
+    return this.storage.enqueueOutboxEvents(
+      groupId,
+      envelopes,
+      updatedName && updatedName.length > 0 ? { cachedName: updatedName } : undefined,
+    );
+  }
+
+  async enqueueGroupEvent(
+    groupId: string,
+    payload: DomainEventPayload,
+  ): Promise<StoredOutboxEvent> {
+    const stored = await this.enqueueGroupEvents(groupId, [payload]);
+    const first = stored[0];
+    if (!first) {
+      throw new Error('Failed to enqueue event.');
+    }
+    return first;
+  }
+
+  /**
+   * Decrypts confirmed and pending events from local storage and returns the projected state.
+   */
+  async loadGroupState(groupId: string): Promise<LoadedGroup | undefined> {
+    const group = await this.storage.getGroup(groupId);
+    if (!group) {
+      return undefined;
+    }
+
+    const keys = await this.getKeysForGroup(group);
+    const [confirmedStored, outboxStored] = await Promise.all([
+      this.storage.listConfirmedEvents(groupId),
+      this.storage.listOutboxEvents(groupId),
+    ]);
+
+    const [confirmed, pending] = await Promise.all([
+      this.decryptConfirmed(keys, confirmedStored),
+      this.decryptOutbox(keys, outboxStored),
+    ]);
+
+    const state = projectGroupState(confirmed, pending);
+    return {
+      group,
+      state,
+      pendingCount: outboxStored.length,
+    };
+  }
+
+  /**
+   * Resolves a shared group link secret:
+   * - If already stored locally, updates lastOpenedAt and returns immediately.
+   * - Otherwise pulls from the server: handles 404 (`not_found`, never persisted),
+   *   network errors (`offline_or_error`, never persisted), or saves as `active`.
+   */
+  async openGroupFromSecret(secret: string): Promise<OpenGroupFromSecretResult> {
+    const keys = await this.getKeysForSecret(secret);
+    const existing = await this.storage.getGroup(keys.groupId);
+
+    if (existing) {
+      const updated =
+        (await this.storage.updateGroup(keys.groupId, { lastOpenedAt: this.now() })) ?? existing;
+      return {
+        status: 'existing',
+        group: updated,
+        keys,
+      };
+    }
+
+    const pulled: StoredConfirmedEvent[] = [];
+    let afterSeq = 0;
+    let lastSeq = 0;
+
+    try {
+      while (true) {
+        const page = await this.api.listEvents(
+          keys.groupId,
+          keys.accessToken,
+          afterSeq,
+          this.pullLimit,
+        );
+        lastSeq = Math.max(lastSeq, page.lastSeq);
+
+        let pageMaxSeq = afterSeq;
+        for (const ev of page.events) {
+          pulled.push({
+            groupId: keys.groupId,
+            seq: ev.seq,
+            eventId: ev.eventId,
+            v: ev.v,
+            iv: ev.iv,
+            payload: ev.payload,
+          });
+          if (ev.seq > pageMaxSeq) {
+            pageMaxSeq = ev.seq;
+          }
+        }
+
+        if (!page.hasMore || page.events.length === 0 || pageMaxSeq <= afterSeq) {
+          break;
+        }
+        afterSeq = pageMaxSeq;
+      }
+    } catch (error) {
+      if (error instanceof ApiError) {
+        if (error.isNotFound) {
+          return { status: 'not_found', groupId: keys.groupId };
+        }
+        return { status: 'offline_or_error', groupId: keys.groupId, error };
+      }
+      throw error;
+    }
+
+    let decrypted: ConfirmedDomainEvent[];
+    try {
+      decrypted = await this.decryptConfirmed(keys, pulled);
+    } catch (error) {
+      if (error instanceof CryptoError) {
+        return { status: 'corrupted', groupId: keys.groupId, error };
+      }
+      throw error;
+    }
+
+    const state = projectGroupState(decrypted, []);
+    const finalLastSeq = pulled.reduce((max, ev) => Math.max(max, ev.seq), lastSeq);
+
+    const record: GroupRecord = {
+      groupId: keys.groupId,
+      secret,
+      status: 'active',
+      lastSyncedSeq: finalLastSeq,
+      cachedName: state.name,
+      cachedCurrency: state.currencyCode,
+      lastOpenedAt: this.now(),
+    };
+
+    await this.storage.saveOpenedRemoteGroup(record, pulled);
+
+    return {
+      status: 'opened',
+      group: record,
+      state,
+      keys,
+    };
+  }
+
+  /**
+   * Synchronizes a locally stored group with the server.
+   * Serializes concurrent sync triggers per group and coalesces follow-up passes.
+   */
+  syncGroup(groupId: string): Promise<SyncOutcome> {
+    const existing = this.inFlightSyncs.get(groupId);
+    if (existing) {
+      this.pendingReruns.add(groupId);
+      return existing;
+    }
+
+    const runPromise = (async (): Promise<SyncOutcome> => {
+      let outcome = await this.runSingleSyncCycle(groupId);
+
+      while (this.pendingReruns.delete(groupId)) {
+        // Stop coalesced retries if the group expired or the network is currently unreachable.
+        if (outcome.status !== 'synced') {
+          break;
+        }
+        outcome = await this.runSingleSyncCycle(groupId);
+      }
+
+      return outcome;
+    })().finally(() => {
+      this.inFlightSyncs.delete(groupId);
+      this.pendingReruns.delete(groupId);
+    });
+
+    this.inFlightSyncs.set(groupId, runPromise);
+    return runPromise;
+  }
+
+  private async runSingleSyncCycle(groupId: string): Promise<SyncOutcome> {
+    const group = await this.storage.getGroup(groupId);
+    if (!group) {
+      throw new StorageError('group_not_found', `Group ${groupId} does not exist`);
+    }
+
+    // Expired groups remain permanently read-only without any network requests.
+    if (group.status === 'expired') {
+      return { status: 'expired', groupStatus: 'expired' };
+    }
+
+    const keys = await this.getKeysForGroup(group);
+    let currentStatus = group.status;
+    let lastSyncedSeq = group.lastSyncedSeq;
+    let pulledCount = 0;
+    let pushedCount = 0;
+    let needsPostPull = false;
+
+    try {
+      // Lifecycle 1: local_pending -> create group on server via POST /api/v1/groups
+      if (currentStatus === 'local_pending') {
+        const outbox = await this.storage.listOutboxEvents(groupId);
+        if (outbox.length === 0) {
+          return {
+            status: 'synced',
+            groupStatus: 'active',
+            pulledCount: 0,
+            pushedCount: 0,
+            lastSyncedSeq,
+          };
+        }
+
+        const firstBatch = outbox.slice(0, this.pushBatchSize);
+        const createRes = await this.api.createGroup(
+          groupId,
+          keys.accessToken,
+          firstBatch.map(toWireEnvelope),
+        );
+
+        const committed = await this.storage.commitPushedEvents(
+          groupId,
+          firstBatch,
+          createRes.accepted,
+          'active',
+        );
+        currentStatus = 'active';
+        lastSyncedSeq = committed.lastSyncedSeq;
+        pushedCount += committed.committedCount;
+
+        if (createRes.lastSeq > lastSyncedSeq) {
+          needsPostPull = true;
+        }
+      } else {
+        // Lifecycle 2 Step 1 (Pull): fetch remote events before pushing local outbox.
+        const pullRes = await this.pullAll(groupId, keys.accessToken, lastSyncedSeq);
+        pulledCount += pullRes.pulledCount;
+        lastSyncedSeq = pullRes.lastSyncedSeq;
+      }
+
+      // Lifecycle 2 Step 2 (Push): drain remaining outbox in batches of up to 50 events.
+      while (true) {
+        const outbox = await this.storage.listOutboxEvents(groupId);
+        if (outbox.length === 0) {
+          break;
+        }
+
+        const batch = outbox.slice(0, this.pushBatchSize);
+        const appendRes = await this.api.appendEvents(
+          groupId,
+          keys.accessToken,
+          batch.map(toWireEnvelope),
+        );
+
+        const committed = await this.storage.commitPushedEvents(groupId, batch, appendRes.accepted);
+        lastSyncedSeq = committed.lastSyncedSeq;
+        pushedCount += committed.committedCount;
+
+        if (appendRes.lastSeq > lastSyncedSeq) {
+          needsPostPull = true;
+        }
+
+        // Guard against infinite loop if server accepted nothing from this batch.
+        if (committed.committedCount === 0) {
+          break;
+        }
+      }
+
+      // Lifecycle 2 Step 3 (Post-Pull): close sequence gaps caused by concurrent remote writes.
+      if (needsPostPull) {
+        const postPullRes = await this.pullAll(groupId, keys.accessToken, lastSyncedSeq);
+        pulledCount += postPullRes.pulledCount;
+        lastSyncedSeq = postPullRes.lastSyncedSeq;
+      }
+
+      if (pulledCount > 0) {
+        await this.refreshCachedGroupMeta(groupId);
+      }
+
+      return {
+        status: 'synced',
+        groupStatus: 'active',
+        pulledCount,
+        pushedCount,
+        lastSyncedSeq,
+      };
+    } catch (error) {
+      if (error instanceof ApiError) {
+        // Active group returning 404 transitions permanently to expired (zombie-group protection).
+        if (error.isNotFound && currentStatus === 'active') {
+          await this.storage.updateGroup(groupId, { status: 'expired' });
+          return { status: 'expired', groupStatus: 'expired' };
+        }
+
+        const pendingCount = await this.storage.countOutboxEvents(groupId);
+
+        if (error.isConflict && currentStatus === 'local_pending') {
+          return {
+            status: 'conflict',
+            groupStatus: 'local_pending',
+            pendingCount,
+            error,
+          };
+        }
+
+        return {
+          status: 'offline_or_error',
+          groupStatus: currentStatus,
+          pendingCount,
+          error,
+        };
+      }
+
+      throw error;
+    }
+  }
+
+  private async pullAll(
+    groupId: string,
+    accessToken: string,
+    initialAfterSeq: number,
+  ): Promise<{ pulledCount: number; lastSyncedSeq: number }> {
+    let afterSeq = initialAfterSeq;
+    let pulledCount = 0;
+
+    while (true) {
+      const page = await this.api.listEvents(groupId, accessToken, afterSeq, this.pullLimit);
+
+      const storedBatch: StoredConfirmedEvent[] = [];
+      let pageMaxSeq = afterSeq;
+
+      for (const ev of page.events) {
+        storedBatch.push({
+          groupId,
+          seq: ev.seq,
+          eventId: ev.eventId,
+          v: ev.v,
+          iv: ev.iv,
+          payload: ev.payload,
+        });
+        if (ev.seq > pageMaxSeq) {
+          pageMaxSeq = ev.seq;
+        }
+      }
+
+      const nextSyncedSeq = page.hasMore ? pageMaxSeq : Math.max(pageMaxSeq, page.lastSeq);
+      const newlyStoredCount = await this.storage.applyPulledEvents(
+        groupId,
+        storedBatch,
+        nextSyncedSeq,
+      );
+
+      pulledCount += newlyStoredCount;
+      const prevAfterSeq = afterSeq;
+      afterSeq = nextSyncedSeq;
+
+      if (!page.hasMore || page.events.length === 0 || pageMaxSeq <= prevAfterSeq) {
+        break;
+      }
+    }
+
+    return { pulledCount, lastSyncedSeq: afterSeq };
+  }
+
+  private async refreshCachedGroupMeta(groupId: string): Promise<void> {
+    const loaded = await this.loadGroupState(groupId);
+    if (!loaded || !loaded.state.initialized) {
+      return;
+    }
+
+    if (
+      loaded.state.name !== loaded.group.cachedName ||
+      loaded.state.currencyCode !== loaded.group.cachedCurrency
+    ) {
+      await this.storage.updateGroup(groupId, {
+        cachedName: loaded.state.name,
+        cachedCurrency: loaded.state.currencyCode,
+      });
+    }
+  }
+
+  /**
+   * Fetches the current operator announcement from GET /api/v1/meta and returns
+   * safely parsed tokens unless the announcement was already dismissed or the request failed.
+   */
+  async fetchVisibleAnnouncement(): Promise<ActiveAnnouncement | null> {
+    let announcement: ServerAnnouncement | null;
+    try {
+      const meta = await this.api.fetchMeta();
+      announcement = meta.announcement;
+    } catch {
+      // Announcements are never cached stale in offline mode.
+      return null;
+    }
+
+    if (!announcement || announcement.text.trim().length === 0) {
+      return null;
+    }
+
+    const dismissedId = await this.storage.getAppState('dismissedAnnouncementId');
+    if (dismissedId === announcement.id) {
+      return null;
+    }
+
+    return {
+      id: announcement.id,
+      text: announcement.text,
+      tokens: parseAnnouncementText(announcement.text),
+    };
+  }
+
+  async dismissAnnouncement(announcementId: string): Promise<void> {
+    await this.storage.setAppState('dismissedAnnouncementId', announcementId);
+  }
+}

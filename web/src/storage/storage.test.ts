@@ -1,0 +1,297 @@
+import 'fake-indexeddb/auto';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { deriveGroupKeys, generateGroupSecret } from '../crypto';
+import {
+  buildLinksExport,
+  FsplitStorage,
+  importLinksIntoStorage,
+  openFsplitStorage,
+  parseAndValidateLinksImport,
+  StorageError,
+  type GroupRecord,
+} from './index';
+
+let dbCounter = 0;
+
+function nextDbName(): string {
+  dbCounter += 1;
+  return `fsplit_test_storage_${Date.now()}_${dbCounter}`;
+}
+
+function makeEnvelope(eventId: string) {
+  return {
+    eventId,
+    v: 1,
+    iv: 'AAAAAAAAAAAAAAAA',
+    payload: 'BBBBBBBBBBBBBBBBBBBBBBBB',
+  };
+}
+
+describe('FsplitStorage', () => {
+  let storage: FsplitStorage;
+
+  beforeEach(async () => {
+    storage = await openFsplitStorage(nextDbName());
+  });
+
+  afterEach(() => {
+    storage.close();
+  });
+
+  it('creates local_pending group atomically with outbox events and lists summaries sorted by lastOpenedAt', async () => {
+    const secretA = generateGroupSecret();
+    const secretB = generateGroupSecret();
+    const keysA = await deriveGroupKeys(secretA);
+    const keysB = await deriveGroupKeys(secretB);
+
+    const groupA: GroupRecord = {
+      groupId: keysA.groupId,
+      secret: secretA,
+      status: 'local_pending',
+      lastSyncedSeq: 0,
+      cachedName: 'Trip A',
+      cachedCurrency: 'EUR',
+      lastOpenedAt: 1000,
+    };
+    const groupB: GroupRecord = {
+      groupId: keysB.groupId,
+      secret: secretB,
+      status: 'active',
+      lastSyncedSeq: 3,
+      cachedName: 'Trip B',
+      cachedCurrency: 'USD',
+      lastOpenedAt: 2000,
+    };
+
+    const outboxA = await storage.createLocalGroup(groupA, [
+      makeEnvelope('00000000-0000-4000-8000-000000000001'),
+      makeEnvelope('00000000-0000-4000-8000-000000000002'),
+    ]);
+    await storage.putGroup(groupB);
+
+    expect(outboxA.map((e) => e.localOrder)).toEqual([1, 2]);
+
+    const summaries = await storage.listGroupSummaries();
+    expect(summaries.map((g) => g.groupId)).toEqual([keysB.groupId, keysA.groupId]);
+    expect(summaries[0]?.pendingCount).toBe(0);
+    expect(summaries[1]?.pendingCount).toBe(2);
+  });
+
+  it('assigns strictly monotonic localOrder and rejects writes to expired groups', async () => {
+    const secret = generateGroupSecret();
+    const keys = await deriveGroupKeys(secret);
+
+    await storage.createLocalGroup(
+      {
+        groupId: keys.groupId,
+        secret,
+        status: 'local_pending',
+        lastSyncedSeq: 0,
+        cachedName: 'Weekend',
+        cachedCurrency: 'EUR',
+        lastOpenedAt: 1000,
+      },
+      [makeEnvelope('00000000-0000-4000-8000-000000000001')],
+    );
+
+    const added = await storage.enqueueOutboxEvents(
+      keys.groupId,
+      [
+        makeEnvelope('00000000-0000-4000-8000-000000000002'),
+        makeEnvelope('00000000-0000-4000-8000-000000000003'),
+      ],
+      { cachedName: 'Weekend Renamed' },
+    );
+    expect(added.map((e) => e.localOrder)).toEqual([2, 3]);
+    expect((await storage.getGroup(keys.groupId))?.cachedName).toBe('Weekend Renamed');
+
+    await storage.updateGroup(keys.groupId, { status: 'expired' });
+    await expect(
+      storage.enqueueOutboxEvents(keys.groupId, [
+        makeEnvelope('00000000-0000-4000-8000-000000000004'),
+      ]),
+    ).rejects.toMatchObject<Partial<StorageError>>({ code: 'group_expired' });
+  });
+
+  it('advances lastSyncedSeq only across contiguous confirmed sequences on commitPushedEvents', async () => {
+    const secret = generateGroupSecret();
+    const keys = await deriveGroupKeys(secret);
+
+    await storage.putGroup({
+      groupId: keys.groupId,
+      secret,
+      status: 'active',
+      lastSyncedSeq: 2,
+      cachedName: 'Dinner',
+      cachedCurrency: 'EUR',
+      lastOpenedAt: 1000,
+    });
+
+    const outbox = await storage.enqueueOutboxEvents(keys.groupId, [
+      makeEnvelope('00000000-0000-4000-8000-000000000010'),
+    ]);
+
+    // Simulate concurrent remote writes occupying seq 3 and 4, so our event receives seq 5.
+    const commitRes = await storage.commitPushedEvents(keys.groupId, outbox, [
+      { eventId: '00000000-0000-4000-8000-000000000010', seq: 5 },
+    ]);
+
+    expect(commitRes.committedCount).toBe(1);
+    // Must stay at 2 so the subsequent post-pull fetches seq 3 and 4.
+    expect(commitRes.lastSyncedSeq).toBe(2);
+    expect(await storage.countOutboxEvents(keys.groupId)).toBe(0);
+    expect((await storage.listConfirmedEvents(keys.groupId)).map((e) => e.seq)).toEqual([5]);
+  });
+
+  it('deletes group together with confirmed and outbox events atomically and stores appState', async () => {
+    const secret = generateGroupSecret();
+    const keys = await deriveGroupKeys(secret);
+
+    await storage.createLocalGroup(
+      {
+        groupId: keys.groupId,
+        secret,
+        status: 'active',
+        lastSyncedSeq: 1,
+        cachedName: 'Delete Me',
+        cachedCurrency: 'EUR',
+        lastOpenedAt: 1000,
+      },
+      [makeEnvelope('00000000-0000-4000-8000-000000000002')],
+    );
+    await storage.applyPulledEvents(
+      keys.groupId,
+      [{ groupId: keys.groupId, seq: 1, ...makeEnvelope('00000000-0000-4000-8000-000000000001') }],
+      1,
+    );
+
+    await storage.deleteGroup(keys.groupId);
+    expect(await storage.getGroup(keys.groupId)).toBeUndefined();
+    expect(await storage.listConfirmedEvents(keys.groupId)).toEqual([]);
+    expect(await storage.listOutboxEvents(keys.groupId)).toEqual([]);
+
+    await storage.setAppState('locale', 'de');
+    expect(await storage.getAppState('locale')).toBe('de');
+    await storage.deleteAppState('locale');
+    expect(await storage.getAppState('locale')).toBeUndefined();
+  });
+});
+
+describe('Link Export / Import', () => {
+  let storage: FsplitStorage;
+
+  beforeEach(async () => {
+    storage = await openFsplitStorage(nextDbName());
+  });
+
+  afterEach(() => {
+    storage.close();
+  });
+
+  it('round-trips export and import while skipping already stored groups', async () => {
+    const secret1 = generateGroupSecret();
+    const secret2 = generateGroupSecret();
+    const keys1 = await deriveGroupKeys(secret1);
+    const keys2 = await deriveGroupKeys(secret2);
+
+    const payload = buildLinksExport(
+      [
+        {
+          groupId: keys1.groupId,
+          secret: secret1,
+          status: 'active',
+          lastSyncedSeq: 2,
+          cachedName: 'Italy 2026',
+          cachedCurrency: 'EUR',
+          lastOpenedAt: 2000,
+        },
+        {
+          groupId: keys2.groupId,
+          secret: secret2,
+          status: 'active',
+          lastSyncedSeq: 1,
+          cachedName: 'Pub Night',
+          cachedCurrency: 'EUR',
+          lastOpenedAt: 1000,
+        },
+      ],
+      'https://split.example.org',
+      '2026-08-10T12:00:00Z',
+    );
+
+    // Pre-populate group 1 locally so it should be skipped during import.
+    await storage.putGroup({
+      groupId: keys1.groupId,
+      secret: secret1,
+      status: 'active',
+      lastSyncedSeq: 5,
+      cachedName: 'Italy 2026',
+      cachedCurrency: 'EUR',
+      lastOpenedAt: 5000,
+    });
+
+    const result = await importLinksIntoStorage(
+      storage,
+      JSON.stringify(payload),
+      'https://split.example.org',
+      9000,
+    );
+
+    expect(result).toEqual({
+      ok: true,
+      importedGroupIds: [keys2.groupId],
+      importedCount: 1,
+      skippedCount: 1,
+    });
+
+    const stored2 = await storage.getGroup(keys2.groupId);
+    expect(stored2?.cachedName).toBe('Pub Night');
+    expect(stored2?.status).toBe('active');
+    expect(stored2?.lastSyncedSeq).toBe(0);
+  });
+
+  it('rejects origin mismatch, unsupported versions, and corrupt secrets entirely', () => {
+    const validSecret = generateGroupSecret();
+    const base = {
+      format: 'fsplit-links',
+      version: 1,
+      origin: 'https://other.example.org',
+      exportedAt: '2026-08-10T12:00:00Z',
+      groups: [{ name: 'Trip', v: 1, secret: validSecret }],
+    };
+
+    const mismatch = parseAndValidateLinksImport(JSON.stringify(base), 'https://split.example.org');
+    expect(mismatch.ok).toBe(false);
+    if (!mismatch.ok) {
+      expect(mismatch.code).toBe('origin_mismatch');
+    }
+
+    const badVersion = parseAndValidateLinksImport(
+      JSON.stringify({ ...base, origin: 'https://split.example.org', version: 2 }),
+      'https://split.example.org',
+    );
+    expect(badVersion.ok).toBe(false);
+    if (!badVersion.ok) {
+      expect(badVersion.code).toBe('unsupported_version');
+    }
+
+    const badSecret = parseAndValidateLinksImport(
+      JSON.stringify({
+        ...base,
+        origin: 'https://split.example.org',
+        groups: [{ name: 'Trip', v: 1, secret: 'too-short' }],
+      }),
+      'https://split.example.org',
+    );
+    expect(badSecret.ok).toBe(false);
+    if (!badSecret.ok) {
+      expect(badSecret.code).toBe('invalid_groups');
+    }
+
+    const badJson = parseAndValidateLinksImport('{not-json', 'https://split.example.org');
+    expect(badJson.ok).toBe(false);
+    if (!badJson.ok) {
+      expect(badJson.code).toBe('invalid_json');
+    }
+  });
+});

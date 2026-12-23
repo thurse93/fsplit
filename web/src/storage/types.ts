@@ -1,0 +1,122 @@
+import type { EncryptedEventEnvelope } from '../crypto';
+
+export const DB_NAME = 'fsplit_db';
+export const DB_VERSION = 1;
+
+export type StoredGroupStatus = 'local_pending' | 'active' | 'expired';
+
+export interface GroupRecord {
+  readonly groupId: string;
+  readonly secret: string;
+  readonly status: StoredGroupStatus;
+  readonly lastSyncedSeq: number;
+  readonly cachedName: string;
+  readonly cachedCurrency: string;
+  readonly lastOpenedAt: number;
+  readonly selfParticipantId?: string;
+  readonly lastUsedPayerId?: string;
+}
+
+export interface GroupSummary extends GroupRecord {
+  readonly pendingCount: number;
+}
+
+export interface GroupMetadataPatch {
+  readonly status?: StoredGroupStatus;
+  readonly lastSyncedSeq?: number;
+  readonly cachedName?: string;
+  readonly cachedCurrency?: string;
+  readonly lastOpenedAt?: number;
+  readonly selfParticipantId?: string | null;
+  readonly lastUsedPayerId?: string | null;
+}
+
+export interface StoredConfirmedEvent extends EncryptedEventEnvelope {
+  readonly groupId: string;
+  readonly seq: number;
+}
+
+export interface StoredOutboxEvent extends EncryptedEventEnvelope {
+  readonly groupId: string;
+  readonly localOrder: number;
+}
+
+export interface AcceptedServerEvent {
+  readonly eventId: string;
+  readonly seq: number;
+}
+
+export type AppStateKey = 'locale' | 'dismissedAnnouncementId';
+
+export interface AppStateRecord {
+  readonly key: AppStateKey;
+  readonly value: string;
+}
+
+export type StorageErrorCode = 'group_not_found' | 'group_already_exists' | 'group_expired';
+
+/**
+ * Typed error raised by the local IndexedDB storage layer.
+ */
+export class StorageError extends Error {
+  readonly code: StorageErrorCode;
+
+  constructor(code: StorageErrorCode, message: string) {
+    super(message);
+    this.name = 'StorageError';
+    this.code = code;
+  }
+}
+
+export const LINKS_EXPORT_FORMAT = 'fsplit-links' as const;
+export const LINKS_EXPORT_VERSION = 1 as const;
+
+export interface ExportedGroupLink {
+  readonly name: string;
+  readonly v: typeof LINKS_EXPORT_VERSION;
+  readonly secret: string;
+}
+
+export interface LinksExportPayload {
+  readonly format: typeof LINKS_EXPORT_FORMAT;
+  readonly version: typeof LINKS_EXPORT_VERSION;
+  readonly origin: string;
+  readonly exportedAt: string;
+  readonly groups: readonly ExportedGroupLink[];
+}
+
+export type LinksImportErrorCode =
+  | 'invalid_json'
+  | 'invalid_format'
+  | 'unsupported_version'
+  | 'invalid_origin'
+  | 'origin_mismatch'
+  | 'invalid_groups';
+
+export type LinksImportValidationResult =
+  | {
+      readonly ok: true;
+      readonly payload: LinksExportPayload;
+    }
+  | {
+      readonly ok: false;
+      readonly code: LinksImportErrorCode;
+      readonly message: string;
+      readonly importOrigin?: string;
+      readonly expectedOrigin?: string;
+    };
+
+export type LinksImportExecutionResult =
+  | {
+      readonly ok: true;
+      readonly importedGroupIds: readonly string[];
+      readonly importedCount: number;
+      readonly skippedCount: number;
+    }
+  | {
+      readonly ok: false;
+      readonly code: LinksImportErrorCode;
+      readonly message: string;
+      readonly importOrigin?: string;
+      readonly expectedOrigin?: string;
+    };

@@ -1,0 +1,244 @@
+import type { EncryptedEventEnvelope } from '../crypto';
+import type { AcceptedServerEvent } from '../storage';
+
+export const MAX_EVENTS_PER_PUSH = 50;
+export const DEFAULT_PULL_LIMIT = 500;
+export const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+
+export type ApiErrorKind = 'network' | 'timeout' | 'http';
+
+/**
+ * Typed error representing network, timeout, or HTTP status failures from the Blind-Peer API.
+ */
+export class ApiError extends Error {
+  readonly kind: ApiErrorKind;
+  readonly status: number | null;
+  readonly code: string;
+
+  constructor(kind: ApiErrorKind, status: number | null, code: string, message: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.kind = kind;
+    this.status = status;
+    this.code = code;
+  }
+
+  get isNotFound(): boolean {
+    return this.kind === 'http' && this.status === 404;
+  }
+
+  get isConflict(): boolean {
+    return this.kind === 'http' && this.status === 409;
+  }
+
+  get isRetryable(): boolean {
+    if (this.kind === 'network' || this.kind === 'timeout') {
+      return true;
+    }
+    return this.status !== null && (this.status >= 500 || this.status === 429);
+  }
+}
+
+export interface ServerEventEnvelope extends EncryptedEventEnvelope {
+  readonly seq: number;
+}
+
+export interface CreateGroupApiResponse {
+  readonly created: boolean;
+  readonly groupId: string;
+  readonly accepted: readonly AcceptedServerEvent[];
+  readonly lastSeq: number;
+}
+
+export interface ListEventsApiResponse {
+  readonly events: readonly ServerEventEnvelope[];
+  readonly lastSeq: number;
+  readonly hasMore: boolean;
+}
+
+export interface AppendEventsApiResponse {
+  readonly accepted: readonly AcceptedServerEvent[];
+  readonly lastSeq: number;
+}
+
+export interface ServerAnnouncement {
+  readonly id: string;
+  readonly text: string;
+}
+
+export interface MetaApiResponse {
+  readonly protocolVersion: number;
+  readonly announcement: ServerAnnouncement | null;
+}
+
+export interface FsplitApiClient {
+  createGroup(
+    groupId: string,
+    accessToken: string,
+    events: readonly EncryptedEventEnvelope[],
+  ): Promise<CreateGroupApiResponse>;
+  listEvents(
+    groupId: string,
+    accessToken: string,
+    afterSeq: number,
+    limit?: number,
+  ): Promise<ListEventsApiResponse>;
+  appendEvents(
+    groupId: string,
+    accessToken: string,
+    events: readonly EncryptedEventEnvelope[],
+  ): Promise<AppendEventsApiResponse>;
+  fetchMeta(): Promise<MetaApiResponse>;
+}
+
+export interface FetchApiClientOptions {
+  readonly fetchFn?: typeof fetch;
+  readonly baseUrl?: string;
+  readonly timeoutMs?: number;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+async function parseErrorResponse(response: Response): Promise<ApiError> {
+  let code = `http_${response.status}`;
+  let message = response.statusText || `HTTP ${response.status}`;
+
+  try {
+    const body: unknown = await response.json();
+    if (isRecord(body) && isRecord(body.error)) {
+      if (typeof body.error.code === 'string' && body.error.code.length > 0) {
+        code = body.error.code;
+      }
+      if (typeof body.error.message === 'string' && body.error.message.length > 0) {
+        message = body.error.message;
+      }
+    }
+  } catch {
+    // Ignore non-JSON error bodies and keep HTTP status fallback.
+  }
+
+  return new ApiError('http', response.status, code, message);
+}
+
+/**
+ * Same-origin HTTP client for the fsplit v1 Blind-Peer API.
+ */
+export class FetchApiClient implements FsplitApiClient {
+  private readonly fetchFn: typeof fetch;
+  private readonly baseUrl: string;
+  private readonly timeoutMs: number;
+
+  constructor(options: FetchApiClientOptions = {}) {
+    this.fetchFn = options.fetchFn ?? ((input, init) => globalThis.fetch(input, init));
+    this.baseUrl = (options.baseUrl ?? '').replace(/\/+$/, '');
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+  }
+
+  private async request(path: string, init: RequestInit): Promise<Response> {
+    const controller = new AbortController();
+    const timer = globalThis.setTimeout(() => {
+      controller.abort();
+    }, this.timeoutMs);
+
+    try {
+      const response = await this.fetchFn(`${this.baseUrl}${path}`, {
+        ...init,
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        throw await parseErrorResponse(response);
+      }
+
+      return response;
+    } catch (error) {
+      if (error instanceof ApiError) {
+        throw error;
+      }
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw new ApiError('timeout', null, 'timeout', 'Request timed out.');
+      }
+      const message = error instanceof Error ? error.message : 'Network request failed.';
+      throw new ApiError('network', null, 'network_error', message);
+    } finally {
+      globalThis.clearTimeout(timer);
+    }
+  }
+
+  async createGroup(
+    groupId: string,
+    accessToken: string,
+    events: readonly EncryptedEventEnvelope[],
+  ): Promise<CreateGroupApiResponse> {
+    const response = await this.request('/api/v1/groups', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ groupId, events }),
+    });
+
+    const data = (await response.json()) as {
+      groupId: string;
+      accepted: AcceptedServerEvent[];
+      lastSeq: number;
+    };
+
+    return {
+      created: response.status === 201,
+      groupId: data.groupId,
+      accepted: data.accepted,
+      lastSeq: data.lastSeq,
+    };
+  }
+
+  async listEvents(
+    groupId: string,
+    accessToken: string,
+    afterSeq: number,
+    limit: number = DEFAULT_PULL_LIMIT,
+  ): Promise<ListEventsApiResponse> {
+    const encodedId = encodeURIComponent(groupId);
+    const response = await this.request(
+      `/api/v1/groups/${encodedId}/events?after=${afterSeq}&limit=${limit}`,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      },
+    );
+
+    return (await response.json()) as ListEventsApiResponse;
+  }
+
+  async appendEvents(
+    groupId: string,
+    accessToken: string,
+    events: readonly EncryptedEventEnvelope[],
+  ): Promise<AppendEventsApiResponse> {
+    const encodedId = encodeURIComponent(groupId);
+    const response = await this.request(`/api/v1/groups/${encodedId}/events`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ events }),
+    });
+
+    return (await response.json()) as AppendEventsApiResponse;
+  }
+
+  async fetchMeta(): Promise<MetaApiResponse> {
+    const response = await this.request('/api/v1/meta', {
+      method: 'GET',
+    });
+
+    return (await response.json()) as MetaApiResponse;
+  }
+}

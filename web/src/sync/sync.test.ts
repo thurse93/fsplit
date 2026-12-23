@@ -1,0 +1,551 @@
+import 'fake-indexeddb/auto';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { generateGroupSecret, type EncryptedEventEnvelope } from '../crypto';
+import type { DomainEventPayload } from '../domain';
+import { FsplitStorage, openFsplitStorage } from '../storage';
+import {
+  ApiError,
+  FetchApiClient,
+  parseAnnouncementText,
+  SyncEngine,
+  type ServerAnnouncement,
+  type ServerEventEnvelope,
+} from './index';
+
+let dbCounter = 0;
+
+function nextDbName(): string {
+  dbCounter += 1;
+  return `fsplit_test_sync_${Date.now()}_${dbCounter}`;
+}
+
+interface MockServerGroup {
+  accessToken: string;
+  events: ServerEventEnvelope[];
+  expired: boolean;
+}
+
+/**
+ * In-memory simulation of the Go Blind-Peer HTTP API matching docs/protocol.md.
+ */
+class MockBlindPeerServer {
+  readonly groups = new Map<string, MockServerGroup>();
+  announcement: ServerAnnouncement | null = null;
+  offline = false;
+  failNextPushAfterWrite = false;
+  requestCount = 0;
+
+  readonly fetchFn: typeof fetch = async (input, init) => {
+    this.requestCount += 1;
+
+    if (this.offline) {
+      throw new TypeError('Failed to fetch');
+    }
+
+    const url = new URL(
+      typeof input === 'string' ? input : input.toString(),
+      'https://fsplit.test',
+    );
+    const method = init?.method ?? 'GET';
+    const headers = new Headers(init?.headers);
+    const authHeader = headers.get('Authorization') ?? '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
+
+    if (method === 'GET' && url.pathname === '/api/v1/meta') {
+      return this.jsonResponse(200, {
+        protocolVersion: 1,
+        announcement: this.announcement,
+      });
+    }
+
+    if (method === 'POST' && url.pathname === '/api/v1/groups') {
+      if (!token) {
+        return this.errorResponse(401, 'unauthorized', 'Missing token.');
+      }
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        groupId: string;
+        events: EncryptedEventEnvelope[];
+      };
+
+      const existing = this.groups.get(body.groupId);
+      if (existing) {
+        const firstStored = existing.events[0];
+        const firstIncoming = body.events[0];
+        if (
+          existing.expired ||
+          existing.accessToken !== token ||
+          !firstStored ||
+          !firstIncoming ||
+          firstStored.eventId !== firstIncoming.eventId
+        ) {
+          return this.errorResponse(409, 'group_conflict', 'Conflict.');
+        }
+
+        const accepted = this.appendIdempotent(existing, body.events);
+        return this.jsonResponse(200, {
+          groupId: body.groupId,
+          accepted,
+          lastSeq: existing.events.length,
+        });
+      }
+
+      const group: MockServerGroup = { accessToken: token, events: [], expired: false };
+      this.groups.set(body.groupId, group);
+      const accepted = this.appendIdempotent(group, body.events);
+
+      if (this.failNextPushAfterWrite) {
+        this.failNextPushAfterWrite = false;
+        throw new TypeError('Connection reset after write');
+      }
+
+      return this.jsonResponse(201, {
+        groupId: body.groupId,
+        accepted,
+        lastSeq: group.events.length,
+      });
+    }
+
+    const eventsMatch = /^\/api\/v1\/groups\/([^/]+)\/events$/.exec(url.pathname);
+    if (eventsMatch) {
+      const groupId = decodeURIComponent(eventsMatch[1] ?? '');
+      if (!token) {
+        return this.errorResponse(401, 'unauthorized', 'Missing token.');
+      }
+
+      const group = this.groups.get(groupId);
+      if (!group || group.expired || group.accessToken !== token) {
+        return this.errorResponse(404, 'group_not_found', 'Not found.');
+      }
+
+      if (method === 'GET') {
+        const after = Number.parseInt(url.searchParams.get('after') ?? '0', 10);
+        const limit = Number.parseInt(url.searchParams.get('limit') ?? '500', 10);
+        const remaining = group.events.filter((ev) => ev.seq > after);
+        const slice = remaining.slice(0, limit);
+        return this.jsonResponse(200, {
+          events: slice,
+          lastSeq: group.events.length,
+          hasMore: remaining.length > limit,
+        });
+      }
+
+      if (method === 'POST') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          events: EncryptedEventEnvelope[];
+        };
+        if (body.events.length > 50) {
+          return this.errorResponse(400, 'invalid_request', 'Too many events.');
+        }
+        const accepted = this.appendIdempotent(group, body.events);
+
+        if (this.failNextPushAfterWrite) {
+          this.failNextPushAfterWrite = false;
+          throw new TypeError('Connection reset after write');
+        }
+
+        return this.jsonResponse(200, {
+          accepted,
+          lastSeq: group.events.length,
+        });
+      }
+    }
+
+    return this.errorResponse(404, 'not_found', 'Not found.');
+  };
+
+  private appendIdempotent(
+    group: MockServerGroup,
+    incoming: readonly EncryptedEventEnvelope[],
+  ): { eventId: string; seq: number }[] {
+    const accepted: { eventId: string; seq: number }[] = [];
+    for (const ev of incoming) {
+      const existing = group.events.find((stored) => stored.eventId === ev.eventId);
+      if (existing) {
+        accepted.push({ eventId: existing.eventId, seq: existing.seq });
+        continue;
+      }
+      const nextSeq = group.events.length + 1;
+      group.events.push({ ...ev, seq: nextSeq });
+      accepted.push({ eventId: ev.eventId, seq: nextSeq });
+    }
+    return accepted;
+  }
+
+  private jsonResponse(status: number, body: unknown): Response {
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    });
+  }
+
+  private errorResponse(status: number, code: string, message: string): Response {
+    return this.jsonResponse(status, { error: { code, message } });
+  }
+}
+
+describe('SyncEngine lifecycle & synchronization', () => {
+  let server: MockBlindPeerServer;
+  let storageA: FsplitStorage;
+  let storageB: FsplitStorage;
+  let engineA: SyncEngine;
+  let engineB: SyncEngine;
+
+  beforeEach(async () => {
+    server = new MockBlindPeerServer();
+    storageA = await openFsplitStorage(nextDbName());
+    storageB = await openFsplitStorage(nextDbName());
+
+    const apiA = new FetchApiClient({ fetchFn: server.fetchFn, baseUrl: 'https://fsplit.test' });
+    const apiB = new FetchApiClient({ fetchFn: server.fetchFn, baseUrl: 'https://fsplit.test' });
+
+    engineA = new SyncEngine({ storage: storageA, api: apiA });
+    engineB = new SyncEngine({ storage: storageB, api: apiB });
+  });
+
+  afterEach(() => {
+    storageA.close();
+    storageB.close();
+  });
+
+  it('handles offline creation (local_pending), preserves outbox on network failure, then syncs to active', async () => {
+    server.offline = true;
+
+    const created = await engineA.createLocalGroup({
+      name: 'Italy 2026',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+
+    expect(created.group.status).toBe('local_pending');
+    expect(created.pendingCount).toBe(3);
+
+    const offlineSync = await engineA.syncGroup(created.group.groupId);
+    expect(offlineSync.status).toBe('offline_or_error');
+    if (offlineSync.status === 'offline_or_error') {
+      expect(offlineSync.groupStatus).toBe('local_pending');
+      expect(offlineSync.pendingCount).toBe(3);
+    }
+
+    // Go online and sync -> transitions to active.
+    server.offline = false;
+    const onlineSync = await engineA.syncGroup(created.group.groupId);
+    expect(onlineSync).toEqual({
+      status: 'synced',
+      groupStatus: 'active',
+      pulledCount: 0,
+      pushedCount: 3,
+      lastSyncedSeq: 3,
+    });
+
+    const stored = await storageA.getGroup(created.group.groupId);
+    expect(stored?.status).toBe('active');
+    expect(stored?.lastSyncedSeq).toBe(3);
+    expect(await storageA.countOutboxEvents(created.group.groupId)).toBe(0);
+  });
+
+  it('opens a shared link on device B, handles not_found without persisting, and syncs concurrent edits with post-pull', async () => {
+    // Unknown link returns not_found and is not persisted in IndexedDB.
+    const unknownSecret = generateGroupSecret();
+    const notFound = await engineB.openGroupFromSecret(unknownSecret);
+    expect(notFound.status).toBe('not_found');
+    expect(await storageB.listGroups()).toHaveLength(0);
+
+    // Device A creates and syncs a group.
+    const created = await engineA.createLocalGroup({
+      name: 'Alps Trip',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+    });
+    await engineA.syncGroup(created.group.groupId);
+
+    // Device B opens the link.
+    const openedB = await engineB.openGroupFromSecret(created.keys.secret);
+    expect(openedB.status).toBe('opened');
+    if (openedB.status !== 'opened') return;
+    expect(openedB.state.name).toBe('Alps Trip');
+    expect(openedB.state.activeParticipants).toHaveLength(2);
+
+    const alexId = openedB.state.activeParticipants[0]?.participantId ?? '';
+    const samId = openedB.state.activeParticipants[1]?.participantId ?? '';
+
+    // Device A renames the group and syncs while Device B is about to push an expense concurrently.
+    await engineA.enqueueGroupEvent(created.group.groupId, {
+      type: 'group.meta.update',
+      data: { name: 'Dolomites 2026' },
+    });
+    await engineA.syncGroup(created.group.groupId);
+
+    // Device B adds an expense offline and syncs: Pull gets seq 4, Push sends seq 5.
+    const expensePayload: DomainEventPayload = {
+      type: 'entry.upsert',
+      data: {
+        entryId: crypto.randomUUID(),
+        kind: 'expense',
+        description: 'Lift Tickets',
+        date: '2026-08-03',
+        amount: 6000,
+        payers: [{ participantId: alexId, amount: 6000 }],
+        split: {
+          mode: 'equal',
+          participants: [{ participantId: alexId }, { participantId: samId }],
+        },
+        updatedAt: '2026-08-03T10:00:00Z',
+      },
+    };
+    await engineB.enqueueGroupEvent(created.group.groupId, expensePayload);
+
+    const syncB = await engineB.syncGroup(created.group.groupId);
+    expect(syncB).toEqual({
+      status: 'synced',
+      groupStatus: 'active',
+      pulledCount: 1,
+      pushedCount: 1,
+      lastSyncedSeq: 5,
+    });
+
+    const loadedB = await engineB.loadGroupState(created.group.groupId);
+    expect(loadedB?.state.name).toBe('Dolomites 2026');
+    expect(loadedB?.group.cachedName).toBe('Dolomites 2026');
+    expect(loadedB?.state.totalExpenses).toBe(6000);
+  });
+
+  it('batches > 50 offline events across multiple push requests and handles paginated pulls', async () => {
+    const smallBatchApi = new FetchApiClient({
+      fetchFn: server.fetchFn,
+      baseUrl: 'https://fsplit.test',
+    });
+    const customEngineA = new SyncEngine({
+      storage: storageA,
+      api: smallBatchApi,
+      pushBatchSize: 2,
+      pullLimit: 2,
+    });
+    const customEngineB = new SyncEngine({
+      storage: storageB,
+      api: smallBatchApi,
+      pushBatchSize: 2,
+      pullLimit: 2,
+    });
+
+    // 1 group.init + 4 participants = 5 events -> requires 3 push requests with batch size 2.
+    const created = await customEngineA.createLocalGroup({
+      name: 'Big Group',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['P1', 'P2', 'P3', 'P4'],
+    });
+
+    const syncA = await customEngineA.syncGroup(created.group.groupId);
+    expect(syncA).toEqual({
+      status: 'synced',
+      groupStatus: 'active',
+      pulledCount: 0,
+      pushedCount: 5,
+      lastSyncedSeq: 5,
+    });
+
+    // Opening on device B pulls 5 events across 3 paginated GET requests (limit=2).
+    const openedB = await customEngineB.openGroupFromSecret(created.keys.secret);
+    expect(openedB.status).toBe('opened');
+    if (openedB.status === 'opened') {
+      expect(openedB.state.activeParticipants).toHaveLength(4);
+      expect(openedB.group.lastSyncedSeq).toBe(5);
+    }
+  });
+
+  it('recovers cleanly from a dropped push response via idempotent retry and outbox deduplication', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Retry Test',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+    });
+
+    // Server persists creation, then drops the network connection before client sees 201.
+    server.failNextPushAfterWrite = true;
+    const failed = await engineA.syncGroup(created.group.groupId);
+    expect(failed.status).toBe('offline_or_error');
+    expect((await storageA.getGroup(created.group.groupId))?.status).toBe('local_pending');
+
+    // Retry succeeds idempotently (200 OK) without duplicating events.
+    const retried = await engineA.syncGroup(created.group.groupId);
+    expect(retried).toEqual({
+      status: 'synced',
+      groupStatus: 'active',
+      pulledCount: 0,
+      pushedCount: 3,
+      lastSyncedSeq: 3,
+    });
+    expect(server.groups.get(created.group.groupId)?.events).toHaveLength(3);
+  });
+
+  it('transitions active group permanently to expired on 404 (zombie-group protection) with no further requests', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Expiring Group',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+    });
+    await engineA.syncGroup(created.group.groupId);
+
+    // Server expires the group.
+    const serverGroup = server.groups.get(created.group.groupId);
+    if (serverGroup) {
+      serverGroup.expired = true;
+    }
+
+    // Client creates a late offline edit, then tries to sync.
+    await engineA.enqueueGroupEvent(created.group.groupId, {
+      type: 'group.meta.update',
+      data: { name: 'Late Offline Rename' },
+    });
+
+    const expiredOutcome = await engineA.syncGroup(created.group.groupId);
+    expect(expiredOutcome).toEqual({ status: 'expired', groupStatus: 'expired' });
+    expect((await storageA.getGroup(created.group.groupId))?.status).toBe('expired');
+
+    // Subsequent sync performs zero network requests.
+    const countBefore = server.requestCount;
+    const secondOutcome = await engineA.syncGroup(created.group.groupId);
+    expect(secondOutcome).toEqual({ status: 'expired', groupStatus: 'expired' });
+    expect(server.requestCount).toBe(countBefore);
+
+    // Local data remains permanently readable, while further writes are rejected.
+    const loaded = await engineA.loadGroupState(created.group.groupId);
+    expect(loaded?.state.initialized).toBe(true);
+    await expect(
+      engineA.enqueueGroupEvent(created.group.groupId, {
+        type: 'group.meta.update',
+        data: { name: 'Should Fail' },
+      }),
+    ).rejects.toThrow();
+  });
+
+  it('triggers post-pull when concurrent remote writes land between pull and push', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Concurrent Group',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+    });
+    await engineA.syncGroup(created.group.groupId);
+    await engineB.openGroupFromSecret(created.keys.secret);
+
+    await engineA.enqueueGroupEvent(created.group.groupId, {
+      type: 'group.meta.update',
+      data: { name: 'Renamed By A' },
+    });
+    await engineB.enqueueGroupEvent(created.group.groupId, {
+      type: 'group.meta.update',
+      data: { name: 'Renamed By B' },
+    });
+
+    // Intercept Device B's first GET so Device A sneaks a push in right after B's pull completes.
+    let injected = false;
+    const raceFetch: typeof fetch = async (input, init) => {
+      const response = await server.fetchFn(input, init);
+      const url = typeof input === 'string' ? input : input.toString();
+      if (!injected && (init?.method ?? 'GET') === 'GET' && url.includes('/events')) {
+        injected = true;
+        await engineA.syncGroup(created.group.groupId);
+      }
+      return response;
+    };
+
+    const raceEngineB = new SyncEngine({
+      storage: storageB,
+      api: new FetchApiClient({ fetchFn: raceFetch, baseUrl: 'https://fsplit.test' }),
+    });
+
+    const outcomeB = await raceEngineB.syncGroup(created.group.groupId);
+    expect(outcomeB).toEqual({
+      status: 'synced',
+      groupStatus: 'active',
+      pulledCount: 1,
+      pushedCount: 1,
+      lastSyncedSeq: 5,
+    });
+
+    const confirmedB = await storageB.listConfirmedEvents(created.group.groupId);
+    expect(confirmedB.map((e) => e.seq)).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it('fetches, dismisses, and re-shows operator announcements when the announcement ID changes', async () => {
+    server.announcement = {
+      id: 'hash-1',
+      text: 'Wartung am **Sonntag** unter [Status](https://status.example.org).',
+    };
+
+    const first = await engineA.fetchVisibleAnnouncement();
+    expect(first?.id).toBe('hash-1');
+    expect(first?.tokens).toEqual([
+      { type: 'text', text: 'Wartung am ' },
+      { type: 'bold', text: 'Sonntag' },
+      { type: 'text', text: ' unter ' },
+      { type: 'link', label: 'Status', href: 'https://status.example.org/' },
+      { type: 'text', text: '.' },
+    ]);
+
+    await engineA.dismissAnnouncement('hash-1');
+    expect(await engineA.fetchVisibleAnnouncement()).toBeNull();
+
+    // New announcement text/ID reappears automatically.
+    server.announcement = { id: 'hash-2', text: 'Update *abgeschlossen*.' };
+    const second = await engineA.fetchVisibleAnnouncement();
+    expect(second?.id).toBe('hash-2');
+
+    // Offline mode never serves stale announcements.
+    server.offline = true;
+    expect(await engineA.fetchVisibleAnnouncement()).toBeNull();
+  });
+
+  it('propagates ApiError on HTTP failures properly', async () => {
+    const api = new FetchApiClient({
+      fetchFn: async () =>
+        new Response(JSON.stringify({ error: { code: 'payload_too_large', message: 'Too big' } }), {
+          status: 413,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      baseUrl: 'https://fsplit.test',
+    });
+
+    await expect(api.fetchMeta()).rejects.toMatchObject<Partial<ApiError>>({
+      kind: 'http',
+      status: 413,
+      code: 'payload_too_large',
+    });
+  });
+});
+
+describe('parseAnnouncementText (XSS-safe token parser)', () => {
+  it('parses bold, italic, and valid http/https links', () => {
+    const tokens = parseAnnouncementText(
+      'Check **bold**, *italic*, and [docs](https://example.org/help?x=1).',
+    );
+    expect(tokens).toEqual([
+      { type: 'text', text: 'Check ' },
+      { type: 'bold', text: 'bold' },
+      { type: 'text', text: ', ' },
+      { type: 'italic', text: 'italic' },
+      { type: 'text', text: ', and ' },
+      { type: 'link', label: 'docs', href: 'https://example.org/help?x=1' },
+      { type: 'text', text: '.' },
+    ]);
+  });
+
+  it('treats HTML tags, javascript/data URLs, and unclosed markers strictly as plain text', () => {
+    const xssInput =
+      '<script>alert(1)</script> [bad](javascript:alert(1)) [bad2](data:text/html,hi) **unclosed *ok*';
+    const tokens = parseAnnouncementText(xssInput);
+    expect(tokens).toEqual([
+      {
+        type: 'text',
+        text: '<script>alert(1)</script> [bad](javascript:alert(1)) [bad2](data:text/html,hi) **unclosed ',
+      },
+      { type: 'italic', text: 'ok' },
+    ]);
+  });
+});
