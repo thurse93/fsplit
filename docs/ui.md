@@ -20,12 +20,13 @@ Dieses Dokument spezifiziert die Benutzeroberfläche, Screen-Architektur, Intera
 | **Screen** | **Startseite („Deine Gruppen“)** | Liste lokal gespeicherter Gruppen, „Neue Gruppe“, Zugang zu App-Einstellungen |
 | **Screen** | **Gruppenansicht** | Hauptarbeitsbereich mit 2 Tabs (*Ausgaben* & *Salden*) |
 | **Screen** | **Link-Status-Screen** | Dedizierte Ansicht bei Erstaufruf für `not_found`, Offline-Erstaufruf oder ungültige/unbekannte Links |
-| **Bottom-Sheet** | **Neue Gruppe** | Gruppenname, Währung und erste Teilnehmer (mind. 2) anlegen |
+| **Bottom-Sheet** | **Neue Gruppe** | Gruppenname, Währung, eigenen Namen und weitere Teilnehmer (insgesamt mind. 2) anlegen |
 | **Bottom-Sheet** | **Ausgabe erfassen / bearbeiten** | Ausgabe (`expense`) anlegen, bearbeiten, im `expired`-Zustand lesen oder löschen |
 | **Bottom-Sheet** | **Ausgleichszahlung erfassen / bearbeiten** | Ausgleichszahlung (`settlement`) vorausgefüllt oder frei erfassen, bearbeiten oder löschen |
 | **Bottom-Sheet** | **Teilen-Dialog** | Gruppenlink kopieren, System-Share, QR-Code + Offline-/Sync-Hinweise |
 | **Bottom-Sheet** | **Gruppen-Einstellungen** | Gruppe umbenennen, Teilnehmer & „Das bin ich“ verwalten, Gruppe lokal entfernen |
 | **Bottom-Sheet** | **App-Einstellungen & Gerätewechsel** | Sprache wählen, Link-Export/-Import (Datei & Zwischenablage) |
+| **Dialog** | **Identitäts-Auswahl („Wer bist du?“)** | Verbindliche Zuordnung der eigenen Person beim Öffnen einer aktiven Gruppe ohne gültige lokale Identität |
 | **Dialog** | **Entfernen bestätigen** | Expliziter Bestätigungsdialog vor dem lokalen Entfernen einer Gruppe |
 
 ---
@@ -49,9 +50,10 @@ Dieses Dokument spezifiziert die Benutzeroberfläche, Screen-Architektur, Intera
 * **Felder:**
     1. **Gruppenname** *(Pflicht, 1–100 Zeichen, Fokus beim Öffnen)*
     2. **Währung** *(Pflicht, ISO-4217)*: Auswahl mit häufigen Währungen oben (`EUR`, `USD`, `CHF`, `GBP`, …) plus Suchfeld über die eingebaute Währungsliste (setzt `minorUnitDigits` automatisch). Dezenter Hinweis: *„Kann nach dem Erstellen nicht geändert werden.“*
-    3. **Teilnehmer** *(Pflicht, mindestens 2, maximal 50)*: Eingabezeile (`Name` + Enter/`+`). Angelegte Personen erscheinen als Chips/Zeilen mit Entfern-Button sowie einem optionalen Marker **„Das bin ich“** (speichert lokal `selfParticipantId` für die Zahler-Vorbelegung).
+    3. **Dein Name** *(Pflicht, 1–60 Zeichen)*: Legt automatisch den ersten Teilnehmer der Gruppe an und speichert dessen ID lokal als `selfParticipantId`.
+    4. **Weitere Teilnehmer** *(Pflicht, mindestens 1 weiterer Teilnehmer; insgesamt 2–50 Teilnehmer inkl. eigenem Namen)*: Eingabezeile (`Name` + Enter/`+`). Angelegte Personen erscheinen als Zeilen mit Entfernen-Button.
 * **Ablauf nach „Erstellen“:**
-    * Die Gruppe wird sofort lokal im Zustand `local_pending` gespeichert (inkl. `group.init` und `participant.upsert`-Events in der Outbox) und geöffnet – funktioniert auch vollständig offline.
+    * Die Gruppe wird sofort lokal im Zustand `local_pending` gespeichert (inkl. `group.init`, `participant.upsert`-Events in der Outbox sowie gesetzter `selfParticipantId`) und geöffnet – funktioniert auch vollständig offline.
     * Im Hintergrund startet unmittelbar der erste Sync-Versuch (`POST /api/v1/groups`).
     * Solange noch keine Einträge existieren, zeigt der Tab *Ausgaben* eine kompakte Startkarte mit **„Gruppe teilen“** (inkl. Hinweis bei `local_pending`) sowie dem **`+`-Button** für die erste Ausgabe.
 
@@ -86,13 +88,17 @@ Zweizeiliger, ruhiger Sticky-Header mit maximal zwei Aktions-Icons auf der `end`
 * **Mitte:** Gruppenname (einzeilig mit Ellipsis) und darunter die **antippbare Sync-Status-Unterzeile**. Ein Tipp auf die Unterzeile stößt jederzeit einen manuellen Sync an (kein Pull-to-Refresh in v1).
 * **`end`-Seite:** **Teilen-Icon (`↗`)** und **Gruppen-Einstellungen-Icon (`⚙`)**.
 
-### 4.2 Lokale Zuordnung „Das bin ich“ (Zahler-Vorbelegung)
-Zur Beschleunigung der Eingabe kann jedes Gerät rein lokal speichern, welcher Teilnehmer der eigene Name ist (`selfParticipantId` in IndexedDB – ohne Einfluss auf Protokoll, Sync oder Gleichberechtigung):
+### 4.2 Lokale Identität („Das bin ich“) & „Wer bist du?“-Dialog
+Es gilt das Grundprinzip, dass jede Person mit Zugriff auf eine aktive Gruppe selbst Teilnehmer ist. Jedes Gerät speichert rein lokal in IndexedDB, welcher aktive Teilnehmer die eigene Person ist (`selfParticipantId` – ohne Einfluss auf Protokoll, Sync oder Berechtigungen):
 
-* **Bei Gruppenerstellung:** Optional direkt an einem der angelegten Teilnehmer markierbar.
-* **Beim erstmaligen Öffnen eines geteilten Links:** Kein blockierendes Modal, sondern ein dezentes, wegklickbares Banner oben in der Gruppe (*„Wer bist du?“* → bestehenden Namen antippen, **„Mich hinzufügen“** oder **„Überspringen“**).
-* **Jederzeit änderbar:** Direkt an den Teilnehmern in den Gruppen-Einstellungen.
-* **Vorbelegung für „Bezahlt von“ bei neuen Ausgaben:** `selfParticipantId` (falls gesetzt und aktiv) → sonst zuletzt auf diesem Gerät genutzter Zahler (`lastUsedPayerId`) → sonst leer/bewusst wählbar.
+* **Bei Gruppenerstellung:** Durch das Pflichtfeld **„Dein Name“** im *Neue Gruppe*-Sheet unmittelbar und verbindlich gesetzt.
+* **Verbindlicher „Wer bist du?“-Dialog:** Immer wenn eine nicht abgelaufene Gruppe (`status !== 'expired'`) geöffnet ist und `selfParticipantId` fehlt oder nicht mehr zu einem aktiven Teilnehmer gehört (z. B. Erstaufruf eines geteilten Links, nach Gerätewechsel-Import, nach Remote-Löschung oder nachdem der eigene unreferenzierte Teilnehmer gelöscht wurde), erscheint ein modaler Dialog (`role="dialog"`, `aria-modal="true"`):
+    * **Bestehenden Namen wählen:** Alle aktiven Teilnehmer zur direkten Auswahl (setzt lokal `selfParticipantId` und schließt den Dialog).
+    * **Sich selbst neu hinzufügen:** Eingabefeld + Aktion, um sich direkt als neuen Teilnehmer anzulegen (`participant.upsert` + `selfParticipantId`). Ist das Limit von 50 aktiven Teilnehmern erreicht, ist das Hinzufügen deaktiviert und es bleibt nur die Auswahl bestehender Teilnehmer.
+    * **Kein Überspringen:** Der Dialog lässt sich nicht per Backdrop-Klick oder `Escape` in die Gruppe hinein schließen; eine **„Zur Übersicht“**-Aktion ermöglicht jederzeit die Rückkehr zur Startseite.
+    * **Ausnahme `expired`:** Abgelaufene Gruppen sind schreibgeschützt und öffnen direkt ohne Identitäts-Dialog.
+* **Jederzeit umstellbar:** In den Gruppen-Einstellungen lässt sich **„Das bin ich“** auf einen anderen aktiven Teilnehmer umstellen.
+* **Standardzahler bei neuen Ausgaben:** „Bezahlt von“ ist immer mit `selfParticipantId` vorbelegt.
 
 ### 4.3 Tab 1: „Ausgaben“ (Standard-Tab)
 * **Gesamtausgaben-Zeile:** Kompakte Kennzahl oben mit den Gesamtausgaben in der Gruppenwährung (summiert ausschließlich `expense`-Einträge, keine `settlement`-Einträge).
@@ -106,7 +112,7 @@ Zur Beschleunigung der Eingabe kann jedes Gerät rein lokal speichern, welcher T
 * **Standard-Felder (immer sichtbar):**
     1. **Betrag** – prominentes Eingabefeld mit Währungssymbol/-code (Details siehe Abschnitt 6.2).
     2. **Beschreibung** *(Pflicht, 1–200 Zeichen)*.
-    3. **Bezahlt von** – kompakte Einzelauswahl (v1-UI bedient einen einzelnen Zahler; Vorbelegung gemäß Abschnitt 4.2).
+    3. **Bezahlt von** – kompakte Einzelauswahl (v1-UI bedient einen einzelnen Zahler; Vorbelegung stets `selfParticipantId` gemäß Abschnitt 4.2).
     4. **Datum** – vorbelegt mit heutigem lokalem Datum (`YYYY-MM-DD`), änderbar über nativen Date-Picker.
     5. **Aufgeteilt auf** – standardmäßig **`equal`** mit allen aktiven Teilnehmern vorausgewählt (einzeln per Tipp an-/abwählbar, mind. 1 Teilnehmer; Live-Anzeige des Anteils, z. B. *„je 15,17 €“*).
 * **Erweiterte Aufteilung (Segmented Control im Split-Bereich):**
@@ -133,8 +139,9 @@ Erreichbar über `⚙` im Gruppen-Header, gegliedert in drei Abschnitte:
 1. **Gruppe:** Gruppenname ändern (`group.meta.update`, im Zustand `expired` schreibgeschützt), feste Währung nur lesbar.
 2. **Teilnehmer (`X / 50`):**
     * Neuen Teilnehmer hinzufügen (deaktiviert bei Erreichen von 50 aktiven Teilnehmern).
-    * Bestehende Teilnehmer umbenennen (`participant.upsert` mit stabiler `participantId`), lokal als **„Das bin ich“** markieren oder löschen.
-    * **Löschen** ist nur aktiv, solange der Teilnehmer an keinem aktiven Eintrag beteiligt ist (sonst deaktiviert mit Hinweis *„An Einträgen beteiligt“*).
+    * Bestehende Teilnehmer umbenennen (`participant.upsert` mit stabiler `participantId`), **„Das bin ich“** auf einen anderen aktiven Teilnehmer umstellen (nicht ersatzlos abwählbar) oder löschen.
+    * **Löschen** gilt einheitlich für alle Teilnehmer (auch den eigenen): Es ist nur aktiv, solange der Teilnehmer an keinem aktiven Eintrag beteiligt ist (sonst deaktiviert mit Hinweis *„An Einträgen beteiligt“*).
+      Wird der eigene unreferenzierte Teilnehmer gelöscht, wird `selfParticipantId` geleert und die Gruppenansicht öffnet wieder den **„Wer bist du?“-Dialog**.
 3. **Gefahrenbereich:**
     * **„Gruppe von diesem Gerät entfernen“** (auch im Zustand `expired` verfügbar) öffnet immer einen expliziten **Bestätigungsdialog**:
         * Standard (`active`/`expired`): *„Die Gruppe wird nur aus deiner lokalen Übersicht entfernt. Ohne den Gruppenlink kannst du sie nicht erneut öffnen.“*
@@ -196,7 +203,7 @@ Erreichbar über `⚙` im Gruppen-Header, gegliedert in drei Abschnitte:
 ### 6.3 Validierung & Fehlerkommunikation in Sheets
 Prinzip **„Spät warnen, früh entwarnen“**:
 * **Aktiver Speichern-Button:** Primäre Aktionen („Speichern“, „Erstellen“, „Importieren“) bleiben aktiv (kein stummes `disabled`). Beim Auslösen werden alle Regeln geprüft; das Sheet scrollt automatisch zum ersten fehlerhaften Feld und fokussiert es.
-* **Inline-Fehlermeldungen:** Jedes ungültige Feld erhält Fehlerrahmen, Icon und eine konkrete Meldung direkt darunter (z. B. *„Mindestens 2 Teilnehmer erforderlich“*, *„Betrag muss größer als 0 sein“*). Beim Korrigieren verschwindet der Fehler sofort live.
+* **Inline-Fehlermeldungen:** Jedes ungültige Feld erhält Fehlerrahmen, Icon und eine konkrete Meldung direkt darunter (z. B. *„Mindestens 1 weiterer Teilnehmer erforderlich“*, *„Betrag muss größer als 0 sein“*). Beim Korrigieren verschwindet der Fehler sofort live.
 * **Bereichs-Fehler:** Feldübergreifende Prüfungen erscheinen direkt am betroffenen Abschnitt (z. B. Teilnehmerliste, Split-Bereich bei Abweichung in `exact`, Ausgleichszahlung bei identischem Zahler/Empfänger, Import-Dialog bei abweichendem `origin` oder defektem JSON).
 * **Live-Hilfen:** Laufende Restbetrags-Anzeige beim `exact`-Split; Zeichenbegrenzung per `maxlength` (Gruppenname 100, Teilnehmer 60, Beschreibung/Notiz 200) mit dezentem Zähler ab ~80 % Auslastung.
 * **Barrierefreiheit:** Fehlerfelder setzen `aria-invalid="true"` und `aria-describedby`; Bereichsfehler nutzen `role="alert"`.

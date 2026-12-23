@@ -22,6 +22,7 @@ Ein geteilter Link dient gleichzeitig als Einladung und kryptografischer Schlüs
 
 * **Gruppen & Währung:** Jede Gruppe besitzt genau **eine feste Währung**.
 * **Teilnehmer:** Teilnehmer werden frei als einfache Namen innerhalb der Gruppe angelegt – unabhängig davon, ob die jeweilige Person den Gruppenlink bereits geöffnet hat.
+  * Jede Person mit Zugriff auf eine aktive Gruppe ist selbst Teilnehmer und ordnet sich auf ihrem Gerät rein lokal genau einem aktiven Teilnehmer zu (bei Gruppenanlage oder beim ersten Öffnen eines geteilten Links).
   * Teilnehmer besitzen stabile interne Identitäten, sodass Umbenennungen bestehende Einträge nicht beschädigen.
   * Das Löschen eines Teilnehmers ist nur zulässig, solange dieser an keinem Eintrag beteiligt ist.
   * Es gilt eine pragmatische Obergrenze für die maximale Teilnehmerzahl pro Gruppe (als Schutz für Bedienung und Datengröße).

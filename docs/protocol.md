@@ -587,7 +587,8 @@ Die vier Zustände aus `docs/architecture.md` werden clientseitig wie folgt gest
 ### 8.2 IndexedDB-Struktur (`fsplit_db`, Version 1)
 
 * **`groups`** (Key: `groupId`):
-  `{ groupId, secret, status, lastSyncedSeq, cachedName, cachedCurrency, lastOpenedAt, selfParticipantId?, lastUsedPayerId? }`
+  `{ groupId, secret, status, lastSyncedSeq, cachedName, cachedCurrency, lastOpenedAt, selfParticipantId? }`
+  *(Die rein lokale Zuordnung `selfParticipantId` wird bei lokaler Gruppenanlage direkt gesetzt; bei per Link geöffneten oder importierten Gruppen wird sie beim ersten Öffnen einer aktiven Gruppe über den Identitäts-Dialog ergänzt.)*
 * **`events`** (Key: `[groupId, seq]`): Bestätigte, entschlüsselbare Event-Envelopes (`groupId`, `seq`, `eventId`, `v`,
   `iv`, `payload`)
 * **`outbox`** (Key: `[groupId, localOrder]`): Noch nicht synchronisierte lokale Events (`groupId`, `localOrder`,
@@ -625,7 +626,8 @@ JSON-Format (Export als Datei oder Zwischenablage):
 2. Der Client prüft `origin === window.location.origin`. Weicht der Origin ab, wird der gesamte Import mit einer klaren
    Fehlermeldung abgelehnt.
 3. Für jeden gültigen Eintrag wird die `groupId` abgeleitet; bereits lokal vorhandene Gruppen werden übersprungen, neue
-   Gruppen lokal ergänzt und anschließend regulär synchronisiert.
+   Gruppen lokal ergänzt und anschließend regulär synchronisiert. Die rein lokale Zuordnung `selfParticipantId` ist nicht
+   Teil des Exports und wird auf dem neuen Gerät beim ersten Öffnen jeder aktiven Gruppe einmalig ausgewählt.
 
 ---
 
