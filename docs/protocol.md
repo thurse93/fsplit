@@ -631,9 +631,7 @@ JSON-Format (Export als Datei oder Zwischenablage):
 
 ## 9. Server-Konfiguration (Umgebungsvariablen)
 
-Alle Konfigurationswerte werden über Umgebungsvariablen gesteuert. Für Werte mit `*_FILE`-Unterstützung liest der Server
-alternativ den Inhalt der angegebenen Datei (getrimmt); sind beide gesetzt, startet der Server mit einem
-Konfigurationsfehler.
+Alle Konfigurationswerte werden über Umgebungsvariablen gesteuert.
 
 | Variable                   | Standardwert       | Beschreibung                                                                                   |
 |:---------------------------|:-------------------|:-----------------------------------------------------------------------------------------------|
@@ -641,5 +639,4 @@ Konfigurationsfehler.
 | `FSPLIT_DB_PATH`           | `./data/fsplit.db` | Pfad zur SQLite-Datenbankdatei (Verzeichnis wird bei Bedarf angelegt)                          |
 | `FSPLIT_GROUP_TTL_DAYS`    | `365`              | Tage ohne Schreibaktivität bis zur automatischen Gruppenlöschung (`0` = deaktiviert)           |
 | `FSPLIT_ANNOUNCEMENT`      | *(leer)*           | Optionaler Text für das Betreiber-Banner (unterstützt sichere Basis-Formatierung)              |
-| `FSPLIT_ANNOUNCEMENT_FILE` | *(leer)*           | Pfad zu einer Datei mit dem Ankündigungstext (Alternative zu `FSPLIT_ANNOUNCEMENT`)            |
 | `FSPLIT_LOG_LEVEL`         | `info`             | Log-Level (`debug`, `info`, `warn`, `error`); sensible Header/Fragmente werden niemals geloggt |
