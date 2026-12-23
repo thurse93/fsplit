@@ -6,8 +6,8 @@ Dieses Dokument hält erledigte Meilensteine, den aktuellen Fokus, bekannte Prob
 
 ## Aktueller Fokus & Exakter nächster Schritt
 
-* **Aktuelle Phase:** Phase 1 – Spezifikation & Fundament
-* [ ] Projekt-Grundgerüst aufsetzen (Verzeichnisstruktur, Build, Linting, Test-Setup: Go, Vitest & Playwright-Smoke-Test gegen das gebaute Binary)
+* **Aktuelle Phase:** Phase 2 – Blind-Peer-Backend
+* [ ] Speicherschnittstelle & dateibasierte Persistenz implementieren (inkl. Inaktivitäts-Bereinigung)
 
 ---
 
@@ -18,7 +18,7 @@ Dieses Dokument hält erledigte Meilensteine, den aktuellen Fokus, bekannte Prob
 * [x] Architekturgrundlage & Anti-Goals abnehmen (`docs/architecture.md`)
 * [x] Tech-Stack, Datenmodell, Krypto & Sync-Protokoll spezifizieren (`docs/protocol.md`)
 * [x] Schlankes UI-/Screen-Konzept & Interaktionsflüsse festhalten (`docs/ui.md`) – *inkl. Lebenszyklus-Hinweisen, Undo, Teilen im Offline-Status und Announcement-Banner*
-* [ ] Projekt-Grundgerüst aufsetzen (Verzeichnisstruktur, Build, Linting, Test-Setup)
+* [x] Projekt-Grundgerüst aufsetzen (Verzeichnisstruktur, Build, Linting, Test-Setup)
 
 ### Phase 2: Blind-Peer-Backend
 * [ ] Speicherschnittstelle & dateibasierte Persistenz implementieren (inkl. Inaktivitäts-Bereinigung)

@@ -1,0 +1,36 @@
+lefthook: ./web/node_modules/.bin/lefthook
+
+pre-commit:
+  parallel: true
+  jobs:
+    - name: go
+      group:
+        piped: true
+        jobs:
+          - name: gofmt
+            glob: '*.go'
+            run: gofmt -w {staged_files}
+            stage_fixed: true
+          - name: go vet
+            glob: '*.go'
+            run: go vet ./cmd/... ./internal/... ./web
+
+    - name: web
+      group:
+        piped: true
+        jobs:
+          - name: eslint
+            root: 'web/'
+            glob: '*.{ts,tsx,js}'
+            run: npx eslint --fix {staged_files}
+            stage_fixed: true
+          - name: prettier
+            root: 'web/'
+            glob: '*.{ts,tsx,js,css,html,json}'
+            exclude: 'package-lock.json'
+            run: npx prettier --write {staged_files}
+            stage_fixed: true
+          - name: typecheck
+            root: 'web/'
+            glob: '*.{ts,tsx}'
+            run: npx tsc --noEmit

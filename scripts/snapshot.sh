@@ -18,7 +18,7 @@ fi
 # - docs/** wird bewusst MITGENOMMEN (1-Datei-Modell: Specs, Arbeitsweise, Roadmap + Code zusammen)
 # - repo_snapshot.md: verhindert Selbst-Einbindung beim nächsten Lauf
 # - Lockfiles, lokale Datenbanken, Build-Artefakte und Secrets
-IGNORE_PATTERNS="${OUTPUT_FILE},package-lock.json,pnpm-lock.yaml,yarn.lock,go.sum,*.db,*.sqlite,*.sqlite3,dist/**,build/**,coverage/**,.env,.env.*"
+IGNORE_PATTERNS="${OUTPUT_FILE},**/package-lock.json,**/pnpm-lock.yaml,**/yarn.lock,go.sum,*.db,*.sqlite,*.sqlite3,**/dist/**,build/**,coverage/**,.env,.env.*"
 
 repomix \
   --style markdown \
