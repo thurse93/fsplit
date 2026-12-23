@@ -40,7 +40,7 @@ export interface CreateLocalGroupInput {
   readonly currencyCode: string;
   readonly minorUnitDigits: number;
   readonly participantNames: readonly string[];
-  readonly selfParticipantIndex?: number;
+  readonly selfParticipantIndex: number;
   readonly now?: Date;
 }
 
@@ -209,8 +209,9 @@ export class SyncEngine {
   }
 
   /**
-   * Creates a new group completely offline in state `local_pending` and queues
-   * `group.init` plus initial `participant.upsert` events into the local outbox.
+   * Creates a new group completely offline in state `local_pending`, queues
+   * `group.init` plus initial `participant.upsert` events into the local outbox,
+   * and binds the creator's local `selfParticipantId`.
    */
   async createLocalGroup(input: CreateLocalGroupInput): Promise<CreatedLocalGroup> {
     const createdDate = input.now ?? new Date(this.now());
@@ -233,6 +234,14 @@ export class SyncEngine {
       );
     }
 
+    if (
+      !Number.isInteger(input.selfParticipantIndex) ||
+      input.selfParticipantIndex < 0 ||
+      input.selfParticipantIndex >= input.participantNames.length
+    ) {
+      throw new Error('selfParticipantIndex must reference a valid initial participant.');
+    }
+
     const participantEvents: { participantId: string; name: string }[] = [];
     for (const rawName of input.participantNames) {
       const parsed = parseParticipantUpsertData({
@@ -243,6 +252,11 @@ export class SyncEngine {
         throw new Error('Invalid participant name.');
       }
       participantEvents.push(parsed);
+    }
+
+    const selfParticipant = participantEvents[input.selfParticipantIndex];
+    if (!selfParticipant) {
+      throw new Error('selfParticipantIndex must reference a valid initial participant.');
     }
 
     const secret = generateGroupSecret();
@@ -272,11 +286,6 @@ export class SyncEngine {
       });
     }
 
-    const selfParticipant =
-      input.selfParticipantIndex !== undefined
-        ? participantEvents[input.selfParticipantIndex]
-        : undefined;
-
     const record: GroupRecord = {
       groupId: keys.groupId,
       secret,
@@ -285,7 +294,7 @@ export class SyncEngine {
       cachedName: initData.name,
       cachedCurrency: initData.currencyCode,
       lastOpenedAt: createdDate.getTime(),
-      ...(selfParticipant ? { selfParticipantId: selfParticipant.participantId } : {}),
+      selfParticipantId: selfParticipant.participantId,
     };
 
     await this.storage.createLocalGroup(record, envelopes);

@@ -1,12 +1,9 @@
 import { MAX_ACTIVE_PARTICIPANTS } from '../domain';
-import {
-  MAX_GROUP_NAME_LENGTH,
-  MAX_PARTICIPANT_NAME_LENGTH,
-  MIN_GROUP_NAME_LENGTH,
-  MIN_PARTICIPANT_NAME_LENGTH,
-} from '../domain/types';
+import { MAX_GROUP_NAME_LENGTH, MAX_PARTICIPANT_NAME_LENGTH } from '../domain/types';
 
 export const MIN_GROUP_PARTICIPANTS = 2;
+export const MIN_OTHER_PARTICIPANTS = MIN_GROUP_PARTICIPANTS - 1;
+export const MAX_OTHER_PARTICIPANTS = MAX_ACTIVE_PARTICIPANTS - 1;
 
 export interface DraftParticipant {
   readonly id: string;
@@ -14,31 +11,43 @@ export interface DraftParticipant {
 }
 
 export type GroupNameError = 'required' | 'too_long';
+export type SelfNameError = 'required' | 'too_long';
 export type ParticipantInputError = 'empty' | 'too_long' | 'max_reached';
-export type ParticipantsSectionError = 'min_required' | 'max_exceeded';
+export type ParticipantsListError = 'min_required' | 'max_exceeded';
 
 export interface NewGroupValidationErrors {
   readonly name?: GroupNameError;
+  readonly selfName?: SelfNameError;
   readonly participantInput?: ParticipantInputError;
-  readonly participants?: ParticipantsSectionError;
+  readonly participants?: ParticipantsListError;
 }
 
-export interface ValidatedNewGroupDraft {
+export interface NewGroupSubmissionInput {
+  readonly rawName: string;
+  readonly rawSelfName: string;
+  readonly otherParticipants: readonly DraftParticipant[];
+  readonly rawDraftParticipant: string;
+}
+
+export interface ValidatedNewGroupSubmission {
   readonly name: string;
   readonly participantNames: readonly string[];
-  readonly selfParticipantIndex?: number;
+  readonly selfParticipantIndex: 0;
 }
 
 export type NewGroupValidationResult =
-  | { readonly ok: true; readonly value: ValidatedNewGroupDraft }
-  | { readonly ok: false; readonly errors: NewGroupValidationErrors };
+  | {
+      readonly ok: true;
+      readonly value: ValidatedNewGroupSubmission;
+    }
+  | {
+      readonly ok: false;
+      readonly errors: NewGroupValidationErrors;
+    };
 
-/**
- * Validates the group name field (1..100 trimmed characters).
- */
 export function validateGroupName(rawName: string): GroupNameError | null {
   const trimmed = rawName.trim();
-  if (trimmed.length < MIN_GROUP_NAME_LENGTH) {
+  if (trimmed.length === 0) {
     return 'required';
   }
   if (trimmed.length > MAX_GROUP_NAME_LENGTH) {
@@ -47,18 +56,26 @@ export function validateGroupName(rawName: string): GroupNameError | null {
   return null;
 }
 
-/**
- * Validates a single participant name before adding it to the list.
- */
-export function validateParticipantAddition(
+export function validateSelfName(rawSelfName: string): SelfNameError | null {
+  const trimmed = rawSelfName.trim();
+  if (trimmed.length === 0) {
+    return 'required';
+  }
+  if (trimmed.length > MAX_PARTICIPANT_NAME_LENGTH) {
+    return 'too_long';
+  }
+  return null;
+}
+
+export function validateOtherParticipantAddition(
   rawName: string,
-  currentCount: number,
+  currentOtherCount: number,
 ): ParticipantInputError | null {
-  if (currentCount >= MAX_ACTIVE_PARTICIPANTS) {
+  if (currentOtherCount >= MAX_OTHER_PARTICIPANTS) {
     return 'max_reached';
   }
   const trimmed = rawName.trim();
-  if (trimmed.length < MIN_PARTICIPANT_NAME_LENGTH) {
+  if (trimmed.length === 0) {
     return 'empty';
   }
   if (trimmed.length > MAX_PARTICIPANT_NAME_LENGTH) {
@@ -68,61 +85,58 @@ export function validateParticipantAddition(
 }
 
 /**
- * Validates the complete "New group" form on submission.
- * If the participant text field still contains a non-empty valid draft name,
- * it is included automatically so mobile users do not lose their last typed name.
+ * Validates the complete "New group" form submission:
+ * - Group name (1..100 chars)
+ * - Creator's own name (1..60 chars, becomes participant index 0 / selfParticipantId)
+ * - Other participants (1..49 entries, auto-including a valid non-empty draft input)
  */
-export function validateNewGroupSubmission(input: {
-  readonly rawName: string;
-  readonly participants: readonly DraftParticipant[];
-  readonly rawDraftParticipant: string;
-  readonly selfParticipantId: string | null;
-}): NewGroupValidationResult {
-  const errors: {
-    name?: GroupNameError;
-    participantInput?: ParticipantInputError;
-    participants?: ParticipantsSectionError;
-  } = {};
-
+export function validateNewGroupSubmission(
+  input: NewGroupSubmissionInput,
+): NewGroupValidationResult {
   const nameError = validateGroupName(input.rawName);
-  if (nameError) {
-    errors.name = nameError;
-  }
+  const selfNameError = validateSelfName(input.rawSelfName);
+
+  const otherNames: string[] = input.otherParticipants.map((p) => p.name.trim());
+  let participantInputError: ParticipantInputError | undefined;
+  let participantsError: ParticipantsListError | undefined;
 
   const trimmedDraft = input.rawDraftParticipant.trim();
-  const resolvedParticipants: DraftParticipant[] = [...input.participants];
-
   if (trimmedDraft.length > 0) {
-    if (trimmedDraft.length > MAX_PARTICIPANT_NAME_LENGTH) {
-      errors.participantInput = 'too_long';
-    } else if (resolvedParticipants.length >= MAX_ACTIVE_PARTICIPANTS) {
-      errors.participantInput = 'max_reached';
+    const draftError = validateOtherParticipantAddition(
+      input.rawDraftParticipant,
+      otherNames.length,
+    );
+    if (draftError) {
+      participantInputError = draftError;
     } else {
-      resolvedParticipants.push({ id: '__draft__', name: trimmedDraft });
+      otherNames.push(trimmedDraft);
     }
   }
 
-  if (resolvedParticipants.length < MIN_GROUP_PARTICIPANTS) {
-    errors.participants = 'min_required';
-  } else if (resolvedParticipants.length > MAX_ACTIVE_PARTICIPANTS) {
-    errors.participants = 'max_exceeded';
+  if (otherNames.length < MIN_OTHER_PARTICIPANTS && !participantInputError) {
+    participantsError = 'min_required';
+  } else if (otherNames.length > MAX_OTHER_PARTICIPANTS) {
+    participantsError = 'max_exceeded';
   }
 
-  if (errors.name || errors.participantInput || errors.participants) {
-    return { ok: false, errors };
+  if (nameError || selfNameError || participantInputError || participantsError) {
+    return {
+      ok: false,
+      errors: {
+        ...(nameError ? { name: nameError } : {}),
+        ...(selfNameError ? { selfName: selfNameError } : {}),
+        ...(participantInputError ? { participantInput: participantInputError } : {}),
+        ...(participantsError ? { participants: participantsError } : {}),
+      },
+    };
   }
-
-  const selfIndex =
-    input.selfParticipantId !== null
-      ? resolvedParticipants.findIndex((p) => p.id === input.selfParticipantId)
-      : -1;
 
   return {
     ok: true,
     value: {
       name: input.rawName.trim(),
-      participantNames: resolvedParticipants.map((p) => p.name.trim()),
-      ...(selfIndex >= 0 ? { selfParticipantIndex: selfIndex } : {}),
+      participantNames: [input.rawSelfName.trim(), ...otherNames],
+      selfParticipantIndex: 0,
     },
   };
 }

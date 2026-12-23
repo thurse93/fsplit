@@ -14,7 +14,6 @@ export interface GroupRecord {
   readonly cachedCurrency: string;
   readonly lastOpenedAt: number;
   readonly selfParticipantId?: string;
-  readonly lastUsedPayerId?: string;
 }
 
 export interface GroupSummary extends GroupRecord {
@@ -28,7 +27,6 @@ export interface GroupMetadataPatch {
   readonly cachedCurrency?: string;
   readonly lastOpenedAt?: number;
   readonly selfParticipantId?: string | null;
-  readonly lastUsedPayerId?: string | null;
 }
 
 export interface StoredConfirmedEvent extends EncryptedEventEnvelope {

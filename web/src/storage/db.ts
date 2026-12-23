@@ -65,7 +65,6 @@ function applyMetadataPatch(existing: GroupRecord, patch: GroupMetadataPatch): G
     cachedCurrency: string;
     lastOpenedAt: number;
     selfParticipantId?: string;
-    lastUsedPayerId?: string;
   } = {
     groupId: existing.groupId,
     secret: existing.secret,
@@ -82,14 +81,6 @@ function applyMetadataPatch(existing: GroupRecord, patch: GroupMetadataPatch): G
     }
   } else if (patch.selfParticipantId !== null) {
     next.selfParticipantId = patch.selfParticipantId;
-  }
-
-  if (patch.lastUsedPayerId === undefined) {
-    if (existing.lastUsedPayerId !== undefined) {
-      next.lastUsedPayerId = existing.lastUsedPayerId;
-    }
-  } else if (patch.lastUsedPayerId !== null) {
-    next.lastUsedPayerId = patch.lastUsedPayerId;
   }
 
   return next;
@@ -272,7 +263,7 @@ export class FsplitStorage {
     envelopes: readonly EncryptedEventEnvelope[],
     metadataPatch?: Pick<
       GroupMetadataPatch,
-      'cachedName' | 'cachedCurrency' | 'lastOpenedAt' | 'lastUsedPayerId' | 'selfParticipantId'
+      'cachedName' | 'cachedCurrency' | 'lastOpenedAt' | 'selfParticipantId'
     >,
   ): Promise<StoredOutboxEvent[]> {
     const tx = this.db.transaction(['groups', 'outbox'], 'readwrite');

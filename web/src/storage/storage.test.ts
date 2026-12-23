@@ -77,6 +77,35 @@ describe('FsplitStorage', () => {
     expect(summaries[1]?.pendingCount).toBe(2);
   });
 
+  it('updates and clears local selfParticipantId via GroupMetadataPatch', async () => {
+    const secret = generateGroupSecret();
+    const keys = await deriveGroupKeys(secret);
+
+    await storage.putGroup({
+      groupId: keys.groupId,
+      secret,
+      status: 'active',
+      lastSyncedSeq: 1,
+      cachedName: 'Shared Trip',
+      cachedCurrency: 'EUR',
+      lastOpenedAt: 1000,
+    });
+
+    const assigned = await storage.updateGroup(keys.groupId, {
+      selfParticipantId: '00000000-0000-4000-8000-0000000000aa',
+    });
+    expect(assigned?.selfParticipantId).toBe('00000000-0000-4000-8000-0000000000aa');
+
+    // Unrelated patches must preserve selfParticipantId.
+    const preserved = await storage.updateGroup(keys.groupId, { cachedName: 'Renamed Trip' });
+    expect(preserved?.selfParticipantId).toBe('00000000-0000-4000-8000-0000000000aa');
+
+    // Explicit null clears selfParticipantId (e.g. when deleting own unreferenced participant).
+    const cleared = await storage.updateGroup(keys.groupId, { selfParticipantId: null });
+    expect(cleared?.selfParticipantId).toBeUndefined();
+    expect((await storage.getGroup(keys.groupId))?.selfParticipantId).toBeUndefined();
+  });
+
   it('assigns strictly monotonic localOrder and rejects writes to expired groups', async () => {
     const secret = generateGroupSecret();
     const keys = await deriveGroupKeys(secret);

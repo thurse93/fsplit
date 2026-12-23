@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_ACTIVE_PARTICIPANTS } from '../domain';
 import { MAX_GROUP_NAME_LENGTH, MAX_PARTICIPANT_NAME_LENGTH } from '../domain/types';
 import {
+  MAX_OTHER_PARTICIPANTS,
   validateGroupName,
   validateNewGroupSubmission,
-  validateParticipantAddition,
+  validateOtherParticipantAddition,
+  validateSelfName,
 } from './newGroupValidation';
 
 describe('newGroupValidation', () => {
@@ -16,21 +17,29 @@ describe('newGroupValidation', () => {
     expect(validateGroupName('a'.repeat(MAX_GROUP_NAME_LENGTH + 1))).toBe('too_long');
   });
 
-  it('validates participant additions against length and max participant limit', () => {
-    expect(validateParticipantAddition('   ', 0)).toBe('empty');
-    expect(validateParticipantAddition('a'.repeat(MAX_PARTICIPANT_NAME_LENGTH + 1), 0)).toBe(
-      'too_long',
-    );
-    expect(validateParticipantAddition('Alex', MAX_ACTIVE_PARTICIPANTS)).toBe('max_reached');
-    expect(validateParticipantAddition('Alex', 1)).toBeNull();
+  it('validates required self name length bounds after trimming', () => {
+    expect(validateSelfName('')).toBe('required');
+    expect(validateSelfName('   ')).toBe('required');
+    expect(validateSelfName('Alex')).toBeNull();
+    expect(validateSelfName('a'.repeat(MAX_PARTICIPANT_NAME_LENGTH))).toBeNull();
+    expect(validateSelfName('a'.repeat(MAX_PARTICIPANT_NAME_LENGTH + 1))).toBe('too_long');
   });
 
-  it('automatically includes a valid non-empty draft participant on submit', () => {
+  it('validates other participant additions against length and total 50-participant limit', () => {
+    expect(validateOtherParticipantAddition('   ', 0)).toBe('empty');
+    expect(validateOtherParticipantAddition('a'.repeat(MAX_PARTICIPANT_NAME_LENGTH + 1), 0)).toBe(
+      'too_long',
+    );
+    expect(validateOtherParticipantAddition('Sam', MAX_OTHER_PARTICIPANTS)).toBe('max_reached');
+    expect(validateOtherParticipantAddition('Sam', MAX_OTHER_PARTICIPANTS - 1)).toBeNull();
+  });
+
+  it('places self name at index 0 and auto-includes a valid non-empty draft participant on submit', () => {
     const result = validateNewGroupSubmission({
       rawName: '  Weekend Trip  ',
-      participants: [{ id: 'p1', name: 'Alex' }],
+      rawSelfName: '  Alex  ',
+      otherParticipants: [],
       rawDraftParticipant: '  Sam  ',
-      selfParticipantId: 'p1',
     });
 
     expect(result).toEqual({
@@ -43,39 +52,52 @@ describe('newGroupValidation', () => {
     });
   });
 
-  it('rejects submissions with fewer than 2 participants and missing group name', () => {
+  it('rejects submissions with missing group name, missing self name, and no other participants', () => {
     const result = validateNewGroupSubmission({
       rawName: '  ',
-      participants: [{ id: 'p1', name: 'Alex' }],
+      rawSelfName: '  ',
+      otherParticipants: [],
       rawDraftParticipant: '',
-      selfParticipantId: null,
     });
 
     expect(result).toEqual({
       ok: false,
       errors: {
         name: 'required',
+        selfName: 'required',
         participants: 'min_required',
       },
     });
   });
 
-  it('omits selfParticipantIndex when no participant is marked as self', () => {
-    const result = validateNewGroupSubmission({
-      rawName: 'Dinner',
-      participants: [
-        { id: 'p1', name: 'Alex' },
-        { id: 'p2', name: 'Sam' },
-      ],
-      rawDraftParticipant: '',
-      selfParticipantId: null,
-    });
+  it('rejects submissions exceeding 49 other participants (50 total including self)', () => {
+    const fortyNine = Array.from({ length: MAX_OTHER_PARTICIPANTS }, (_, i) => ({
+      id: `p-${i}`,
+      name: `P${i + 1}`,
+    }));
 
-    expect(result).toEqual({
-      ok: true,
-      value: {
-        name: 'Dinner',
-        participantNames: ['Alex', 'Sam'],
+    const atLimit = validateNewGroupSubmission({
+      rawName: 'Big Trip',
+      rawSelfName: 'Alex',
+      otherParticipants: fortyNine,
+      rawDraftParticipant: '',
+    });
+    expect(atLimit.ok).toBe(true);
+    if (atLimit.ok) {
+      expect(atLimit.value.participantNames).toHaveLength(50);
+      expect(atLimit.value.selfParticipantIndex).toBe(0);
+    }
+
+    const overLimitViaDraft = validateNewGroupSubmission({
+      rawName: 'Big Trip',
+      rawSelfName: 'Alex',
+      otherParticipants: fortyNine,
+      rawDraftParticipant: 'Overflow',
+    });
+    expect(overLimitViaDraft).toEqual({
+      ok: false,
+      errors: {
+        participantInput: 'max_reached',
       },
     });
   });

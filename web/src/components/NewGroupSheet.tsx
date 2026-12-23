@@ -16,10 +16,12 @@ import type { CreatedLocalGroup } from '../sync/engine';
 import { BottomSheet } from './BottomSheet';
 import { AlertCircleIcon, CheckIcon, CloseIcon, PlusIcon, SearchIcon } from './Icons';
 import {
-  MIN_GROUP_PARTICIPANTS,
+  MAX_OTHER_PARTICIPANTS,
+  MIN_OTHER_PARTICIPANTS,
   validateGroupName,
   validateNewGroupSubmission,
-  validateParticipantAddition,
+  validateOtherParticipantAddition,
+  validateSelfName,
   type DraftParticipant,
   type NewGroupValidationErrors,
 } from './newGroupValidation';
@@ -35,7 +37,8 @@ const PARTICIPANT_NAME_COUNTER_THRESHOLD = Math.floor(MAX_PARTICIPANT_NAME_LENGT
 
 /**
  * Bottom sheet for creating a new group offline-first (name, immutable ISO-4217
- * currency, and 2..50 initial participants with optional "This is me" marker).
+ * currency, required creator name as participant #1 / selfParticipantId, and
+ * 1..49 additional participants).
  */
 export function NewGroupSheet({ open, onClose, onCreated }: NewGroupSheetProps) {
   const { engine } = useAppServices();
@@ -45,19 +48,22 @@ export function NewGroupSheet({ open, onClose, onCreated }: NewGroupSheetProps) 
   const nameInputId = useId();
   const nameErrorId = useId();
   const currencySearchId = useId();
+  const selfNameInputId = useId();
+  const selfNameErrorId = useId();
   const participantInputId = useId();
   const participantErrorId = useId();
 
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const selfNameInputRef = useRef<HTMLInputElement>(null);
   const participantInputRef = useRef<HTMLInputElement>(null);
   const nextParticipantSeq = useRef(1);
 
   const [name, setName] = useState('');
   const [currencyCode, setCurrencyCode] = useState(DEFAULT_CURRENCY_CODE);
   const [currencyQuery, setCurrencyQuery] = useState('');
-  const [participants, setParticipants] = useState<readonly DraftParticipant[]>([]);
+  const [selfName, setSelfName] = useState('');
+  const [otherParticipants, setOtherParticipants] = useState<readonly DraftParticipant[]>([]);
   const [participantDraft, setParticipantDraft] = useState('');
-  const [selfParticipantId, setSelfParticipantId] = useState<string | null>(null);
   const [errors, setErrors] = useState<NewGroupValidationErrors>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -68,9 +74,9 @@ export function NewGroupSheet({ open, onClose, onCreated }: NewGroupSheetProps) 
     setName('');
     setCurrencyCode(DEFAULT_CURRENCY_CODE);
     setCurrencyQuery('');
-    setParticipants([]);
+    setSelfName('');
+    setOtherParticipants([]);
     setParticipantDraft('');
-    setSelfParticipantId(null);
     setErrors({});
     setSubmitError(null);
     setSubmitting(false);
@@ -83,12 +89,23 @@ export function NewGroupSheet({ open, onClose, onCreated }: NewGroupSheetProps) 
   );
 
   const selectedCurrency = getCurrencyByCode(currencyCode) ?? COMMON_CURRENCIES[0];
-  const atParticipantLimit = participants.length >= MAX_ACTIVE_PARTICIPANTS;
+  const atOtherParticipantLimit = otherParticipants.length >= MAX_OTHER_PARTICIPANTS;
+  const totalParticipantCount = (selfName.trim().length > 0 ? 1 : 0) + otherParticipants.length;
 
   const handleNameChange = (value: string) => {
     setName(value);
     if (errors.name && validateGroupName(value) === null) {
       setErrors((prev) => ({ ...prev, name: undefined }));
+    }
+    if (submitError) {
+      setSubmitError(null);
+    }
+  };
+
+  const handleSelfNameChange = (value: string) => {
+    setSelfName(value);
+    if (errors.selfName && validateSelfName(value) === null) {
+      setErrors((prev) => ({ ...prev, selfName: undefined }));
     }
     if (submitError) {
       setSubmitError(null);
@@ -102,14 +119,20 @@ export function NewGroupSheet({ open, onClose, onCreated }: NewGroupSheetProps) 
     }
     if (
       errors.participants === 'min_required' &&
-      participants.length + (value.trim().length > 0 ? 1 : 0) >= MIN_GROUP_PARTICIPANTS
+      otherParticipants.length + (value.trim().length > 0 ? 1 : 0) >= MIN_OTHER_PARTICIPANTS
     ) {
       setErrors((prev) => ({ ...prev, participants: undefined }));
+    }
+    if (submitError) {
+      setSubmitError(null);
     }
   };
 
   const handleAddParticipant = () => {
-    const additionError = validateParticipantAddition(participantDraft, participants.length);
+    const additionError = validateOtherParticipantAddition(
+      participantDraft,
+      otherParticipants.length,
+    );
     if (additionError) {
       setErrors((prev) => ({ ...prev, participantInput: additionError }));
       participantInputRef.current?.focus();
@@ -118,14 +141,14 @@ export function NewGroupSheet({ open, onClose, onCreated }: NewGroupSheetProps) 
 
     const id = `draft-p-${nextParticipantSeq.current}`;
     nextParticipantSeq.current += 1;
-    const nextList = [...participants, { id, name: participantDraft.trim() }];
-    setParticipants(nextList);
+    const nextList = [...otherParticipants, { id, name: participantDraft.trim() }];
+    setOtherParticipants(nextList);
     setParticipantDraft('');
     setErrors((prev) => ({
       ...prev,
       participantInput: undefined,
       participants:
-        prev.participants === 'min_required' && nextList.length >= MIN_GROUP_PARTICIPANTS
+        prev.participants === 'min_required' && nextList.length >= MIN_OTHER_PARTICIPANTS
           ? undefined
           : prev.participants,
     }));
@@ -133,15 +156,12 @@ export function NewGroupSheet({ open, onClose, onCreated }: NewGroupSheetProps) 
   };
 
   const handleRemoveParticipant = (id: string) => {
-    const nextList = participants.filter((p) => p.id !== id);
-    setParticipants(nextList);
-    if (selfParticipantId === id) {
-      setSelfParticipantId(null);
-    }
-    if (errors.participantInput === 'max_reached' && nextList.length < MAX_ACTIVE_PARTICIPANTS) {
+    const nextList = otherParticipants.filter((p) => p.id !== id);
+    setOtherParticipants(nextList);
+    if (errors.participantInput === 'max_reached' && nextList.length < MAX_OTHER_PARTICIPANTS) {
       setErrors((prev) => ({ ...prev, participantInput: undefined }));
     }
-    if (errors.participants === 'max_exceeded' && nextList.length <= MAX_ACTIVE_PARTICIPANTS) {
+    if (errors.participants === 'max_exceeded' && nextList.length <= MAX_OTHER_PARTICIPANTS) {
       setErrors((prev) => ({ ...prev, participants: undefined }));
     }
   };
@@ -159,9 +179,9 @@ export function NewGroupSheet({ open, onClose, onCreated }: NewGroupSheetProps) 
 
     const validation = validateNewGroupSubmission({
       rawName: name,
-      participants,
+      rawSelfName: selfName,
+      otherParticipants,
       rawDraftParticipant: participantDraft,
-      selfParticipantId,
     });
 
     if (!validation.ok) {
@@ -169,6 +189,9 @@ export function NewGroupSheet({ open, onClose, onCreated }: NewGroupSheetProps) 
       if (validation.errors.name) {
         nameInputRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
         nameInputRef.current?.focus();
+      } else if (validation.errors.selfName) {
+        selfNameInputRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        selfNameInputRef.current?.focus();
       } else if (validation.errors.participantInput || validation.errors.participants) {
         participantInputRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
         participantInputRef.current?.focus();
@@ -191,9 +214,7 @@ export function NewGroupSheet({ open, onClose, onCreated }: NewGroupSheetProps) 
         currencyCode: currency.code,
         minorUnitDigits: currency.minorUnitDigits,
         participantNames: validation.value.participantNames,
-        ...(validation.value.selfParticipantIndex !== undefined
-          ? { selfParticipantIndex: validation.value.selfParticipantIndex }
-          : {}),
+        selfParticipantIndex: validation.value.selfParticipantIndex,
       });
       onCreated(created);
     } catch {
@@ -236,6 +257,13 @@ export function NewGroupSheet({ open, onClose, onCreated }: NewGroupSheetProps) 
         ? t('newGroup.nameErrorTooLong', { max: MAX_GROUP_NAME_LENGTH })
         : null;
 
+  const selfNameErrorText =
+    errors.selfName === 'required'
+      ? t('newGroup.selfNameErrorRequired')
+      : errors.selfName === 'too_long'
+        ? t('newGroup.selfNameErrorTooLong', { max: MAX_PARTICIPANT_NAME_LENGTH })
+        : null;
+
   const participantErrorText =
     errors.participantInput === 'empty'
       ? t('newGroup.participantErrorNameEmpty')
@@ -244,7 +272,7 @@ export function NewGroupSheet({ open, onClose, onCreated }: NewGroupSheetProps) 
         : errors.participantInput === 'max_reached'
           ? t('newGroup.participantErrorMax', { max: MAX_ACTIVE_PARTICIPANTS })
           : errors.participants === 'min_required'
-            ? t('newGroup.participantErrorMin', { min: MIN_GROUP_PARTICIPANTS })
+            ? t('newGroup.participantErrorMin')
             : errors.participants === 'max_exceeded'
               ? t('newGroup.participantErrorMax', { max: MAX_ACTIVE_PARTICIPANTS })
               : null;
@@ -393,7 +421,54 @@ export function NewGroupSheet({ open, onClose, onCreated }: NewGroupSheetProps) 
           </div>
         </div>
 
-        {/* 3. Participants (2..50 + optional "This is me") */}
+        {/* 3. Your name (required, becomes participant #1 / selfParticipantId) */}
+        <div class="space-y-1.5 text-start">
+          <div class="flex items-baseline justify-between gap-2">
+            <label
+              htmlFor={selfNameInputId}
+              class="text-sm font-semibold text-zinc-900 dark:text-zinc-100"
+            >
+              {t('newGroup.selfNameLabel')}
+            </label>
+            {selfName.length >= PARTICIPANT_NAME_COUNTER_THRESHOLD ? (
+              <span class="text-xs text-zinc-500 tabular-nums dark:text-zinc-400">
+                {selfName.length} / {MAX_PARTICIPANT_NAME_LENGTH}
+              </span>
+            ) : null}
+          </div>
+          <p class="text-xs text-zinc-600 dark:text-zinc-400">{t('newGroup.selfNameHint')}</p>
+
+          <input
+            ref={selfNameInputRef}
+            id={selfNameInputId}
+            type="text"
+            value={selfName}
+            maxLength={MAX_PARTICIPANT_NAME_LENGTH}
+            autoComplete="name"
+            placeholder={t('newGroup.selfNamePlaceholder')}
+            aria-invalid={selfNameErrorText ? 'true' : undefined}
+            aria-describedby={selfNameErrorText ? selfNameErrorId : undefined}
+            onInput={(event) => handleSelfNameChange(event.currentTarget.value)}
+            class={`min-h-11 w-full rounded-xl border bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:bg-zinc-950/60 dark:text-zinc-100 dark:placeholder:text-zinc-500 ${
+              selfNameErrorText
+                ? 'border-red-500 dark:border-red-500/80'
+                : 'border-zinc-300 dark:border-zinc-700'
+            }`}
+          />
+
+          {selfNameErrorText ? (
+            <p
+              id={selfNameErrorId}
+              role="alert"
+              class="flex items-center gap-1.5 text-xs text-red-600 dark:text-red-400"
+            >
+              <AlertCircleIcon class="size-3.5 shrink-0" />
+              <span>{selfNameErrorText}</span>
+            </p>
+          ) : null}
+        </div>
+
+        {/* 4. Other participants (1..49; total 2..50 including creator) */}
         <div class="space-y-2.5 text-start">
           <div class="flex items-baseline justify-between gap-2">
             <label
@@ -404,7 +479,7 @@ export function NewGroupSheet({ open, onClose, onCreated }: NewGroupSheetProps) 
             </label>
             <span class="text-xs text-zinc-500 tabular-nums dark:text-zinc-400">
               {t('newGroup.participantsCount', {
-                count: participants.length,
+                count: totalParticipantCount,
                 max: MAX_ACTIVE_PARTICIPANTS,
               })}
             </span>
@@ -417,7 +492,7 @@ export function NewGroupSheet({ open, onClose, onCreated }: NewGroupSheetProps) 
               type="text"
               value={participantDraft}
               maxLength={MAX_PARTICIPANT_NAME_LENGTH}
-              disabled={atParticipantLimit}
+              disabled={atOtherParticipantLimit}
               autoComplete="off"
               placeholder={t('newGroup.participantPlaceholder')}
               aria-invalid={participantErrorText ? 'true' : undefined}
@@ -432,7 +507,7 @@ export function NewGroupSheet({ open, onClose, onCreated }: NewGroupSheetProps) 
             />
             <button
               type="button"
-              disabled={atParticipantLimit}
+              disabled={atOtherParticipantLimit}
               onClick={handleAddParticipant}
               aria-label={t('newGroup.participantAddAriaLabel')}
               class="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl border border-zinc-300 bg-zinc-100 text-zinc-900 transition-colors hover:bg-zinc-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
@@ -458,51 +533,29 @@ export function NewGroupSheet({ open, onClose, onCreated }: NewGroupSheetProps) 
             </p>
           ) : null}
 
-          {participants.length > 0 ? (
+          {otherParticipants.length > 0 ? (
             <ul class="space-y-1.5 pt-1">
-              {participants.map((participant) => {
-                const isSelf = selfParticipantId === participant.id;
-                return (
-                  <li
-                    key={participant.id}
-                    class="flex items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-zinc-50 py-1 ps-3.5 pe-1 dark:border-zinc-800 dark:bg-zinc-800/40"
+              {otherParticipants.map((participant) => (
+                <li
+                  key={participant.id}
+                  class="flex items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-zinc-50 py-1 ps-3.5 pe-1 dark:border-zinc-800 dark:bg-zinc-800/40"
+                >
+                  <span class="min-w-0 flex-1 truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
+                    {participant.name}
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveParticipant(participant.id)}
+                    aria-label={t('newGroup.participantRemoveAriaLabel', {
+                      name: participant.name,
+                    })}
+                    class="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-100"
                   >
-                    <span class="min-w-0 flex-1 truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
-                      {participant.name}
-                    </span>
-
-                    <div class="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        aria-pressed={isSelf}
-                        onClick={() =>
-                          setSelfParticipantId((prev) =>
-                            prev === participant.id ? null : participant.id,
-                          )
-                        }
-                        class={`min-h-11 rounded-lg px-2.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 ${
-                          isSelf
-                            ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950/70 dark:text-emerald-200'
-                            : 'text-zinc-600 hover:bg-zinc-200/70 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-100'
-                        }`}
-                      >
-                        {t('newGroup.participantThisIsMe')}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveParticipant(participant.id)}
-                        aria-label={t('newGroup.participantRemoveAriaLabel', {
-                          name: participant.name,
-                        })}
-                        class="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-100"
-                      >
-                        <CloseIcon class="size-4" />
-                      </button>
-                    </div>
-                  </li>
-                );
-              })}
+                    <CloseIcon class="size-4" />
+                  </button>
+                </li>
+              ))}
             </ul>
           ) : null}
         </div>

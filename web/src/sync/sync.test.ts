@@ -219,6 +219,9 @@ describe('SyncEngine lifecycle & synchronization', () => {
     });
 
     expect(created.group.status).toBe('local_pending');
+    expect(created.group.selfParticipantId).toBe(
+      created.state.activeParticipants[0]?.participantId,
+    );
     expect(created.pendingCount).toBe(3);
 
     const offlineSync = await engineA.syncGroup(created.group.groupId);
@@ -242,7 +245,51 @@ describe('SyncEngine lifecycle & synchronization', () => {
     const stored = await storageA.getGroup(created.group.groupId);
     expect(stored?.status).toBe('active');
     expect(stored?.lastSyncedSeq).toBe(3);
+    expect(stored?.selfParticipantId).toBe(created.group.selfParticipantId);
     expect(await storageA.countOutboxEvents(created.group.groupId)).toBe(0);
+  });
+
+  it('enforces a valid selfParticipantIndex on createLocalGroup', async () => {
+    await expect(
+      engineA.createLocalGroup({
+        name: 'Bad Index Negative',
+        currencyCode: 'EUR',
+        minorUnitDigits: 2,
+        participantNames: ['Alex', 'Sam'],
+        selfParticipantIndex: -1,
+      }),
+    ).rejects.toThrow(/selfParticipantIndex/);
+
+    await expect(
+      engineA.createLocalGroup({
+        name: 'Bad Index Out Of Bounds',
+        currencyCode: 'EUR',
+        minorUnitDigits: 2,
+        participantNames: ['Alex', 'Sam'],
+        selfParticipantIndex: 2,
+      }),
+    ).rejects.toThrow(/selfParticipantIndex/);
+
+    await expect(
+      engineA.createLocalGroup({
+        name: 'Bad Index Float',
+        currencyCode: 'EUR',
+        minorUnitDigits: 2,
+        participantNames: ['Alex', 'Sam'],
+        selfParticipantIndex: 0.5,
+      }),
+    ).rejects.toThrow(/selfParticipantIndex/);
+
+    const created = await engineA.createLocalGroup({
+      name: 'Second Self',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 1,
+    });
+    expect(created.group.selfParticipantId).toBe(
+      created.state.activeParticipants[1]?.participantId,
+    );
   });
 
   it('opens a shared link on device B, handles not_found without persisting, and syncs concurrent edits with post-pull', async () => {
@@ -258,15 +305,17 @@ describe('SyncEngine lifecycle & synchronization', () => {
       currencyCode: 'EUR',
       minorUnitDigits: 2,
       participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
     });
     await engineA.syncGroup(created.group.groupId);
 
-    // Device B opens the link.
+    // Device B opens the link (selfParticipantId remains unset until chosen in the UI gate).
     const openedB = await engineB.openGroupFromSecret(created.keys.secret);
     expect(openedB.status).toBe('opened');
     if (openedB.status !== 'opened') return;
     expect(openedB.state.name).toBe('Alps Trip');
     expect(openedB.state.activeParticipants).toHaveLength(2);
+    expect(openedB.group.selfParticipantId).toBeUndefined();
 
     const alexId = openedB.state.activeParticipants[0]?.participantId ?? '';
     const samId = openedB.state.activeParticipants[1]?.participantId ?? '';
@@ -336,6 +385,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
       currencyCode: 'EUR',
       minorUnitDigits: 2,
       participantNames: ['P1', 'P2', 'P3', 'P4'],
+      selfParticipantIndex: 0,
     });
 
     const syncA = await customEngineA.syncGroup(created.group.groupId);
@@ -362,6 +412,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
       currencyCode: 'EUR',
       minorUnitDigits: 2,
       participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
     });
 
     // Server persists creation, then drops the network connection before client sees 201.
@@ -388,6 +439,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
       currencyCode: 'EUR',
       minorUnitDigits: 2,
       participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
     });
     await engineA.syncGroup(created.group.groupId);
 
@@ -430,6 +482,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
       currencyCode: 'EUR',
       minorUnitDigits: 2,
       participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
     });
     await engineA.syncGroup(created.group.groupId);
     await engineB.openGroupFromSecret(created.keys.secret);
