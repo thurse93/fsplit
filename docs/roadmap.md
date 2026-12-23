@@ -7,7 +7,7 @@ Dieses Dokument hält erledigte Meilensteine, den aktuellen Fokus, bekannte Prob
 ## Aktueller Fokus & Exakter nächster Schritt
 
 * **Aktuelle Phase:** Phase 2 – Blind-Peer-Backend
-* [ ] Speicherschnittstelle & dateibasierte Persistenz implementieren (inkl. Inaktivitäts-Bereinigung)
+* [ ] HTTP-API für verschlüsselte Gruppen/Events (inkl. strikter Unterscheidung Neuanlage vs. Update, Request-Größenlimit, Idempotenz)
 
 ---
 
@@ -21,7 +21,7 @@ Dieses Dokument hält erledigte Meilensteine, den aktuellen Fokus, bekannte Prob
 * [x] Projekt-Grundgerüst aufsetzen (Verzeichnisstruktur, Build, Linting, Test-Setup)
 
 ### Phase 2: Blind-Peer-Backend
-* [ ] Speicherschnittstelle & dateibasierte Persistenz implementieren (inkl. Inaktivitäts-Bereinigung)
+* [x] Speicherschnittstelle & dateibasierte Persistenz implementieren (inkl. Inaktivitäts-Bereinigung)
 * [ ] HTTP-API für verschlüsselte Gruppen/Events (inkl. strikter Unterscheidung Neuanlage vs. Update, Request-Größenlimit, Idempotenz)
 * [ ] Konfiguration über Umgebungsvariablen (`*_FILE`-Support) & dynamischer Announcement-Endpunkt
 
@@ -45,7 +45,7 @@ Dieses Dokument hält erledigte Meilensteine, den aktuellen Fokus, bekannte Prob
 
 ## Bekannte Bugs & Offene Punkte
 
-* *WAL-Konfiguration in SQLite* - derzeit unklar, die vorgeschlagene WAL-Konfiguration vollumfänglich greift. Bei der Implementierung drauf achten, sonst erstmal ignorieren.
+*(aktuell keine)*
 
 ---
 

@@ -1,7 +1,9 @@
 package server_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,7 +11,17 @@ import (
 	"testing/fstest"
 
 	"github.com/thurse93/fsplit/internal/server"
+	"github.com/thurse93/fsplit/internal/store"
 )
+
+type stubStore struct {
+	store.Store
+	pingErr error
+}
+
+func (s *stubStore) Ping(_ context.Context) error {
+	return s.pingErr
+}
 
 func testStaticFS() fstest.MapFS {
 	return fstest.MapFS{
@@ -19,7 +31,7 @@ func testStaticFS() fstest.MapFS {
 }
 
 func TestHealthz(t *testing.T) {
-	h := server.New(testStaticFS())
+	h := server.New(testStaticFS(), &stubStore{})
 	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 	rec := httptest.NewRecorder()
 
@@ -44,8 +56,23 @@ func TestHealthz(t *testing.T) {
 	}
 }
 
+func TestHealthzUnavailable(t *testing.T) {
+	h := server.New(testStaticFS(), &stubStore{pingErr: errors.New("db down")})
+	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	rec := httptest.NewRecorder()
+
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusServiceUnavailable)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		t.Fatalf("Content-Type = %q, want application/json", ct)
+	}
+}
+
 func TestSecurityHeadersAndSPA(t *testing.T) {
-	h := server.New(testStaticFS())
+	h := server.New(testStaticFS(), &stubStore{})
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
 
@@ -73,7 +100,7 @@ func TestSecurityHeadersAndSPA(t *testing.T) {
 }
 
 func TestRoutingBoundaries(t *testing.T) {
-	h := server.New(testStaticFS())
+	h := server.New(testStaticFS(), &stubStore{})
 
 	tests := []struct {
 		name       string

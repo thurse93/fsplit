@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"path"
 	"strings"
+
+	"github.com/thurse93/fsplit/internal/store"
 )
 
 const contentSecurityPolicy = "" +
@@ -22,9 +24,9 @@ const contentSecurityPolicy = "" +
 	"object-src 'none'"
 
 // New constructs the HTTP handler with healthcheck, security headers, and embedded SPA serving.
-func New(staticFS fs.FS) http.Handler {
+func New(staticFS fs.FS, st store.Store) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", handleHealthz)
+	mux.HandleFunc("GET /healthz", handleHealthz(st))
 	mux.HandleFunc("/api/", handleAPINotFound)
 	mux.Handle("/", newSPAHandler(staticFS))
 
@@ -42,11 +44,20 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
-func handleHealthz(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(`{"status":"ok"}` + "\n"))
+func handleHealthz(st store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+
+		if st == nil || st.Ping(r.Context()) != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":{"code":"service_unavailable","message":"Storage unavailable."}}` + "\n"))
+			return
+		}
+
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":"ok"}` + "\n"))
+	}
 }
 
 func handleAPINotFound(w http.ResponseWriter, _ *http.Request) {
