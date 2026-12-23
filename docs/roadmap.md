@@ -7,8 +7,7 @@ Dieses Dokument hält erledigte Meilensteine, den aktuellen Fokus, bekannte Prob
 ## Aktueller Fokus & Exakter nächster Schritt
 
 * **Aktuelle Phase:** Phase 2 – Blind-Peer-Backend
-* [ ] HTTP-API für verschlüsselte Gruppen/Events (inkl. strikter Unterscheidung Neuanlage vs. Update, Request-Größenlimit, Idempotenz)
-
+* [ ] Konfiguration über Umgebungsvariablen (`*_FILE`-Support) & dynamischer Announcement-Endpunkt
 ---
 
 ## Meilensteine (v1 – Grundausbau)
@@ -22,7 +21,7 @@ Dieses Dokument hält erledigte Meilensteine, den aktuellen Fokus, bekannte Prob
 
 ### Phase 2: Blind-Peer-Backend
 * [x] Speicherschnittstelle & dateibasierte Persistenz implementieren (inkl. Inaktivitäts-Bereinigung)
-* [ ] HTTP-API für verschlüsselte Gruppen/Events (inkl. strikter Unterscheidung Neuanlage vs. Update, Request-Größenlimit, Idempotenz)
+* [x] HTTP-API für verschlüsselte Gruppen/Events (inkl. strikter Unterscheidung Neuanlage vs. Update, Request-Größenlimit, Idempotenz)
 * [ ] Konfiguration über Umgebungsvariablen (`*_FILE`-Support) & dynamischer Announcement-Endpunkt
 
 ### Phase 3: Client-Kernlogik (UI-unabhängig & voll testbar)

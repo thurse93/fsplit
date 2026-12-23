@@ -1,7 +1,9 @@
 package server
 
 import (
+	"encoding/json"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"path"
 	"strings"
@@ -23,10 +25,22 @@ const contentSecurityPolicy = "" +
 	"frame-ancestors 'none'; " +
 	"object-src 'none'"
 
-// New constructs the HTTP handler with healthcheck, security headers, and embedded SPA serving.
+type errorEnvelope struct {
+	Error errorBody `json:"error"`
+}
+
+type errorBody struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// New constructs the HTTP handler with API routes, healthcheck, security headers, and embedded SPA serving.
 func New(staticFS fs.FS, st store.Store) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", handleHealthz(st))
+	mux.HandleFunc("POST /api/v1/groups", handleCreateGroup(st))
+	mux.HandleFunc("GET /api/v1/groups/{groupId}/events", handleListEvents(st))
+	mux.HandleFunc("POST /api/v1/groups/{groupId}/events", handleAppendEvents(st))
 	mux.HandleFunc("/api/", handleAPINotFound)
 	mux.Handle("/", newSPAHandler(staticFS))
 
@@ -44,27 +58,45 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
-func handleHealthz(st store.Store) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		slog.Default().Error("failed to marshal json response", "error", err)
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":{"code":"internal_error","message":"Internal server error."}}` + "\n"))
+		return
+	}
 
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_, _ = w.Write(append(data, '\n'))
+}
+
+func writeError(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, errorEnvelope{
+		Error: errorBody{
+			Code:    code,
+			Message: message,
+		},
+	})
+}
+
+func handleHealthz(st store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		if st == nil || st.Ping(r.Context()) != nil {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_, _ = w.Write([]byte(`{"error":{"code":"service_unavailable","message":"Storage unavailable."}}` + "\n"))
+			writeError(w, http.StatusServiceUnavailable, "service_unavailable", "Storage unavailable.")
 			return
 		}
 
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"status":"ok"}` + "\n"))
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	}
 }
 
 func handleAPINotFound(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusNotFound)
-	_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"Not found."}}` + "\n"))
+	writeError(w, http.StatusNotFound, "not_found", "Not found.")
 }
 
 func newSPAHandler(staticFS fs.FS) http.Handler {
