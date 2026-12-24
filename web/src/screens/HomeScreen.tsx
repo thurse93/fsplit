@@ -95,8 +95,6 @@ export function HomeScreen({ onOpenGroup }: HomeScreenProps) {
 
   const handleGroupCreated = (created: CreatedLocalGroup) => {
     setNewGroupOpen(false);
-    // Start initial server creation in the background and open the group immediately.
-    void engine.syncGroup(created.group.groupId);
     onOpenGroup(created.group.secret);
   };
 

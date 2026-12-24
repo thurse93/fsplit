@@ -19,7 +19,7 @@ interface GroupRouteViewProps {
 }
 
 function GroupRouteView({ secret, onBackToOverview }: GroupRouteViewProps) {
-  const { engine } = useAppServices();
+  const { storage, engine } = useAppServices();
   const { t } = useI18n();
   const [attempt, setAttempt] = useState(0);
   const [openState, setOpenState] = useState<GroupOpenState>({ status: 'loading' });
@@ -30,7 +30,25 @@ function GroupRouteView({ secret, onBackToOverview }: GroupRouteViewProps) {
 
   useEffect(() => {
     let cancelled = false;
+    let activeGroupId: string | null = null;
     setOpenState({ status: 'loading' });
+
+    async function syncAndRefresh(groupId: string) {
+      const current = await storage.getGroup(groupId);
+      if (cancelled || !current || current.status === 'expired') return;
+
+      try {
+        await engine.syncGroup(groupId);
+      } catch {
+        return;
+      }
+      if (cancelled) return;
+
+      const refreshed = await storage.getGroup(groupId);
+      if (!cancelled && refreshed) {
+        setOpenState({ status: 'ready', group: refreshed });
+      }
+    }
 
     async function openGroup() {
       const result = await engine.openGroupFromSecret(secret);
@@ -38,7 +56,14 @@ function GroupRouteView({ secret, onBackToOverview }: GroupRouteViewProps) {
 
       switch (result.status) {
         case 'existing':
+          activeGroupId = result.group.groupId;
+          setOpenState({ status: 'ready', group: result.group });
+          if (result.group.status !== 'expired') {
+            await syncAndRefresh(result.group.groupId);
+          }
+          break;
         case 'opened':
+          activeGroupId = result.group.groupId;
           setOpenState({ status: 'ready', group: result.group });
           break;
         case 'not_found':
@@ -53,12 +78,20 @@ function GroupRouteView({ secret, onBackToOverview }: GroupRouteViewProps) {
       }
     }
 
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && activeGroupId !== null) {
+        void syncAndRefresh(activeGroupId);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     void openGroup();
 
     return () => {
       cancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [engine, secret, attempt]);
+  }, [storage, engine, secret, attempt]);
 
   if (openState.status === 'loading') {
     return <LinkStatusScreen status={{ kind: 'loading' }} onBackToOverview={onBackToOverview} />;

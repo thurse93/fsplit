@@ -42,9 +42,6 @@
 
 ## Bekannte Bugs & Offene Punkte
 
-* **Gruppen-Sync-Aktualisierung**
-  * Beobachtetes Verhalten: Wenn eine neue Gruppe angelegt wurde, ist der Sync-Status in der UI solange auf lokal, bis die Seite neu geladen wurde.
-  * Erwartetes Verhalten: Sobald die Gruppe angelegt wurde, aktualisiert sich die UI automatisch. Beobachtet in: Firefox
 * **Auswahl-Menü Währung ist unintuitiv**: Suche und Währungsliste sind zwei optisch getrennte Elemente.
   Besser wäre es, Suche und Liste optisch und funktional zu einem Element zusammenzufassen. Verschiedene Ideen dazu (schließen sich tw. aus):
   * Idee: Währungsauswahl ist ein Dropdown-Menü, das durchsucht werden kann
@@ -60,7 +57,7 @@
 ## Backlog (nach v1 – architektonisch offen gehalten)
 
 * [ ] Weiterführende clientseitige Auswertungen & Diagramme (z. B. Ausgaben pro Person, Zeitverlauf)
-* [ ] Access Logs für das Backend
+* [ ] Sinnvolle Log-Einträge für die jeweiligen Log Level / Access Logs für das Backend
 * [ ] Unterstützung mehrerer Zahler in der Benutzeroberfläche (im Datenmodell ab v1 vorbereitet)
 * [ ] Weitere Sprachpakete (z. B. Französisch, Italienisch, Spanisch; optional RTL-Sprachen)
 * [ ] Zusätzliche Datenbank-Backends (z. B. PostgreSQL über die gekapselte Speicherschnittstelle)

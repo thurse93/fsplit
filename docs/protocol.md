@@ -584,6 +584,14 @@ Die vier Zustände aus `docs/architecture.md` werden clientseitig wie folgt gest
 4. **`not_found`:** Ein erstmals geöffneter Link liefert bei `GET .../events?after=0` ein `404 Not Found`. Die Gruppe
    wird nicht dauerhaft als aktiv gespeichert; der Nutzer erhält einen Hinweis inkl. erneuter Prüfoption.
 
+#### UI-Anbindung & Sync-Lifecycle
+Entsprechend der strikten Trennung zwischen UI-Schicht und frameworkfreier Kernlogik (Abschnitt 1.2) verzichten lokaler Speicher und Sync-Engine bewusst auf ein globales Event- oder Subscription-System.
+Die jeweils aktive Ansicht steuert ihren Abgleich im eigenen Lifecycle:
+
+* **Lokal-zuerst rendern:** Ansichten lesen beim Öffnen zuerst aus IndexedDB und zeigen den lokalen Stand ohne Netzwerk-Wartezeit an.
+* **Abgleich & Aktualisierung:** Nach jedem Sync-Trigger (Öffnen, `visibilitychange`, eigene Schreibaktion, manueller Refresh) liest die aktive Ansicht den aktualisierten Zustand lokal neu ein; Ergebnisse abgebrochener oder veralteter Durchläufe (z. B. nach Routenwechsel) werden verworfen.
+* **Klare Zuständigkeit bei Routenwechseln:** Eine Ansicht startet unmittelbar vor einem Routenwechsel keinen ungekoppelten Hintergrund-Sync für die Zielansicht; die Zielansicht übernimmt ihren Initial-Sync selbst. Parallele Sync-Trigger für dieselbe Gruppe werden von der Sync-Engine intern serialisiert.
+
 ### 8.2 IndexedDB-Struktur (`fsplit_db`, Version 1)
 
 * **`groups`** (Key: `groupId`):
