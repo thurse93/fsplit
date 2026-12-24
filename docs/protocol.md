@@ -570,7 +570,7 @@ Die vier Zustände aus `docs/architecture.md` werden clientseitig wie folgt gest
 1. **`local_pending`:** Offline neu angelegte Gruppe. Beim Sync sendet der Client den ersten Outbox-Batch (max. 50
    Events) an `POST /api/v1/groups`. Bei `201`/`200` wechselt der Zustand auf `active`; weitere Outbox-Batches folgen
    über `POST /api/v1/groups/{groupId}/events`.
-2. **`active`:** Synchronisationszyklus pro Trigger (App-Start, Sichtbarkeitswechsel/`visibilitychange`, nach eigener
+2. **`active`:** Synchronisationszyklus pro Trigger (Öffnen, Sichtbarkeitswechsel/`visibilitychange`, nach eigener
    Eingabe, manueller Refresh):
     * **Schritt 1 (Pull):** `GET .../events?after=lastSyncedSeq` in einer Schleife bis `hasMore === false`.
     * **Schritt 2 (Push):** Vorhandene Outbox-Events in Batches zu max. 50 Events an `POST .../events` senden;
@@ -584,13 +584,14 @@ Die vier Zustände aus `docs/architecture.md` werden clientseitig wie folgt gest
 4. **`not_found`:** Ein erstmals geöffneter Link liefert bei `GET .../events?after=0` ein `404 Not Found`. Die Gruppe
    wird nicht dauerhaft als aktiv gespeichert; der Nutzer erhält einen Hinweis inkl. erneuter Prüfoption.
 
-#### UI-Anbindung & Sync-Lifecycle
-Entsprechend der strikten Trennung zwischen UI-Schicht und frameworkfreier Kernlogik (Abschnitt 1.2) verzichten lokaler Speicher und Sync-Engine bewusst auf ein globales Event- oder Subscription-System.
-Die jeweils aktive Ansicht steuert ihren Abgleich im eigenen Lifecycle:
+#### Schnittstellen-Vertrag zur UI-Schicht
 
-* **Lokal-zuerst rendern:** Ansichten lesen beim Öffnen zuerst aus IndexedDB und zeigen den lokalen Stand ohne Netzwerk-Wartezeit an.
-* **Abgleich & Aktualisierung:** Nach jedem Sync-Trigger (Öffnen, `visibilitychange`, eigene Schreibaktion, manueller Refresh) liest die aktive Ansicht den aktualisierten Zustand lokal neu ein; Ergebnisse abgebrochener oder veralteter Durchläufe (z. B. nach Routenwechsel) werden verworfen.
-* **Klare Zuständigkeit bei Routenwechseln:** Eine Ansicht startet unmittelbar vor einem Routenwechsel keinen ungekoppelten Hintergrund-Sync für die Zielansicht; die Zielansicht übernimmt ihren Initial-Sync selbst. Parallele Sync-Trigger für dieselbe Gruppe werden von der Sync-Engine intern serialisiert.
+Entsprechend der strikten Trennung zwischen UI-Schicht und frameworkfreier Kernlogik (Abschnitt 1.2) gelten für Speicher und Sync-Engine zwei feste Garantien:
+
+* **Kein globales Event-/Subscription-System:** `storage` und `SyncEngine` sind rein aufrufbasiert und halten keine UI-Listener. Ansichten lesen ihren darzustellenden Zustand nach eigenen Schreibaktionen oder Sync-Durchläufen gezielt lokal aus IndexedDB neu ein.
+* **Serialisierung pro Gruppe:** Parallele Sync-Trigger für dieselbe `groupId` (z. B. schnelles Löschen mit direktem Undo oder Überlappung mit `visibilitychange`) werden innerhalb der `SyncEngine` zuverlässig serialisiert.
+
+Die konkrete Steuerung des Sync-Lifecycles in den Ansichten, Sheets und bei Routenwechseln ist verbindlich in `docs/ui.md` (Abschnitt 6.6) festgelegt.
 
 ### 8.2 IndexedDB-Struktur (`fsplit_db`, Version 1)
 

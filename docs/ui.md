@@ -53,8 +53,8 @@ Dieses Dokument spezifiziert die Benutzeroberfläche, Screen-Architektur, Intera
     3. **Dein Name** *(Pflicht, 1–60 Zeichen)*: Legt automatisch den ersten Teilnehmer der Gruppe an und speichert dessen ID lokal als `selfParticipantId`.
     4. **Weitere Teilnehmer** *(Pflicht, mindestens 1 weiterer Teilnehmer; insgesamt 2–50 Teilnehmer inkl. eigenem Namen)*: Eingabezeile (`Name` + Enter/`+`). Angelegte Personen erscheinen als Zeilen mit Entfernen-Button.
 * **Ablauf nach „Erstellen“:**
-    * Die Gruppe wird sofort lokal im Zustand `local_pending` gespeichert (inkl. `group.init`, `participant.upsert`-Events in der Outbox sowie gesetzter `selfParticipantId`) und geöffnet – funktioniert auch vollständig offline.
-    * Im Hintergrund startet unmittelbar der erste Sync-Versuch (`POST /api/v1/groups`).
+    * Die Gruppe wird sofort lokal im Zustand `local_pending` gespeichert (inkl. `group.init`, `participant.upsert`-Events in der Outbox sowie gesetzter `selfParticipantId`) und die Gruppenansicht geöffnet – funktioniert auch vollständig offline.
+    * Das *Neue Gruppe*-Sheet und die Startseite starten dabei **keinen** eigenen Hintergrund-Sync vor dem Routenwechsel; die geöffnete Gruppenansicht übernimmt unmittelbar nach dem Öffnen ihren regulären Initial-Sync (`POST /api/v1/groups`, siehe Abschnitt 6.6).
     * Solange noch keine Einträge existieren, zeigt der Tab *Ausgaben* eine kompakte Startkarte mit **„Gruppe teilen“** (inkl. Hinweis bei `local_pending`) sowie dem **`+`-Button** für die erste Ausgabe.
 
 ### 3.3 Bottom-Sheet „App-Einstellungen & Gerätewechsel“
@@ -70,7 +70,10 @@ Erreichbar über `⚙` im Header der Startseite, gegliedert in zwei Abschnitte:
     * **Importieren:**
         * **Datei auswählen** (`.json`)
         * **Text einfügen** (Textarea / Zwischenablage)
-    * **Validierung & Rückmeldung:** Strikte Prüfung von Schema, Version, Secret-Syntax und `origin === window.location.origin`. Bei Erfolg klare Zusammenfassung (*„3 Gruppen importiert, 1 bereits vorhanden“*) und regulärer Sync der neu ergänzten Gruppen; bei Abweichung oder defekter Datei vollständige Ablehnung mit konkreter Inline-Fehlermeldung.
+    * **Validierung & Rückmeldung:** Strikte Prüfung von Schema, Version, Secret-Syntax und `origin === window.location.origin`.
+      Bei Erfolg klare Zusammenfassung (*„3 Gruppen importiert, 1 bereits vorhanden“*), sofortige lokale Aktualisierung der Gruppenliste
+      und regulärer Sync der neu ergänzten Gruppen im Lifecycle der Startseite (siehe Abschnitt 6.6);
+      bei Abweichung oder defekter Datei vollständige Ablehnung mit konkreter Inline-Fehlermeldung.
 
 ---
 
@@ -85,7 +88,8 @@ Zweizeiliger, ruhiger Sticky-Header mit maximal zwei Aktions-Icons auf der `end`
 ```
 
 * **`start`-Seite:** Zurück-Button (`←`) zur Startseite.
-* **Mitte:** Gruppenname (einzeilig mit Ellipsis) und darunter die **antippbare Sync-Status-Unterzeile**. Ein Tipp auf die Unterzeile stößt jederzeit einen manuellen Sync an (kein Pull-to-Refresh in v1).
+* **Mitte:** Gruppenname (einzeilig mit Ellipsis) und darunter die **antippbare Sync-Status-Unterzeile**.
+  Ein Tipp auf die Unterzeile stößt jederzeit einen manuellen Sync über den Sync-Lifecycle der Gruppenansicht an (kein Pull-to-Refresh in v1; Ablauf siehe Abschnitt 6.6).
 * **`end`-Seite:** **Teilen-Icon (`↗`)** und **Gruppen-Einstellungen-Icon (`⚙`)**.
 
 ### 4.2 Lokale Identität („Das bin ich“) & „Wer bist du?“-Dialog
@@ -156,7 +160,7 @@ Erreichbar über `⚙` im Gruppen-Header, gegliedert in drei Abschnitte:
 | Zustand / Fall | Header-Unterzeile | Verhalten & Nutzerhinweis |
 | :--- | :--- | :--- |
 | **`local_pending`** *(offline erstellt)* | `Nur lokal` bzw. `Nur lokal · X ausstehend` | Voll bedienbar. Tipp auf Unterzeile versucht `POST /api/v1/groups`. Beim Teilen greift die Offline-Warnung (5.2), beim lokalen Entfernen die Datenverlust-Warnung. |
-| **`active`** *(mind. 1× synchronisiert)* | `Synchronisiert` · `Synchronisiere…` · `Offline · X ausstehend` · `Sync fehlgeschlagen · X ausstehend` | Regulärer Sync (App-Start, `visibilitychange`, nach Eingabe, manueller Tipp). Bei `404` dauerhafter Wechsel zu `expired`. |
+| **`active`** *(mind. 1× synchronisiert)* | `Synchronisiert` · `Synchronisiere…` · `Offline · X ausstehend` · `Sync fehlgeschlagen · X ausstehend` | Regulärer Sync (Öffnen, `visibilitychange`, nach Eingabe, manueller Tipp; siehe Abschnitt 6.6). Bei `404` dauerhafter Wechsel zu `expired`. |
 | **`expired`** *(serverseitig bereinigt)* | `Abgelaufen · Nur Lesen` | Keine weiteren Sync-Versuche. Info-Banner unter dem Header (*„Diese Gruppe ist auf dem Server abgelaufen oder nicht mehr vorhanden. Lokale Einträge bleiben dauerhaft lesbar.“*). `+`-Button und Ausgleichen-Buttons ausgeblendet; Einträge öffnen schreibgeschützt; Gruppenname/Teilnehmer gesperrt; lokales Entfernen bleibt möglich. |
 | **`not_found`** *(Erstaufruf, Server `404`)* | Eigener Screen | Erklärt die drei möglichen Ursachen (ungültiger Link, abgelaufen, Ersteller noch offline). Aktionen: **„Erneut prüfen“** und **„Zur Übersicht“**. Wird nicht als aktive Gruppe gespeichert. |
 | **Erstaufruf offline / Netzwerkfehler** | Eigener Screen | Zeigt kein „Nicht gefunden“, sondern *„Keine Verbindung – Gruppe kann derzeit nicht geladen werden.“* + **„Erneut prüfen“** und **„Zur Übersicht“**. |
@@ -187,7 +191,7 @@ Erreichbar über `⚙` im Gruppen-Header, gegliedert in drei Abschnitte:
 
 ---
 
-## 6. UI-Leitplanken (Theme, Eingaben, Validierung, i18n & Barrierefreiheit)
+## 6. UI-Leitplanken (Theme, Eingaben, Validierung, i18n, Barrierefreiheit & Sync-Lifecycle)
 
 ### 6.1 Visuelle Linie & Dark-Mode-First-Ausrichtung
 * **Automatisches Theme:** Folgt ausschließlich der Systemeinstellung (`prefers-color-scheme`) über Tailwind `dark:`-Klassen – kein manueller Theme-Umschalter in v1.
@@ -217,3 +221,21 @@ Prinzip **„Spät warnen, früh entwarnen“**:
 * **Safe-Areas & Tastatur:** Berücksichtigung von `env(safe-area-inset-top/bottom)`. Bottom-Sheets nutzen dynamische Viewport-Höhen (`dvh`) mit fixierter Kopf-/Aktionsleiste und scrollbarem Formularbereich, sodass mobile Bildschirmtastaturen den Speichern-Button nicht verdecken.
 * **Tastatur & Screenreader:** Semantische Landmarken (`header`, `main`), Fokus-Trap und `Escape`-Schließen in allen Sheets/Dialogen (`role="dialog"`, `aria-modal="true"`), Kontrast mindestens WCAG AA.
 * **Stille PWA-Updates:** Kein Update-Banner und kein manueller Reload-Dialog; neue Versionen laden im Hintergrund und werden spätestens beim nächsten App-Start aktiv.
+
+### 6.6 UI-Anbindung & Sync-Lifecycle
+
+Da lokaler Speicher und Sync-Engine bewusst ohne globales Event- oder Subscription-System arbeiten (`docs/protocol.md`, Abschnitt 8.1), steuert jeweils die **aktuell aktive Ansicht** (Startseite oder Gruppenansicht) ihren Datenabgleich im eigenen Komponenten-Lifecycle:
+
+* **Lokal-zuerst rendern (bekannte Gruppen) & Erstaufruf per Link:**
+    * Lokal bereits bekannte Gruppen sowie die Gruppenliste der Startseite werden beim Öffnen zuerst aus IndexedDB gelesen (inkl. projiziertem Gruppenstand und `pendingCount`) und ohne Netzwerk-Wartezeit angezeigt.
+    * Beim erstmaligen Öffnen eines lokal noch unbekannten Gruppenlinks (`#v1.<secret>`) lädt die Ansicht initial vom Server (`GET .../events?after=0`), legt die Gruppe bei Erfolg lokal ab und zeigt dann Gruppenansicht bzw. „Wer bist du?“-Dialog (bei `404` oder Offline-Fehler stattdessen den Link-Status-Screen).
+* **Zentraler Sync-und-Reload-Pfad je aktiver Ansicht:** Jeder Sync-Trigger einer aktiven Ansicht (initiales Öffnen, `visibilitychange` bei Rückkehr in den Vordergrund, eigene Schreibaktion, manueller Refresh im Header oder „Jetzt synchronisieren“ im Teilen-Dialog) läuft über denselben Sync-Handler der Ansicht:
+    1. Bei `status === 'expired'` werden keine Netzwerkzugriffe mehr gestartet.
+    2. Nach Abschluss des Syncs liest die aktive Ansicht den aktualisierten Zustand lokal aus IndexedDB neu ein (inkl. eventuellem Übergang auf `active` oder `expired`, sodass auch ein geöffnetes Teilen-Sheet unmittelbar den aktuellen Status widerspiegelt).
+    3. Bei Netzwerkfehlern oder Offline-Zustand bleibt der lokale Stand sichtbar; Statuszeile und `pendingCount` spiegeln die ausstehenden Änderungen wider.
+* **Verwerfen veralteter Durchläufe:** Wird eine Ansicht vor Abschluss eines Lade- oder Sync-Durchlaufs verlassen (z. B. Routenwechsel oder Wechsel auf eine andere Gruppe), werden ausstehende Ergebnisse verworfen und setzen keinen State mehr.
+* **Klare Zuständigkeit bei Routenwechseln:** Eine Ansicht oder ein Sheet startet unmittelbar vor einem Routenwechsel keinen ungekoppelten Hintergrund-Sync für die Zielansicht – die Zielansicht übernimmt ihren Initial-Sync selbst. (Beispiele: Nach „Neue Gruppe erstellen“ synct die geöffnete Gruppenansicht; nach lokalem Entfernen einer Gruppe routet die App ohne Sync zurück zur Startseite.)
+* **Eigene Schreibaktionen vs. rein lokale Änderungen (Gruppenansicht, Sheets & Undo):**
+    * **Event-Schreibaktionen** (Gruppe umbenennen, Teilnehmer anlegen/umbenennen/löschen, Selbst-Anlage im „Wer bist du?“-Dialog, Ausgabe/Ausgleichszahlung anlegen, bearbeiten, löschen sowie „Rückgängig“ in der Undo-Snackbar) schreiben das Event sofort lokal in die Outbox, lösen **unmittelbar** ein lokales Neuladen der Gruppenansicht aus (sofortiges UI-Feedback ohne Netzwerk-Wartezeit) und stoßen anschließend den Sync-und-Reload-Pfad der Gruppenansicht an. Schnelle Folgen (z. B. Löschen → direktes Undo) serialisiert die `SyncEngine` intern. Wird der eigene unreferenzierte Teilnehmer gelöscht, leert die Aktion zusätzlich lokal `selfParticipantId`, sodass das sofortige Neuladen den „Wer bist du?“-Dialog wieder öffnet.
+    * **Rein lokale Metadaten-Änderungen** (Auswahl eines bestehenden Teilnehmers im „Wer bist du?“-Dialog, Umstellen von „Das bin ich“ in den Gruppen-Einstellungen) aktualisieren nur den lokalen Zustand der Ansicht ohne Netzwerk-Sync.
+* **Schutz offener Formulareingaben:** Läuft während eines geöffneten Formular-Sheets ein Sync durch (z. B. nach `visibilitychange`), aktualisiert die dahinterliegende Gruppenansicht ihren Zustand, ohne laufende Benutzereingaben im offenen Sheet zurückzusetzen.
