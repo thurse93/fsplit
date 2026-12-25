@@ -2,7 +2,7 @@
 
 * **Aktuelle Phase:** Phase 4 – PWA-Oberfläche & Integration
 * **Aktive Notebook-Quellen:** `snapshots/meta.md` + `snapshots/specs.md` + `snapshots/web_core_api.md` + `snapshots/web_ui.md`
-* Gruppenansicht (Teilpaket A): „Wer bist du?“-Modal, Tabs (Ausgaben & Salden), Gesamtausgaben & Gruppen-Einstellungen/Teilnehmerverwaltung
+* Gruppenansicht (Teilpaket B): Ausgaben- & Ausgleichszahlungs-Sheets sowie Undo-Snackbar
 
 ---
 
@@ -29,7 +29,7 @@
 * [x] App-Shell, Mobile-First-Layout (richtungsneutral für späteres RTL) & i18n-Grundgerüst (Standard: Englisch + mind. Deutsch)
 * [x] Lokale Gruppenübersicht („Deine Gruppen“) inkl. Link-Export/-Import für Gerätewechsel
 * [x] Teilnehmer-Identitäts-Axiom (Spec & Core/Anlage): Pflicht-Identität bei Gruppenanlage, Wegfall von `lastUsedPayerId`
-* [ ] Gruppenansicht (Teilpaket A): „Wer bist du?“-Modal, Tabs (Ausgaben & Salden), Gesamtausgaben & Gruppen-Einstellungen/Teilnehmerverwaltung
+* [x] Gruppenansicht (Teilpaket A): „Wer bist du?“-Modal, Tabs (Ausgaben & Salden), Gesamtausgaben & Gruppen-Einstellungen/Teilnehmerverwaltung
 * [ ] Gruppenansicht (Teilpaket B): Ausgaben- & Ausgleichszahlungs-Sheets sowie Undo-Snackbar
 * [ ] Teilen-Dialog (inkl. QR-Code & Transparenz bei noch nicht synchronisierter Gruppe) sowie sicher geparstes, wegklickbares Announcement-Banner
 * [ ] PWA-Offline-Härtung (Service Worker, stille Updates, Flugmodus- & iOS-Homescreen-Tests)
@@ -48,6 +48,9 @@
   * Idee: Die Liste kommt zuerst, das Suchfeld ist Teilelement der Liste
   * Idee: Erstes Element im Ergebnis der Währungssuche sollte per Enter ausgewählt werden können
   * Alles unter Wahrung der Barrierefreiheit
+* "Das bin ich"-Button überbetont: Bei mehreren Teilnehmern steht das einzelne "Du" dem mehrfach vorkommenden "Das bin ich" gegenüber.
+  Abgesehen davon, dass die Formulierung verwirrend ist ("Das bin ich" kann auch als Information und nicht als Aktion interpretiert werden)
+  sind ist der Aktionswechsel im Vergleich zur relevanten information überbetont.
 * **Import JSON komprimieren**: Das Import-JSON wird aktuell mit allen Whitespaces erstellt. Da es sich hier nur um ein Transfer-Format handelt, dass normalerweise kein Mensch lesen muss,
   könnte man sich überlegen, die Whitespaces zugunsten einer kleineren Datei / Zwischenablage wegzulassen.
 * **currency-Definitionen nötig?** Aktuell definieren wir unterstütze Währungen hartkodiert im Client. Ist das nötig? Gibt es nicht eine entsprechende Browser API?

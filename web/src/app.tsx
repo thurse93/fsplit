@@ -1,16 +1,21 @@
 import { useCallback, useEffect, useState } from 'preact/hooks';
 import { AppShell } from './components/AppShell';
-import { AlertCircleIcon, ArrowBackIcon } from './components/Icons';
+import { AlertCircleIcon } from './components/Icons';
 import { AppProvider, useAppServices } from './context/appContext';
 import { useI18n } from './i18n';
 import { useHashRoute } from './router/hashRouter';
+import { GroupScreen } from './screens/GroupScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { LinkStatusScreen, type LinkStatusVariant } from './screens/LinkStatusScreen';
-import type { GroupRecord } from './storage';
+import type { LoadedGroup } from './sync/engine';
 
 type GroupOpenState =
   | { readonly status: 'loading' }
-  | { readonly status: 'ready'; readonly group: GroupRecord }
+  | {
+      readonly status: 'ready';
+      readonly loaded: LoadedGroup;
+      readonly initialSyncNeeded: boolean;
+    }
   | { readonly status: 'error'; readonly variant: LinkStatusVariant };
 
 interface GroupRouteViewProps {
@@ -19,8 +24,7 @@ interface GroupRouteViewProps {
 }
 
 function GroupRouteView({ secret, onBackToOverview }: GroupRouteViewProps) {
-  const { storage, engine } = useAppServices();
-  const { t } = useI18n();
+  const { engine } = useAppServices();
   const [attempt, setAttempt] = useState(0);
   const [openState, setOpenState] = useState<GroupOpenState>({ status: 'loading' });
 
@@ -30,41 +34,37 @@ function GroupRouteView({ secret, onBackToOverview }: GroupRouteViewProps) {
 
   useEffect(() => {
     let cancelled = false;
-    let activeGroupId: string | null = null;
     setOpenState({ status: 'loading' });
-
-    async function syncAndRefresh(groupId: string) {
-      const current = await storage.getGroup(groupId);
-      if (cancelled || !current || current.status === 'expired') return;
-
-      try {
-        await engine.syncGroup(groupId);
-      } catch {
-        return;
-      }
-      if (cancelled) return;
-
-      const refreshed = await storage.getGroup(groupId);
-      if (!cancelled && refreshed) {
-        setOpenState({ status: 'ready', group: refreshed });
-      }
-    }
 
     async function openGroup() {
       const result = await engine.openGroupFromSecret(secret);
       if (cancelled) return;
 
       switch (result.status) {
-        case 'existing':
-          activeGroupId = result.group.groupId;
-          setOpenState({ status: 'ready', group: result.group });
-          if (result.group.status !== 'expired') {
-            await syncAndRefresh(result.group.groupId);
+        case 'existing': {
+          const loaded = await engine.loadGroupState(result.group.groupId);
+          if (cancelled) return;
+          if (!loaded) {
+            setOpenState({ status: 'error', variant: { kind: 'not_found' } });
+            return;
           }
+          setOpenState({
+            status: 'ready',
+            loaded,
+            initialSyncNeeded: result.group.status !== 'expired',
+          });
           break;
+        }
         case 'opened':
-          activeGroupId = result.group.groupId;
-          setOpenState({ status: 'ready', group: result.group });
+          setOpenState({
+            status: 'ready',
+            loaded: {
+              group: result.group,
+              state: result.state,
+              pendingCount: 0,
+            },
+            initialSyncNeeded: false,
+          });
           break;
         case 'not_found':
           setOpenState({ status: 'error', variant: { kind: 'not_found' } });
@@ -78,20 +78,12 @@ function GroupRouteView({ secret, onBackToOverview }: GroupRouteViewProps) {
       }
     }
 
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible' && activeGroupId !== null) {
-        void syncAndRefresh(activeGroupId);
-      }
-    };
-
-    document.addEventListener('visibilitychange', handleVisibilityChange);
     void openGroup();
 
     return () => {
       cancelled = true;
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [storage, engine, secret, attempt]);
+  }, [engine, secret, attempt]);
 
   if (openState.status === 'loading') {
     return <LinkStatusScreen status={{ kind: 'loading' }} onBackToOverview={onBackToOverview} />;
@@ -107,33 +99,14 @@ function GroupRouteView({ secret, onBackToOverview }: GroupRouteViewProps) {
     );
   }
 
-  const { group } = openState;
-  const statusText =
-    group.status === 'local_pending'
-      ? t('group.statusLocalPending')
-      : group.status === 'expired'
-        ? t('group.statusExpired')
-        : t('group.statusActive');
-
   return (
-    <AppShell
-      headerStart={
-        <button
-          type="button"
-          onClick={onBackToOverview}
-          aria-label={t('group.backAriaLabel')}
-          class="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl text-zinc-700 transition-colors hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:text-zinc-300 dark:hover:bg-zinc-800"
-        >
-          <ArrowBackIcon />
-        </button>
-      }
-      headerTitle={<h1>{group.cachedName || t('app.name')}</h1>}
-      headerSubtitle={<span>{statusText}</span>}
-    >
-      <section class="rounded-2xl border border-zinc-200 bg-zinc-50 p-5 text-start dark:border-zinc-800 dark:bg-zinc-950/60">
-        <p class="text-sm text-zinc-600 dark:text-zinc-400">{t('group.placeholderBody')}</p>
-      </section>
-    </AppShell>
+    <GroupScreen
+      key={openState.loaded.group.groupId}
+      groupId={openState.loaded.group.groupId}
+      initialLoaded={openState.loaded}
+      initialSyncNeeded={openState.initialSyncNeeded}
+      onBackToOverview={onBackToOverview}
+    />
   );
 }
 

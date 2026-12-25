@@ -1,0 +1,727 @@
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'preact/hooks';
+import { AppShell } from '../components/AppShell';
+import { GroupSettingsSheet } from '../components/GroupSettingsSheet';
+import {
+  AlertTriangleIcon,
+  ArrowBackIcon,
+  ArrowForwardIcon,
+  CheckIcon,
+  PlusIcon,
+  SettingsIcon,
+  ShareIcon,
+} from '../components/Icons';
+import { IdentityModal } from '../components/IdentityModal';
+import { useAppServices } from '../context/appContext';
+import type {
+  DomainEventPayload,
+  ProjectedExpenseEntry,
+  ProjectedSettlementEntry,
+} from '../domain';
+import { useI18n } from '../i18n';
+import type { LoadedGroup, SyncOutcome } from '../sync/engine';
+import {
+  formatEntryDate,
+  formatGroupMoney,
+  formatParticipantLabel,
+  formatSignedGroupMoney,
+  needsIdentitySelection,
+  resolveExpenseSplitHint,
+  resolveGroupHeaderStatus,
+} from './groupViewModel';
+
+export interface GroupScreenProps {
+  readonly groupId: string;
+  readonly initialLoaded: LoadedGroup;
+  readonly initialSyncNeeded: boolean;
+  readonly onBackToOverview: () => void;
+}
+
+type GroupTab = 'expenses' | 'balances';
+
+/**
+ * Main group screen with sticky header & tappable sync status, expired read-only banner,
+ * mandatory "Who are you?" modal, Expenses/Balances tabs, and group settings sheet.
+ */
+export function GroupScreen({
+  groupId,
+  initialLoaded,
+  initialSyncNeeded,
+  onBackToOverview,
+}: GroupScreenProps) {
+  const { storage, engine } = useAppServices();
+  const { locale, t } = useI18n();
+
+  const expensesTabId = useId();
+  const balancesTabId = useId();
+  const expensesPanelId = useId();
+  const balancesPanelId = useId();
+
+  const [loaded, setLoaded] = useState<LoadedGroup>(initialLoaded);
+  const [activeTab, setActiveTab] = useState<GroupTab>('expenses');
+  const [syncing, setSyncing] = useState(false);
+  const [lastOutcome, setLastOutcome] = useState<SyncOutcome | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const mountedRef = useRef(true);
+  const syncRunRef = useRef(0);
+
+  const reloadFromStorage = useCallback(async (): Promise<LoadedGroup | null> => {
+    const fresh = await engine.loadGroupState(groupId);
+    if (!mountedRef.current || !fresh) {
+      return null;
+    }
+    setLoaded(fresh);
+    return fresh;
+  }, [engine, groupId]);
+
+  const syncAndReload = useCallback(async (): Promise<void> => {
+    const current = await storage.getGroup(groupId);
+    if (!mountedRef.current || !current || current.status === 'expired') {
+      return;
+    }
+
+    const runId = syncRunRef.current + 1;
+    syncRunRef.current = runId;
+    setSyncing(true);
+
+    let outcome: SyncOutcome | null = null;
+    try {
+      outcome = await engine.syncGroup(groupId);
+    } catch {
+      // Unexpected sync errors still trigger a local reload to keep UI consistent.
+    }
+
+    if (!mountedRef.current) {
+      return;
+    }
+
+    await reloadFromStorage();
+
+    if (!mountedRef.current) {
+      return;
+    }
+
+    if (syncRunRef.current === runId) {
+      if (outcome) {
+        setLastOutcome(outcome);
+      }
+      setSyncing(false);
+    }
+  }, [engine, groupId, reloadFromStorage, storage]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    if (initialSyncNeeded && initialLoaded.group.status !== 'expired') {
+      void syncAndReload();
+    }
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void syncAndReload();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      mountedRef.current = false;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [initialLoaded.group.status, initialSyncNeeded, syncAndReload]);
+
+  const mutateWithEvent = useCallback(
+    async (payload: DomainEventPayload): Promise<void> => {
+      await engine.enqueueGroupEvent(groupId, payload);
+      await reloadFromStorage();
+      void syncAndReload();
+    },
+    [engine, groupId, reloadFromStorage, syncAndReload],
+  );
+
+  const handleSelectSelfParticipant = useCallback(
+    async (participantId: string): Promise<void> => {
+      await storage.updateGroup(groupId, { selfParticipantId: participantId });
+      await reloadFromStorage();
+    },
+    [groupId, reloadFromStorage, storage],
+  );
+
+  const handleCreateAndSelectSelf = useCallback(
+    async (name: string): Promise<void> => {
+      const participantId = crypto.randomUUID();
+      await engine.enqueueGroupEvent(groupId, {
+        type: 'participant.upsert',
+        data: { participantId, name },
+      });
+      await storage.updateGroup(groupId, { selfParticipantId: participantId });
+      await reloadFromStorage();
+      void syncAndReload();
+    },
+    [engine, groupId, reloadFromStorage, storage, syncAndReload],
+  );
+
+  const handleRenameGroup = useCallback(
+    async (name: string): Promise<void> => {
+      await mutateWithEvent({
+        type: 'group.meta.update',
+        data: { name },
+      });
+    },
+    [mutateWithEvent],
+  );
+
+  const handleAddParticipant = useCallback(
+    async (name: string): Promise<void> => {
+      await mutateWithEvent({
+        type: 'participant.upsert',
+        data: { participantId: crypto.randomUUID(), name },
+      });
+    },
+    [mutateWithEvent],
+  );
+
+  const handleRenameParticipant = useCallback(
+    async (participantId: string, name: string): Promise<void> => {
+      await mutateWithEvent({
+        type: 'participant.upsert',
+        data: { participantId, name },
+      });
+    },
+    [mutateWithEvent],
+  );
+
+  const handleDeleteParticipant = useCallback(
+    async (participantId: string): Promise<void> => {
+      const deletingSelf = loaded.group.selfParticipantId === participantId;
+      await engine.enqueueGroupEvent(groupId, {
+        type: 'participant.delete',
+        data: { participantId },
+      });
+
+      if (deletingSelf) {
+        await storage.updateGroup(groupId, { selfParticipantId: null });
+        setSettingsOpen(false);
+      }
+
+      await reloadFromStorage();
+      void syncAndReload();
+    },
+    [engine, groupId, loaded.group.selfParticipantId, reloadFromStorage, storage, syncAndReload],
+  );
+
+  const handleRemoveGroup = useCallback(async (): Promise<void> => {
+    await storage.deleteGroup(groupId);
+    onBackToOverview();
+  }, [groupId, onBackToOverview, storage]);
+
+  const { group, state, pendingCount } = loaded;
+  const isExpired = group.status === 'expired';
+  const displayName = state.name || group.cachedName || t('home.unnamedGroup');
+  const showIdentityModal = needsIdentitySelection(group, state);
+
+  const activeParticipantIds = useMemo(
+    () => new Set(state.activeParticipants.map((p) => p.participantId)),
+    [state.activeParticipants],
+  );
+
+  const headerStatus = resolveGroupHeaderStatus({
+    groupStatus: group.status,
+    pendingCount,
+    syncing,
+    lastOutcome,
+  });
+
+  const headerStatusText = (() => {
+    switch (headerStatus.kind) {
+      case 'syncing':
+        return t('group.statusSyncing');
+      case 'expired':
+        return t('group.statusExpired');
+      case 'conflict':
+        return t('group.statusConflict');
+      case 'local_pending_offline':
+        return t('group.statusLocalPendingOffline');
+      case 'local_pending':
+        return headerStatus.pendingCount > 0
+          ? t('group.statusLocalPendingCount', { count: headerStatus.pendingCount })
+          : t('group.statusLocalPending');
+      case 'offline':
+        return headerStatus.pendingCount > 0
+          ? t('group.statusOfflinePendingCount', { count: headerStatus.pendingCount })
+          : t('group.statusOffline');
+      case 'pending':
+        return t('group.statusPendingCount', { count: headerStatus.pendingCount });
+      case 'synced':
+        return t('group.statusActive');
+    }
+  })();
+
+  const headerStatusTone = (() => {
+    switch (headerStatus.kind) {
+      case 'expired':
+      case 'conflict':
+        return 'text-amber-700 dark:text-amber-400';
+      case 'offline':
+      case 'local_pending_offline':
+      case 'local_pending':
+      case 'pending':
+        return 'text-amber-700 dark:text-amber-300';
+      case 'syncing':
+      case 'synced':
+        return 'text-zinc-600 dark:text-zinc-400';
+    }
+  })();
+
+  const removedLabel = t('common.removedParticipant');
+  const unknownLabel = t('group.unknownParticipant');
+
+  const formatParticipantName = (participantId: string) =>
+    formatParticipantLabel(participantId, state.participantsById, removedLabel, unknownLabel);
+
+  const renderExpenseRow = (entry: ProjectedExpenseEntry) => {
+    const payerNames = entry.payers.map((payer) => formatParticipantName(payer.participantId));
+    const paidByText =
+      payerNames.length <= 1
+        ? t('group.paidBy', { name: payerNames[0] ?? unknownLabel })
+        : t('group.paidByMultiple', { names: payerNames.join(', ') });
+
+    const splitHint = resolveExpenseSplitHint(entry, activeParticipantIds);
+    const splitHintText =
+      splitHint === null
+        ? null
+        : splitHint.kind === 'subset'
+          ? t('group.splitSubset', {
+              included: splitHint.included,
+              total: splitHint.total,
+            })
+          : splitHint.kind === 'custom_count'
+            ? t('group.splitCustomCount', { count: splitHint.count })
+            : t('group.splitUnequal');
+
+    return (
+      <li
+        key={entry.entryId}
+        class="rounded-2xl border border-zinc-200 bg-white px-4 py-3 text-start dark:border-zinc-800 dark:bg-zinc-900"
+      >
+        <div class="flex items-start justify-between gap-3">
+          <div class="min-w-0 flex-1">
+            <p class="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-50">
+              {entry.description}
+            </p>
+            <p class="mt-0.5 truncate text-xs text-zinc-600 dark:text-zinc-400">
+              {paidByText}
+              {splitHintText ? ` · ${splitHintText}` : ''}
+            </p>
+          </div>
+
+          <div class="shrink-0 text-end">
+            <p class="text-sm font-semibold text-zinc-900 tabular-nums dark:text-zinc-50">
+              {formatGroupMoney(entry.amount, state.currencyCode, state.minorUnitDigits, locale)}
+            </p>
+            <p class="mt-0.5 text-xs text-zinc-500 tabular-nums dark:text-zinc-400">
+              {formatEntryDate(entry.date, locale)}
+            </p>
+          </div>
+        </div>
+      </li>
+    );
+  };
+
+  const renderSettlementRow = (entry: ProjectedSettlementEntry) => {
+    const fromName = formatParticipantName(entry.fromParticipantId);
+    const toName = formatParticipantName(entry.toParticipantId);
+
+    return (
+      <li
+        key={entry.entryId}
+        class="rounded-2xl border border-zinc-200/80 bg-zinc-50/90 px-4 py-3 text-start dark:border-zinc-800/80 dark:bg-zinc-950/50"
+      >
+        <div class="flex items-start justify-between gap-3">
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+              <ArrowForwardIcon class="size-3.5 shrink-0" />
+              <span>{t('group.settlementBadge')}</span>
+            </div>
+            <p class="mt-0.5 truncate text-sm font-medium text-zinc-800 dark:text-zinc-200">
+              {t('group.transferPays', { from: fromName, to: toName })}
+            </p>
+            {entry.note ? (
+              <p class="mt-0.5 truncate text-xs text-zinc-500 dark:text-zinc-400">{entry.note}</p>
+            ) : null}
+          </div>
+
+          <div class="shrink-0 text-end">
+            <p class="text-sm font-medium text-zinc-700 tabular-nums dark:text-zinc-300">
+              {formatGroupMoney(entry.amount, state.currencyCode, state.minorUnitDigits, locale)}
+            </p>
+            <p class="mt-0.5 text-xs text-zinc-500 tabular-nums dark:text-zinc-400">
+              {formatEntryDate(entry.date, locale)}
+            </p>
+          </div>
+        </div>
+      </li>
+    );
+  };
+
+  const handleTabKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+      event.preventDefault();
+      setActiveTab((prev) => (prev === 'expenses' ? 'balances' : 'expenses'));
+    }
+  };
+
+  return (
+    <>
+      <AppShell
+        headerStart={
+          <button
+            type="button"
+            onClick={onBackToOverview}
+            aria-label={t('group.backAriaLabel')}
+            class="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl text-zinc-700 transition-colors hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:text-zinc-300 dark:hover:bg-zinc-800"
+          >
+            <ArrowBackIcon />
+          </button>
+        }
+        headerTitle={<h1>{displayName}</h1>}
+        headerSubtitle={
+          headerStatus.tappable ? (
+            <button
+              type="button"
+              onClick={() => void syncAndReload()}
+              aria-label={t('group.syncStatusTapAriaLabel', { status: headerStatusText })}
+              class={`inline-flex max-w-full items-center gap-1 rounded text-start text-xs font-medium transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 ${headerStatusTone}`}
+            >
+              <span class="truncate">{headerStatusText}</span>
+            </button>
+          ) : (
+            <span
+              class={`inline-flex items-center gap-1.5 text-xs font-medium ${headerStatusTone}`}
+            >
+              {headerStatus.kind === 'syncing' ? (
+                <span
+                  aria-hidden="true"
+                  class="inline-block size-2.5 animate-spin rounded-full border border-current border-t-transparent"
+                />
+              ) : null}
+              <span class="truncate">{headerStatusText}</span>
+            </span>
+          )
+        }
+        headerEnd={
+          <>
+            {/* Non-functional placeholder for upcoming Share dialog */}
+            <button
+              type="button"
+              disabled
+              aria-label={t('group.shareAriaLabel')}
+              class="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl text-zinc-700 opacity-45 dark:text-zinc-300"
+            >
+              <ShareIcon />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              aria-label={t('group.settingsAriaLabel')}
+              class="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl text-zinc-700 transition-colors hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:text-zinc-300 dark:hover:bg-zinc-800"
+            >
+              <SettingsIcon />
+            </button>
+          </>
+        }
+        fab={
+          activeTab === 'expenses' && !isExpired ? (
+            /* Non-functional placeholder for Teilpaket B (Add expense sheet) */
+            <button
+              type="button"
+              disabled
+              aria-label={t('group.addExpenseFab')}
+              class="inline-flex min-h-14 min-w-14 items-center justify-center rounded-2xl bg-emerald-600 text-white opacity-50 shadow-lg dark:bg-emerald-500 dark:text-zinc-950"
+            >
+              <PlusIcon class="size-6" />
+            </button>
+          ) : undefined
+        }
+      >
+        <div class="space-y-4">
+          {isExpired ? (
+            <div
+              role="status"
+              class="flex items-start gap-2.5 rounded-2xl border border-amber-300/80 bg-amber-50 px-4 py-3 text-start text-xs text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/35 dark:text-amber-200"
+            >
+              <AlertTriangleIcon class="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" />
+              <div>
+                <p class="font-semibold">{t('group.expiredBannerTitle')}</p>
+                <p class="mt-0.5 leading-relaxed">{t('group.expiredBannerBody')}</p>
+              </div>
+            </div>
+          ) : null}
+
+          {/* 2-Tab Navigation: Expenses & Balances */}
+          <div
+            role="tablist"
+            aria-label={t('group.tabsAriaLabel')}
+            onKeyDown={handleTabKeyDown}
+            class="grid grid-cols-2 gap-1 rounded-2xl border border-zinc-200 bg-zinc-100 p-1 dark:border-zinc-800 dark:bg-zinc-950/70"
+          >
+            <button
+              id={expensesTabId}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'expenses'}
+              aria-controls={expensesPanelId}
+              onClick={() => setActiveTab('expenses')}
+              class={`min-h-11 rounded-xl px-3 py-2 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 ${
+                activeTab === 'expenses'
+                  ? 'bg-white text-zinc-900 shadow-xs dark:bg-zinc-800 dark:text-zinc-50'
+                  : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
+              }`}
+            >
+              {t('group.tabExpenses')}
+            </button>
+
+            <button
+              id={balancesTabId}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'balances'}
+              aria-controls={balancesPanelId}
+              onClick={() => setActiveTab('balances')}
+              class={`min-h-11 rounded-xl px-3 py-2 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 ${
+                activeTab === 'balances'
+                  ? 'bg-white text-zinc-900 shadow-xs dark:bg-zinc-800 dark:text-zinc-50'
+                  : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
+              }`}
+            >
+              {t('group.tabBalances')}
+            </button>
+          </div>
+
+          {/* Tab 1: Expenses */}
+          {activeTab === 'expenses' ? (
+            <div
+              id={expensesPanelId}
+              role="tabpanel"
+              aria-labelledby={expensesTabId}
+              class="space-y-4"
+            >
+              {/* Compact Total Expenses bar (excludes settlements) */}
+              <div class="flex items-baseline justify-between gap-3 rounded-2xl border border-zinc-200 bg-zinc-50 px-4 py-3 dark:border-zinc-800 dark:bg-zinc-950/60">
+                <span class="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                  {t('group.totalExpensesLabel')}
+                </span>
+                <span class="text-base font-semibold text-zinc-900 tabular-nums dark:text-zinc-50">
+                  {formatGroupMoney(
+                    state.totalExpenses,
+                    state.currencyCode,
+                    state.minorUnitDigits,
+                    locale,
+                  )}
+                </span>
+              </div>
+
+              {state.entries.length === 0 ? (
+                <section class="rounded-2xl border border-zinc-200 bg-zinc-50 px-5 py-7 text-center dark:border-zinc-800 dark:bg-zinc-950/50">
+                  <h2 class="text-base font-semibold text-zinc-900 dark:text-zinc-50">
+                    {t('group.expensesEmptyTitle')}
+                  </h2>
+                  <p class="mt-1.5 text-sm text-zinc-600 dark:text-zinc-400">
+                    {t('group.expensesEmptyBody')}
+                  </p>
+
+                  {group.status === 'local_pending' ? (
+                    <p class="mt-3 rounded-xl border border-amber-300/70 bg-amber-50 px-3.5 py-2.5 text-start text-xs text-amber-900 dark:border-amber-700/50 dark:bg-amber-950/35 dark:text-amber-200">
+                      {t('group.expensesEmptyLocalPendingHint')}
+                    </p>
+                  ) : null}
+
+                  {/* Non-functional placeholder for upcoming Share dialog */}
+                  <button
+                    type="button"
+                    disabled
+                    class="mt-4 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-sm font-medium text-zinc-900 opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                  >
+                    <ShareIcon class="size-4" />
+                    <span>{t('group.expensesEmptyShareButton')}</span>
+                  </button>
+                </section>
+              ) : (
+                <ul class="space-y-2.5">
+                  {state.entries.map((entry) =>
+                    entry.kind === 'expense' ? renderExpenseRow(entry) : renderSettlementRow(entry),
+                  )}
+                </ul>
+              )}
+            </div>
+          ) : (
+            /* Tab 2: Balances */
+            <div
+              id={balancesPanelId}
+              role="tabpanel"
+              aria-labelledby={balancesTabId}
+              class="space-y-6 text-start"
+            >
+              {/* Section 1: Suggested settlements */}
+              <section aria-label={t('group.settlementsHeading')} class="space-y-3">
+                <h2 class="text-xs font-semibold tracking-wider text-zinc-500 uppercase dark:text-zinc-400">
+                  {t('group.settlementsHeading')}
+                </h2>
+
+                {state.settlements.length === 0 ? (
+                  <div class="flex items-center gap-3 rounded-2xl border border-emerald-200/80 bg-emerald-50/70 px-4 py-3.5 dark:border-emerald-900/60 dark:bg-emerald-950/30">
+                    <div class="flex size-9 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-300">
+                      <CheckIcon class="size-4" />
+                    </div>
+                    <div class="min-w-0">
+                      <p class="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
+                        {t('group.allSettledTitle')}
+                      </p>
+                      <p class="text-xs text-zinc-600 dark:text-zinc-400">
+                        {t('group.allSettledBody')}
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <ul class="space-y-2">
+                    {state.settlements.map((transfer) => {
+                      const fromName = formatParticipantName(transfer.fromParticipantId);
+                      const toName = formatParticipantName(transfer.toParticipantId);
+                      return (
+                        <li
+                          key={`${transfer.fromParticipantId}->${transfer.toParticipantId}`}
+                          class="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200 bg-white px-4 py-3 dark:border-zinc-800 dark:bg-zinc-900"
+                        >
+                          <div class="min-w-0 flex-1">
+                            <p class="truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
+                              {t('group.transferPays', { from: fromName, to: toName })}
+                            </p>
+                            <p class="mt-0.5 text-sm font-semibold text-zinc-900 tabular-nums dark:text-zinc-50">
+                              {formatGroupMoney(
+                                transfer.amount,
+                                state.currencyCode,
+                                state.minorUnitDigits,
+                                locale,
+                              )}
+                            </p>
+                          </div>
+
+                          {!isExpired ? (
+                            /* Non-functional placeholder for Teilpaket B (Settlement sheet) */
+                            <button
+                              type="button"
+                              disabled
+                              class="min-h-11 shrink-0 rounded-xl border border-emerald-600/40 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 opacity-50 dark:border-emerald-500/40 dark:bg-emerald-950/40 dark:text-emerald-300"
+                            >
+                              {t('group.settleButton')}
+                            </button>
+                          ) : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+
+                {!isExpired ? (
+                  /* Non-functional placeholder for Teilpaket B (Custom settlement sheet) */
+                  <button
+                    type="button"
+                    disabled
+                    class="min-h-11 w-full rounded-xl border border-zinc-300 bg-zinc-50 px-4 py-2.5 text-sm font-medium text-zinc-900 opacity-50 dark:border-zinc-700 dark:bg-zinc-800/50 dark:text-zinc-100"
+                  >
+                    {t('group.recordCustomSettlementButton')}
+                  </button>
+                ) : null}
+              </section>
+
+              {/* Section 2: Balances by participant */}
+              <section aria-label={t('group.balancesHeading')} class="space-y-3">
+                <h2 class="text-xs font-semibold tracking-wider text-zinc-500 uppercase dark:text-zinc-400">
+                  {t('group.balancesHeading')}
+                </h2>
+
+                {state.balances.length === 0 ? (
+                  <p class="rounded-2xl border border-zinc-200 bg-zinc-50 px-4 py-4 text-sm text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950/50 dark:text-zinc-400">
+                    {t('group.balancesEmpty')}
+                  </p>
+                ) : (
+                  <ul class="divide-y divide-zinc-200/80 overflow-hidden rounded-2xl border border-zinc-200 bg-white dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-900">
+                    {state.balances.map((item) => {
+                      const participant = state.participantsById.get(item.participantId);
+                      const isSelf = group.selfParticipantId === item.participantId;
+                      const isDeleted = participant?.deleted ?? false;
+                      const name = participant?.name ?? unknownLabel;
+
+                      const amountColor =
+                        item.balance > 0
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : item.balance < 0
+                            ? 'text-rose-700 dark:text-rose-400'
+                            : 'text-zinc-500 dark:text-zinc-400';
+
+                      return (
+                        <li
+                          key={item.participantId}
+                          class="flex items-center justify-between gap-3 px-4 py-3"
+                        >
+                          <div class="flex min-w-0 flex-1 items-center gap-2">
+                            <span class="truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
+                              {name}
+                            </span>
+                            {isSelf ? (
+                              <span class="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300">
+                                {t('common.you')}
+                              </span>
+                            ) : null}
+                            {isDeleted ? (
+                              <span class="shrink-0 text-xs text-zinc-500 dark:text-zinc-400">
+                                ({removedLabel})
+                              </span>
+                            ) : null}
+                          </div>
+
+                          <span
+                            class={`shrink-0 text-end text-sm font-semibold tabular-nums ${amountColor}`}
+                          >
+                            {formatSignedGroupMoney(
+                              item.balance,
+                              state.currencyCode,
+                              state.minorUnitDigits,
+                              locale,
+                            )}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+            </div>
+          )}
+        </div>
+      </AppShell>
+
+      <IdentityModal
+        open={showIdentityModal}
+        groupName={displayName}
+        participants={state.activeParticipants}
+        onSelectParticipant={handleSelectSelfParticipant}
+        onCreateAndSelectSelf={handleCreateAndSelectSelf}
+        onBackToOverview={onBackToOverview}
+      />
+
+      <GroupSettingsSheet
+        open={settingsOpen && !showIdentityModal}
+        onClose={() => setSettingsOpen(false)}
+        group={group}
+        state={state}
+        onRenameGroup={handleRenameGroup}
+        onAddParticipant={handleAddParticipant}
+        onRenameParticipant={handleRenameParticipant}
+        onDeleteParticipant={handleDeleteParticipant}
+        onSetSelfParticipant={handleSelectSelfParticipant}
+        onRemoveGroup={handleRemoveGroup}
+      />
+    </>
+  );
+}
