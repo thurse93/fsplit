@@ -282,6 +282,35 @@ export const en = {
   'expense.errorExactNoPositive': 'At least 1 participant must have an amount greater than 0.',
   'expense.errorSharesInvalid': 'Enter whole numbers (0 or greater) for shares.',
   'expense.errorSharesNoPositive': 'At least 1 participant must have 1 or more shares.',
+
+  'settlement.createTitle': 'Record settlement',
+  'settlement.editTitle': 'Edit settlement',
+  'settlement.viewTitle': 'Settlement details',
+  'settlement.readOnlyExpiredBanner':
+    'This group has expired and is read-only. Settlements can no longer be edited or deleted.',
+  'settlement.amountLabel': 'Amount',
+  'settlement.fromLabel': 'From',
+  'settlement.toLabel': 'To',
+  'settlement.swapAriaLabel': 'Swap sender and recipient',
+  'settlement.dateLabel': 'Date',
+  'settlement.noteLabel': 'Note (optional)',
+  'settlement.notePlaceholder': 'e.g. Bank transfer, cash',
+  'settlement.noteCounter': '{{count}} / {{max}}',
+  'settlement.errorFromRequired': 'Please select who paid.',
+  'settlement.errorToRequired': 'Please select who received the payment.',
+  'settlement.errorSameParticipant': 'Sender and recipient must be different.',
+  'settlement.errorDateInvalid': 'Please enter a valid date.',
+  'settlement.errorNoteTooLong': 'Note must be at most {{max}} characters.',
+  'settlement.savingButton': 'Saving…',
+  'settlement.deletingButton': 'Deleting…',
+  'settlement.deleteAriaLabel': 'Delete settlement',
+  'settlement.saveError': 'Could not save the settlement locally. Please try again.',
+  'settlement.deleteError': 'Could not delete the settlement locally. Please try again.',
+
+  'undo.expenseDeleted': 'Expense deleted',
+  'undo.settlementDeleted': 'Settlement deleted',
+  'undo.actionButton': 'Undo',
+  'undo.dismissAriaLabel': 'Dismiss notification',
 } as const;
 
 export type MessageKey = keyof typeof en;

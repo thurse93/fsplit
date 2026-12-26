@@ -13,11 +13,17 @@ import {
 } from '../components/Icons';
 import { IdentityModal } from '../components/IdentityModal';
 import { useAppServices } from '../context/appContext';
-import type {
-  DomainEventPayload,
-  ExpenseEntry,
-  ProjectedExpenseEntry,
-  ProjectedSettlementEntry,
+import { SettlementSheet } from '../components/SettlementSheet';
+import type { SettlementPrefill } from '../components/settlementValidation';
+import { UndoSnackbar } from '../components/UndoSnackbar';
+import {
+  createUndoEntryUpsert,
+  type DomainEventPayload,
+  type Entry,
+  type ExpenseEntry,
+  type ProjectedExpenseEntry,
+  type ProjectedSettlementEntry,
+  type SettlementEntry,
 } from '../domain';
 import { useI18n } from '../i18n';
 import type { LoadedGroup, SyncOutcome } from '../sync/engine';
@@ -69,6 +75,19 @@ export function GroupScreen({
     | { readonly mode: 'create' }
     | { readonly mode: 'edit'; readonly entry: ProjectedExpenseEntry }
   >({ mode: 'closed' });
+
+  const [settlementSheet, setSettlementSheet] = useState<
+    | { readonly mode: 'closed' }
+    | { readonly mode: 'create' }
+    | { readonly mode: 'prefill'; readonly prefill: SettlementPrefill }
+    | { readonly mode: 'edit'; readonly entry: ProjectedSettlementEntry }
+  >({ mode: 'closed' });
+
+  const [undoToast, setUndoToast] = useState<{
+    readonly id: number;
+    readonly entry: Entry;
+  } | null>(null);
+  const undoToastSeqRef = useRef(0);
 
   const mountedRef = useRef(true);
   const syncRunRef = useRef(0);
@@ -232,16 +251,52 @@ export function GroupScreen({
     [mutateWithEvent],
   );
 
+  const showUndoForDeletedEntry = useCallback((entry: Entry) => {
+    undoToastSeqRef.current += 1;
+    setUndoToast({ id: undoToastSeqRef.current, entry });
+  }, []);
+
   const handleDeleteExpense = useCallback(
     async (entry: ProjectedExpenseEntry): Promise<void> => {
       await mutateWithEvent({
         type: 'entry.delete',
         data: { entryId: entry.entryId },
       });
-      // Undo snackbar integration follows in Teilpaket B2 using `entry` as snapshot.
+      showUndoForDeletedEntry(entry);
+    },
+    [mutateWithEvent, showUndoForDeletedEntry],
+  );
+
+  const handleSaveSettlement = useCallback(
+    async (entry: SettlementEntry): Promise<void> => {
+      await mutateWithEvent({
+        type: 'entry.upsert',
+        data: entry,
+      });
     },
     [mutateWithEvent],
   );
+
+  const handleDeleteSettlement = useCallback(
+    async (entry: ProjectedSettlementEntry): Promise<void> => {
+      await mutateWithEvent({
+        type: 'entry.delete',
+        data: { entryId: entry.entryId },
+      });
+      showUndoForDeletedEntry(entry);
+    },
+    [mutateWithEvent, showUndoForDeletedEntry],
+  );
+
+  const handleUndoDelete = useCallback(async (): Promise<void> => {
+    if (!undoToast) {
+      return;
+    }
+    const { id, entry } = undoToast;
+    const undoEvent = createUndoEntryUpsert(entry, new Date().toISOString());
+    await mutateWithEvent(undoEvent);
+    setUndoToast((current) => (current?.id === id ? null : current));
+  }, [mutateWithEvent, undoToast]);
 
   const { group, state, pendingCount } = loaded;
   const isExpired = group.status === 'expired';
@@ -263,6 +318,23 @@ export function GroupScreen({
     );
     return latest ?? expenseSheet.entry;
   }, [expenseSheet, state.entries]);
+
+  const activeSettlementEntry = useMemo((): ProjectedSettlementEntry | null => {
+    if (settlementSheet.mode !== 'edit') {
+      return null;
+    }
+    const latest = state.entries.find(
+      (item): item is ProjectedSettlementEntry =>
+        item.kind === 'settlement' && item.entryId === settlementSheet.entry.entryId,
+    );
+    return latest ?? settlementSheet.entry;
+  }, [settlementSheet, state.entries]);
+
+  useEffect(() => {
+    if (isExpired) {
+      setUndoToast(null);
+    }
+  }, [isExpired]);
 
   const headerStatus = resolveGroupHeaderStatus({
     groupStatus: group.status,
@@ -375,37 +447,39 @@ export function GroupScreen({
     const toName = formatParticipantName(entry.toParticipantId);
 
     return (
-      <li
-        key={entry.entryId}
-        class="rounded-2xl border border-zinc-200/80 bg-zinc-50/90 px-4 py-3 text-start dark:border-zinc-800/80 dark:bg-zinc-950/50"
-      >
-        <div class="flex items-start justify-between gap-3">
-          <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
-              <ArrowForwardIcon class="size-3.5 shrink-0" />
-              <span>{t('group.settlementBadge')}</span>
+      <li key={entry.entryId}>
+        <button
+          type="button"
+          onClick={() => setSettlementSheet({ mode: 'edit', entry })}
+          class="min-h-11 w-full rounded-2xl border border-zinc-200/80 bg-zinc-50/90 px-4 py-3 text-start transition-colors hover:border-zinc-300 hover:bg-zinc-100/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:border-zinc-800/80 dark:bg-zinc-950/50 dark:hover:border-zinc-700 dark:hover:bg-zinc-900/70"
+        >
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                <ArrowForwardIcon class="size-3.5 shrink-0" />
+                <span>{t('group.settlementBadge')}</span>
+              </div>
+              <p class="mt-0.5 truncate text-sm font-medium text-zinc-800 dark:text-zinc-200">
+                {t('group.transferPays', { from: fromName, to: toName })}
+              </p>
+              {entry.note ? (
+                <p class="mt-0.5 truncate text-xs text-zinc-500 dark:text-zinc-400">{entry.note}</p>
+              ) : null}
             </div>
-            <p class="mt-0.5 truncate text-sm font-medium text-zinc-800 dark:text-zinc-200">
-              {t('group.transferPays', { from: fromName, to: toName })}
-            </p>
-            {entry.note ? (
-              <p class="mt-0.5 truncate text-xs text-zinc-500 dark:text-zinc-400">{entry.note}</p>
-            ) : null}
-          </div>
 
-          <div class="shrink-0 text-end">
-            <p class="text-sm font-medium text-zinc-700 tabular-nums dark:text-zinc-300">
-              {formatGroupMoney(entry.amount, state.currencyCode, state.minorUnitDigits, locale)}
-            </p>
-            <p class="mt-0.5 text-xs text-zinc-500 tabular-nums dark:text-zinc-400">
-              {formatEntryDate(entry.date, locale)}
-            </p>
+            <div class="shrink-0 text-end">
+              <p class="text-sm font-medium text-zinc-700 tabular-nums dark:text-zinc-300">
+                {formatGroupMoney(entry.amount, state.currencyCode, state.minorUnitDigits, locale)}
+              </p>
+              <p class="mt-0.5 text-xs text-zinc-500 tabular-nums dark:text-zinc-400">
+                {formatEntryDate(entry.date, locale)}
+              </p>
+            </div>
           </div>
-        </div>
+        </button>
       </li>
     );
   };
-
   const handleTabKeyDown = (event: KeyboardEvent) => {
     if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
       event.preventDefault();
@@ -649,11 +723,12 @@ export function GroupScreen({
                           </div>
 
                           {!isExpired ? (
-                            /* Non-functional placeholder for Teilpaket B (Settlement sheet) */
                             <button
                               type="button"
-                              disabled
-                              class="min-h-11 shrink-0 rounded-xl border border-emerald-600/40 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 opacity-50 dark:border-emerald-500/40 dark:bg-emerald-950/40 dark:text-emerald-300"
+                              onClick={() =>
+                                setSettlementSheet({ mode: 'prefill', prefill: transfer })
+                              }
+                              class="min-h-11 shrink-0 rounded-xl border border-emerald-600/40 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:border-emerald-500/40 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-950/70"
                             >
                               {t('group.settleButton')}
                             </button>
@@ -665,11 +740,10 @@ export function GroupScreen({
                 )}
 
                 {!isExpired ? (
-                  /* Non-functional placeholder for Teilpaket B (Custom settlement sheet) */
                   <button
                     type="button"
-                    disabled
-                    class="min-h-11 w-full rounded-xl border border-zinc-300 bg-zinc-50 px-4 py-2.5 text-sm font-medium text-zinc-900 opacity-50 dark:border-zinc-700 dark:bg-zinc-800/50 dark:text-zinc-100"
+                    onClick={() => setSettlementSheet({ mode: 'create' })}
+                    class="min-h-11 w-full rounded-xl border border-zinc-300 bg-zinc-50 px-4 py-2.5 text-sm font-medium text-zinc-900 transition-colors hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:border-zinc-700 dark:bg-zinc-800/50 dark:text-zinc-100 dark:hover:bg-zinc-800"
                   >
                     {t('group.recordCustomSettlementButton')}
                   </button>
@@ -774,6 +848,33 @@ export function GroupScreen({
         entry={activeExpenseEntry}
         onSave={handleSaveExpense}
         onDelete={handleDeleteExpense}
+      />
+
+      <SettlementSheet
+        open={settlementSheet.mode !== 'closed' && !showIdentityModal}
+        onClose={() => setSettlementSheet({ mode: 'closed' })}
+        state={state}
+        selfParticipantId={group.selfParticipantId}
+        isExpired={isExpired}
+        entry={activeSettlementEntry}
+        prefill={settlementSheet.mode === 'prefill' ? settlementSheet.prefill : null}
+        onSave={handleSaveSettlement}
+        onDelete={handleDeleteSettlement}
+      />
+
+      <UndoSnackbar
+        open={undoToast !== null && !showIdentityModal && !isExpired}
+        toastId={undoToast?.id ?? 0}
+        message={
+          undoToast?.entry.kind === 'settlement'
+            ? t('undo.settlementDeleted')
+            : t('undo.expenseDeleted')
+        }
+        undoLabel={t('undo.actionButton')}
+        dismissAriaLabel={t('undo.dismissAriaLabel')}
+        hasFab={activeTab === 'expenses' && !isExpired}
+        onUndo={handleUndoDelete}
+        onDismiss={() => setUndoToast(null)}
       />
     </>
   );

@@ -293,4 +293,35 @@ export const de: Messages = {
   'expense.errorExactNoPositive': 'Mindestens 1 Teilnehmer muss einen Betrag größer als 0 haben.',
   'expense.errorSharesInvalid': 'Gib ganze Zahlen (0 oder größer) für die Anteile ein.',
   'expense.errorSharesNoPositive': 'Mindestens 1 Teilnehmer muss mindestens 1 Anteil haben.',
+
+  'settlement.createTitle': 'Ausgleichszahlung erfassen',
+  'settlement.editTitle': 'Ausgleichszahlung bearbeiten',
+  'settlement.viewTitle': 'Ausgleichszahlung',
+  'settlement.readOnlyExpiredBanner':
+    'Diese Gruppe ist abgelaufen und schreibgeschützt. Ausgleichszahlungen können nicht mehr bearbeitet oder gelöscht werden.',
+  'settlement.amountLabel': 'Betrag',
+  'settlement.fromLabel': 'Von',
+  'settlement.toLabel': 'An',
+  'settlement.swapAriaLabel': 'Absender und Empfänger tauschen',
+  'settlement.dateLabel': 'Datum',
+  'settlement.noteLabel': 'Notiz (optional)',
+  'settlement.notePlaceholder': 'z. B. Überweisung, bar',
+  'settlement.noteCounter': '{{count}} / {{max}}',
+  'settlement.errorFromRequired': 'Bitte wähle aus, wer gezahlt hat.',
+  'settlement.errorToRequired': 'Bitte wähle aus, wer die Zahlung erhalten hat.',
+  'settlement.errorSameParticipant': 'Absender und Empfänger müssen unterschiedlich sein.',
+  'settlement.errorDateInvalid': 'Bitte gib ein gültiges Datum ein.',
+  'settlement.errorNoteTooLong': 'Die Notiz darf höchstens {{max}} Zeichen lang sein.',
+  'settlement.savingButton': 'Wird gespeichert…',
+  'settlement.deletingButton': 'Wird gelöscht…',
+  'settlement.deleteAriaLabel': 'Ausgleichszahlung löschen',
+  'settlement.saveError':
+    'Die Ausgleichszahlung konnte lokal nicht gespeichert werden. Bitte versuche es erneut.',
+  'settlement.deleteError':
+    'Die Ausgleichszahlung konnte lokal nicht gelöscht werden. Bitte versuche es erneut.',
+
+  'undo.expenseDeleted': 'Ausgabe gelöscht',
+  'undo.settlementDeleted': 'Ausgleichszahlung gelöscht',
+  'undo.actionButton': 'Rückgängig',
+  'undo.dismissAriaLabel': 'Hinweis schließen',
 };
