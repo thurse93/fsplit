@@ -17,7 +17,7 @@ TEST_IGNORE="**/*_test.go,**/*.test.ts,**/*.test.tsx,**/*.spec.ts"
 # Active UI focus files for the current work package (update per task in docs/roadmap.md,
 # or override temporarily via UI_FOCUS_INCLUDE="..." ./scripts/snapshot.sh web_ui_focus).
 # Current package: Phase 4 – Gruppenansicht Teilpaket B1 (ExpenseSheet & GroupScreen integration)
-UI_FOCUS_INCLUDE="${UI_FOCUS_INCLUDE:-web/src/screens/GroupScreen.tsx,web/src/screens/groupViewModel.tsx}"
+UI_FOCUS_INCLUDE="${UI_FOCUS_INCLUDE:-web/src/screens/GroupScreen.tsx,web/src/screens/groupViewModel.tsx,web/src/components/expenseValidation.ts,web/src/components/ExpenseSheet.tsx}"
 
 # Default profiles generated when no arguments are passed.
 DEFAULT_PROFILES=(meta specs spec_ui backend web_core web_core_api web_ui_shared web_ui_focus)

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'preact/hooks';
 import { AppShell } from '../components/AppShell';
+import { ExpenseSheet } from '../components/ExpenseSheet';
 import { GroupSettingsSheet } from '../components/GroupSettingsSheet';
 import {
   AlertTriangleIcon,
@@ -14,6 +15,7 @@ import { IdentityModal } from '../components/IdentityModal';
 import { useAppServices } from '../context/appContext';
 import type {
   DomainEventPayload,
+  ExpenseEntry,
   ProjectedExpenseEntry,
   ProjectedSettlementEntry,
 } from '../domain';
@@ -61,6 +63,12 @@ export function GroupScreen({
   const [syncing, setSyncing] = useState(false);
   const [lastOutcome, setLastOutcome] = useState<SyncOutcome | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const [expenseSheet, setExpenseSheet] = useState<
+    | { readonly mode: 'closed' }
+    | { readonly mode: 'create' }
+    | { readonly mode: 'edit'; readonly entry: ProjectedExpenseEntry }
+  >({ mode: 'closed' });
 
   const mountedRef = useRef(true);
   const syncRunRef = useRef(0);
@@ -214,6 +222,27 @@ export function GroupScreen({
     onBackToOverview();
   }, [groupId, onBackToOverview, storage]);
 
+  const handleSaveExpense = useCallback(
+    async (entry: ExpenseEntry): Promise<void> => {
+      await mutateWithEvent({
+        type: 'entry.upsert',
+        data: entry,
+      });
+    },
+    [mutateWithEvent],
+  );
+
+  const handleDeleteExpense = useCallback(
+    async (entry: ProjectedExpenseEntry): Promise<void> => {
+      await mutateWithEvent({
+        type: 'entry.delete',
+        data: { entryId: entry.entryId },
+      });
+      // Undo snackbar integration follows in Teilpaket B2 using `entry` as snapshot.
+    },
+    [mutateWithEvent],
+  );
+
   const { group, state, pendingCount } = loaded;
   const isExpired = group.status === 'expired';
   const displayName = state.name || group.cachedName || t('home.unnamedGroup');
@@ -223,6 +252,17 @@ export function GroupScreen({
     () => new Set(state.activeParticipants.map((p) => p.participantId)),
     [state.activeParticipants],
   );
+
+  const activeExpenseEntry = useMemo((): ProjectedExpenseEntry | null => {
+    if (expenseSheet.mode !== 'edit') {
+      return null;
+    }
+    const latest = state.entries.find(
+      (item): item is ProjectedExpenseEntry =>
+        item.kind === 'expense' && item.entryId === expenseSheet.entry.entryId,
+    );
+    return latest ?? expenseSheet.entry;
+  }, [expenseSheet, state.entries]);
 
   const headerStatus = resolveGroupHeaderStatus({
     groupStatus: group.status,
@@ -299,30 +339,33 @@ export function GroupScreen({
             : t('group.splitUnequal');
 
     return (
-      <li
-        key={entry.entryId}
-        class="rounded-2xl border border-zinc-200 bg-white px-4 py-3 text-start dark:border-zinc-800 dark:bg-zinc-900"
-      >
-        <div class="flex items-start justify-between gap-3">
-          <div class="min-w-0 flex-1">
-            <p class="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-50">
-              {entry.description}
-            </p>
-            <p class="mt-0.5 truncate text-xs text-zinc-600 dark:text-zinc-400">
-              {paidByText}
-              {splitHintText ? ` · ${splitHintText}` : ''}
-            </p>
-          </div>
+      <li key={entry.entryId}>
+        <button
+          type="button"
+          onClick={() => setExpenseSheet({ mode: 'edit', entry })}
+          class="min-h-11 w-full rounded-2xl border border-zinc-200 bg-white px-4 py-3 text-start transition-colors hover:border-zinc-300 hover:bg-zinc-50/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700 dark:hover:bg-zinc-800/60"
+        >
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-50">
+                {entry.description}
+              </p>
+              <p class="mt-0.5 truncate text-xs text-zinc-600 dark:text-zinc-400">
+                {paidByText}
+                {splitHintText ? ` · ${splitHintText}` : ''}
+              </p>
+            </div>
 
-          <div class="shrink-0 text-end">
-            <p class="text-sm font-semibold text-zinc-900 tabular-nums dark:text-zinc-50">
-              {formatGroupMoney(entry.amount, state.currencyCode, state.minorUnitDigits, locale)}
-            </p>
-            <p class="mt-0.5 text-xs text-zinc-500 tabular-nums dark:text-zinc-400">
-              {formatEntryDate(entry.date, locale)}
-            </p>
+            <div class="shrink-0 text-end">
+              <p class="text-sm font-semibold text-zinc-900 tabular-nums dark:text-zinc-50">
+                {formatGroupMoney(entry.amount, state.currencyCode, state.minorUnitDigits, locale)}
+              </p>
+              <p class="mt-0.5 text-xs text-zinc-500 tabular-nums dark:text-zinc-400">
+                {formatEntryDate(entry.date, locale)}
+              </p>
+            </div>
           </div>
-        </div>
+        </button>
       </li>
     );
   };
@@ -432,12 +475,11 @@ export function GroupScreen({
         }
         fab={
           activeTab === 'expenses' && !isExpired ? (
-            /* Non-functional placeholder for Teilpaket B (Add expense sheet) */
             <button
               type="button"
-              disabled
+              onClick={() => setExpenseSheet({ mode: 'create' })}
               aria-label={t('group.addExpenseFab')}
-              class="inline-flex min-h-14 min-w-14 items-center justify-center rounded-2xl bg-emerald-600 text-white opacity-50 shadow-lg dark:bg-emerald-500 dark:text-zinc-950"
+              class="inline-flex min-h-14 min-w-14 items-center justify-center rounded-2xl bg-emerald-600 text-white shadow-lg transition-colors hover:bg-emerald-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 active:scale-95 dark:bg-emerald-500 dark:text-zinc-950 dark:hover:bg-emerald-400"
             >
               <PlusIcon class="size-6" />
             </button>
@@ -721,6 +763,17 @@ export function GroupScreen({
         onDeleteParticipant={handleDeleteParticipant}
         onSetSelfParticipant={handleSelectSelfParticipant}
         onRemoveGroup={handleRemoveGroup}
+      />
+
+      <ExpenseSheet
+        open={expenseSheet.mode !== 'closed' && !showIdentityModal}
+        onClose={() => setExpenseSheet({ mode: 'closed' })}
+        state={state}
+        selfParticipantId={group.selfParticipantId}
+        isExpired={isExpired}
+        entry={activeExpenseEntry}
+        onSave={handleSaveExpense}
+        onDelete={handleDeleteExpense}
       />
     </>
   );
