@@ -4,7 +4,7 @@
 
 * **Aktuelle Phase:** Phase 4 – PWA-Oberfläche & Integration
 * **Aktive Notebook-Quellen:** `snapshots/meta.md` + `snapshots/spec_ui.md` + `snapshots/web_core_api.md` + `snapshots/web_ui_shared.md` + `snapshots/web_ui_focus.md`
-* Teilen-Dialog (inkl. QR-Code & Transparenz bei noch nicht synchronisierter Gruppe) sowie sicher geparstes, wegklickbares Announcement-Banner
+* **Exakter nächster Schritt:** PWA-Offline-Härtung (Service Worker, stille Updates, Flugmodus- & iOS-Homescreen-Tests)
 
 ---
 
@@ -34,7 +34,7 @@
 * [x] Gruppenansicht (Teilpaket A): „Wer bist du?“-Modal, Tabs (Ausgaben & Salden), Gesamtausgaben & Gruppen-Einstellungen/Teilnehmerverwaltung
 * [x] Gruppenansicht (Teilpaket B1): Ausgaben-Sheet (Erfassen, Bearbeiten, Read-Only, Löschen inkl. Split-Modi `equal`/`exact`/`shares` & Betragsvalidierung) + Integration in `GroupScreen`
 * [x] Gruppenansicht (Teilpaket B2): Ausgleichszahlungs-Sheet (frei & vorausgefüllt aus Salden-Tab, Bearbeiten, Read-Only, Löschen) sowie Undo-Snackbar für beide Sheets
-* [ ] Teilen-Dialog (inkl. QR-Code & Transparenz bei noch nicht synchronisierter Gruppe) sowie sicher geparstes, wegklickbares Announcement-Banner
+* [x] Teilen-Dialog (inkl. QR-Code & Transparenz bei noch nicht synchronisierter Gruppe) sowie sicher geparstes, wegklickbares Announcement-Banner
 * [ ] PWA-Offline-Härtung (Service Worker, stille Updates, Flugmodus- & iOS-Homescreen-Tests)
 
 ### Phase 5: Betrieb & Release v1

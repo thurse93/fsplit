@@ -1,3 +1,4 @@
+import type { ComponentChildren } from 'preact';
 import { useCallback, useEffect, useState } from 'preact/hooks';
 import { AppSettingsSheet } from '../components/AppSettingsSheet';
 import { AppShell } from '../components/AppShell';
@@ -17,6 +18,7 @@ import type { CreatedLocalGroup } from '../sync/engine';
 import { resolveHomeGroupStatus } from './homeGroupStatus';
 
 export interface HomeScreenProps {
+  readonly banner?: ComponentChildren;
   readonly onOpenGroup: (secret: string) => void;
 }
 
@@ -24,7 +26,7 @@ export interface HomeScreenProps {
  * Overview screen ("Your groups") listing locally stored groups sorted by lastOpenedAt
  * descending, with offline-capable group creation and device transfer access.
  */
-export function HomeScreen({ onOpenGroup }: HomeScreenProps) {
+export function HomeScreen({ banner, onOpenGroup }: HomeScreenProps) {
   const { storage, engine } = useAppServices();
   const { t } = useI18n();
 
@@ -108,6 +110,7 @@ export function HomeScreen({ onOpenGroup }: HomeScreenProps) {
   return (
     <>
       <AppShell
+        banner={banner}
         headerTitle={<h1>{t('app.name')}</h1>}
         headerEnd={
           <button

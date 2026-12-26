@@ -1,7 +1,10 @@
+import type { ComponentChildren } from 'preact';
 import { useCallback, useEffect, useState } from 'preact/hooks';
+import { AnnouncementBanner } from './components/AnnouncementBanner';
 import { AppShell } from './components/AppShell';
 import { AlertCircleIcon } from './components/Icons';
 import { AppProvider, useAppServices } from './context/appContext';
+import { useAnnouncement } from './hooks/useAnnouncement';
 import { useI18n } from './i18n';
 import { useHashRoute } from './router/hashRouter';
 import { GroupScreen } from './screens/GroupScreen';
@@ -20,10 +23,11 @@ type GroupOpenState =
 
 interface GroupRouteViewProps {
   readonly secret: string;
+  readonly banner?: ComponentChildren;
   readonly onBackToOverview: () => void;
 }
 
-function GroupRouteView({ secret, onBackToOverview }: GroupRouteViewProps) {
+function GroupRouteView({ secret, banner, onBackToOverview }: GroupRouteViewProps) {
   const { engine } = useAppServices();
   const [attempt, setAttempt] = useState(0);
   const [openState, setOpenState] = useState<GroupOpenState>({ status: 'loading' });
@@ -105,6 +109,7 @@ function GroupRouteView({ secret, onBackToOverview }: GroupRouteViewProps) {
       groupId={openState.loaded.group.groupId}
       initialLoaded={openState.loaded}
       initialSyncNeeded={openState.initialSyncNeeded}
+      banner={banner}
       onBackToOverview={onBackToOverview}
     />
   );
@@ -147,12 +152,23 @@ function BootErrorScreen() {
 
 function RoutedApp() {
   const { route, goHome, goToGroup } = useHashRoute();
+  const { announcement, dismissAnnouncement } = useAnnouncement();
+
+  const announcementBanner = announcement ? (
+    <AnnouncementBanner announcement={announcement} onDismiss={dismissAnnouncement} />
+  ) : undefined;
 
   switch (route.view) {
     case 'home':
-      return <HomeScreen onOpenGroup={goToGroup} />;
+      return <HomeScreen banner={announcementBanner} onOpenGroup={goToGroup} />;
     case 'group':
-      return <GroupRouteView secret={route.secret} onBackToOverview={goHome} />;
+      return (
+        <GroupRouteView
+          secret={route.secret}
+          banner={announcementBanner}
+          onBackToOverview={goHome}
+        />
+      );
     case 'link_error':
       return (
         <LinkStatusScreen

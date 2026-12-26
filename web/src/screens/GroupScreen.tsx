@@ -1,3 +1,4 @@
+import type { ComponentChildren } from 'preact';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'preact/hooks';
 import { AppShell } from '../components/AppShell';
 import { ExpenseSheet } from '../components/ExpenseSheet';
@@ -15,6 +16,7 @@ import { IdentityModal } from '../components/IdentityModal';
 import { useAppServices } from '../context/appContext';
 import { SettlementSheet } from '../components/SettlementSheet';
 import type { SettlementPrefill } from '../components/settlementValidation';
+import { ShareGroupSheet } from '../components/ShareGroupSheet';
 import { UndoSnackbar } from '../components/UndoSnackbar';
 import {
   createUndoEntryUpsert,
@@ -41,6 +43,7 @@ export interface GroupScreenProps {
   readonly groupId: string;
   readonly initialLoaded: LoadedGroup;
   readonly initialSyncNeeded: boolean;
+  readonly banner?: ComponentChildren;
   readonly onBackToOverview: () => void;
 }
 
@@ -54,6 +57,7 @@ export function GroupScreen({
   groupId,
   initialLoaded,
   initialSyncNeeded,
+  banner,
   onBackToOverview,
 }: GroupScreenProps) {
   const { storage, engine } = useAppServices();
@@ -69,6 +73,7 @@ export function GroupScreen({
   const [syncing, setSyncing] = useState(false);
   const [lastOutcome, setLastOutcome] = useState<SyncOutcome | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
 
   const [expenseSheet, setExpenseSheet] = useState<
     | { readonly mode: 'closed' }
@@ -490,6 +495,7 @@ export function GroupScreen({
   return (
     <>
       <AppShell
+        banner={banner}
         headerStart={
           <button
             type="button"
@@ -527,12 +533,12 @@ export function GroupScreen({
         }
         headerEnd={
           <>
-            {/* Non-functional placeholder for upcoming Share dialog */}
+            {}
             <button
               type="button"
-              disabled
+              onClick={() => setShareOpen(true)}
               aria-label={t('group.shareAriaLabel')}
-              class="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl text-zinc-700 opacity-45 dark:text-zinc-300"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl text-zinc-700 transition-colors hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:text-zinc-300 dark:hover:bg-zinc-800"
             >
               <ShareIcon />
             </button>
@@ -541,7 +547,7 @@ export function GroupScreen({
               type="button"
               onClick={() => setSettingsOpen(true)}
               aria-label={t('group.settingsAriaLabel')}
-              class="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl text-zinc-700 transition-colors hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:text-zinc-300 dark:hover:bg-zinc-800"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl text-zinc-700 transition-colors hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:text-zinc-300 dark:hover:bg-zinc-800"
             >
               <SettingsIcon />
             </button>
@@ -652,11 +658,11 @@ export function GroupScreen({
                     </p>
                   ) : null}
 
-                  {/* Non-functional placeholder for upcoming Share dialog */}
+                  {}
                   <button
                     type="button"
-                    disabled
-                    class="mt-4 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-sm font-medium text-zinc-900 opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                    onClick={() => setShareOpen(true)}
+                    className="mt-4 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-sm font-medium text-zinc-900 transition-colors hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
                   >
                     <ShareIcon class="size-4" />
                     <span>{t('group.expensesEmptyShareButton')}</span>
@@ -837,6 +843,17 @@ export function GroupScreen({
         onDeleteParticipant={handleDeleteParticipant}
         onSetSelfParticipant={handleSelectSelfParticipant}
         onRemoveGroup={handleRemoveGroup}
+      />
+
+      <ShareGroupSheet
+        open={shareOpen && !showIdentityModal}
+        onClose={() => setShareOpen(false)}
+        group={group}
+        groupName={displayName}
+        pendingCount={pendingCount}
+        syncing={syncing}
+        lastSyncOutcome={lastOutcome}
+        onSyncNow={syncAndReload}
       />
 
       <ExpenseSheet

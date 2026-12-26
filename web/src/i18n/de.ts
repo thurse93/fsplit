@@ -324,4 +324,37 @@ export const de: Messages = {
   'undo.settlementDeleted': 'Ausgleichszahlung gelöscht',
   'undo.actionButton': 'Rückgängig',
   'undo.dismissAriaLabel': 'Hinweis schließen',
+
+  'announcement.regionAriaLabel': 'Hinweis',
+  'announcement.dismissAriaLabel': 'Hinweis ausblenden',
+
+  'share.title': 'Gruppe teilen',
+  'share.localPendingTitle': 'Noch nicht synchronisiert',
+  'share.localPendingBody':
+    'Diese Gruppe ist noch nicht synchronisiert. Andere sehen „Gruppe nicht gefunden“, bis dein Gerät einmal online war.',
+  'share.syncNowButton': 'Jetzt synchronisieren',
+  'share.syncingButton': 'Synchronisiere…',
+  'share.syncFailedOffline':
+    'Server derzeit nicht erreichbar. Versuche es erneut, sobald du wieder online bist.',
+  'share.syncFailedConflict':
+    'Diese Gruppe konnte wegen eines Konflikts auf dem Server nicht hochgeladen werden.',
+  'share.syncSuccessNotice': 'Gruppe synchronisiert. Der Link ist jetzt für andere erreichbar.',
+  'share.activePendingSingle':
+    '1 neue Änderung ist noch nicht synchronisiert. Andere sehen den aktuellen Stand, sobald du wieder online bist.',
+  'share.activePendingMany':
+    '{{count}} neue Änderungen sind noch nicht synchronisiert. Andere sehen den aktuellen Stand, sobald du wieder online bist.',
+  'share.expiredTitle': 'Link abgelaufen',
+  'share.expiredBody':
+    'Diese Gruppe existiert auf dem Server nicht mehr. Über diesen Link können andere die Gruppe nicht mehr öffnen.',
+  'share.qrCodeAriaLabel': 'QR-Code für Gruppe {{name}}',
+  'share.qrCodeHint': 'Mit einer Smartphone-Kamera scannen, um diese Gruppe zu öffnen.',
+  'share.copyLinkButton': 'Link kopieren',
+  'share.copiedButton': 'Kopiert',
+  'share.copyFailedHint':
+    'Zugriff auf die Zwischenablage fehlgeschlagen. Kopiere den Link unten manuell.',
+  'share.systemShareButton': 'Teilen…',
+  'share.systemShareFailedHint':
+    'System-Teilen konnte nicht geöffnet werden. Nutze stattdessen „Link kopieren“.',
+  'share.linkFieldLabel': 'Gruppenlink',
+  'share.trustNotice': 'Jeder mit diesem Link kann die Gruppe sehen und bearbeiten.',
 };

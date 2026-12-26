@@ -311,6 +311,36 @@ export const en = {
   'undo.settlementDeleted': 'Settlement deleted',
   'undo.actionButton': 'Undo',
   'undo.dismissAriaLabel': 'Dismiss notification',
+
+  'announcement.regionAriaLabel': 'Announcement',
+  'announcement.dismissAriaLabel': 'Dismiss announcement',
+
+  'share.title': 'Share group',
+  'share.localPendingTitle': 'Not synced yet',
+  'share.localPendingBody':
+    'This group is not synced yet. Others will see “Group not found” until your device has been online once.',
+  'share.syncNowButton': 'Sync now',
+  'share.syncingButton': 'Syncing…',
+  'share.syncFailedOffline':
+    'Still unable to reach the server. Try again once you are back online.',
+  'share.syncFailedConflict': 'This group could not be uploaded due to a conflict on the server.',
+  'share.syncSuccessNotice': 'Group synchronized. The link is now active for others.',
+  'share.activePendingSingle':
+    '1 new change is not synced yet. Others will see the latest state once you are back online.',
+  'share.activePendingMany':
+    '{{count}} new changes are not synced yet. Others will see the latest state once you are back online.',
+  'share.expiredTitle': 'Link expired',
+  'share.expiredBody':
+    'This group no longer exists on the server. Sharing this link will not allow others to open the group.',
+  'share.qrCodeAriaLabel': 'QR code for group {{name}}',
+  'share.qrCodeHint': 'Scan with a smartphone camera to open this group.',
+  'share.copyLinkButton': 'Copy link',
+  'share.copiedButton': 'Copied',
+  'share.copyFailedHint': 'Could not access the clipboard. Copy the link below manually.',
+  'share.systemShareButton': 'Share…',
+  'share.systemShareFailedHint': 'Could not open the system share sheet. Use “Copy link” instead.',
+  'share.linkFieldLabel': 'Group link',
+  'share.trustNotice': 'Anyone with this link can view and edit this group.',
 } as const;
 
 export type MessageKey = keyof typeof en;
