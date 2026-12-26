@@ -17,7 +17,21 @@ TEST_IGNORE="**/*_test.go,**/*.test.ts,**/*.test.tsx,**/*.spec.ts"
 # Active UI focus files for the current work package (update per task in docs/roadmap.md,
 # or override temporarily via UI_FOCUS_INCLUDE="..." ./scripts/snapshot.sh web_ui_focus).
 # Current package: Phase 4 – PWA-Offline-Härtung
-UI_FOCUS_INCLUDE="${UI_FOCUS_INCLUDE:-web/src/screens/HomeScreen.tsx,web/src/screens/GroupScreen.tsx,web/src/screens/LinkStatusScreen.tsx}"
+UI_FOCUS_INCLUDE="\
+web/package.json,\
+web/index.html,\
+web/vite.config.ts,\
+web/public/**,\
+web/src/main.tsx,\
+web/src/App.tsx,\
+web/src/context/appContext.tsx,\
+web/src/hooks/useAnnouncement.ts,\
+web/src/hooks/announcementController.ts,\
+web/src/screens/HomeScreen.tsx,\
+web/src/screens/GroupScreen.tsx,\
+web/playwright.config.*,\
+web/e2e/**,\
+e2e/**"
 
 # Default profiles generated when no arguments are passed.
 DEFAULT_PROFILES=(meta specs spec_ui backend web_core web_core_api web_ui_shared web_ui_focus)

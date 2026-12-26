@@ -35,7 +35,15 @@
 * [x] Gruppenansicht (Teilpaket B1): Ausgaben-Sheet (Erfassen, Bearbeiten, Read-Only, Löschen inkl. Split-Modi `equal`/`exact`/`shares` & Betragsvalidierung) + Integration in `GroupScreen`
 * [x] Gruppenansicht (Teilpaket B2): Ausgleichszahlungs-Sheet (frei & vorausgefüllt aus Salden-Tab, Bearbeiten, Read-Only, Löschen) sowie Undo-Snackbar für beide Sheets
 * [x] Teilen-Dialog (inkl. QR-Code & Transparenz bei noch nicht synchronisierter Gruppe) sowie sicher geparstes, wegklickbares Announcement-Banner
-* [ ] PWA-Offline-Härtung (Service Worker, stille Updates, Flugmodus- & iOS-Homescreen-Tests)
+- [ ] **PWA-Härtung (plattformneutral)**
+  - **Manifest & Icons:** Web-App-Manifest (`web/vite.config.ts`) und App-Icons (`192×192`, `512×512`, `maskable`, Favicon, `apple-touch-icon`) vervollständigen – plattformneutral für Android WebAPK, Desktop und sauberes Homescreen-Icon ohne aktives iOS-Install-Banner.
+  - **Service Worker & Offline-Precaching:** Vollständiges Precaching aller statischen Assets inkl. Offline-Kaltstart auf Hash-Links (`/#v1.<secret>`), strikter Ausschluss von `/api/*` und `/healthz`, `cleanupOutdatedCaches` sowie Prüfung der Cache-Header für `sw.js` (`Cache-Control: no-cache`).
+  - **Speicher, Reconnect & stille Updates:** Stilles `navigator.storage.persist()` beim App-Start (Best-Effort), `window`-`online`-Trigger für Sync (`HomeScreen`, `GroupScreen`) und Announcement sowie stille SW-Update-Prüfung bei `visibilitychange` (ohne Banner/Reload-Dialog).
+  - **Verifikation:** Playwright-E2E-Test gegen den Produktions-Build (SW-Registrierung, Offline-Reload, lokale Bearbeitung, Sync nach Reconnect).
+
+- [ ] **Gruppenlink direkt in der App öffnen** *(Konzept vor Umsetzung)*
+  - Direkte Eingabe bzw. Einfügen eines Gruppenlinks (`https://<host>/#v1.<secret>` oder `#v1.<secret>`) innerhalb der App als pragmatischer Ausweg für fehlendes Link-Capturing in iOS-Homescreen-PWAs sowie In-App-Browser.
+  - *Offener Konzeptpunkt:* Geeignete UI-Platzierung vor der Umsetzung klären und in `docs/ui.md` festhalten.
 
 ### Phase 5: Betrieb & Release v1
 * [ ] Container-Build (einzelnes leichtgewichtiges Image) & Konfigurations-/Reverse-Proxy-Dokumentation (`README.md`)
@@ -69,3 +77,7 @@
 * [ ] Zusätzliche Datenbank-Backends (z. B. PostgreSQL über die gekapselte Speicherschnittstelle)
 * [ ] Schneller 1-Tap-Zahlerwechsel im Ausgaben-Formular (z. B. Chips/Leiste mit „Du“ vorne für bequemes Erfassen fremder Belege)
 * [ ] `selfParticipantId` in den Import-/Export mit aufnehmen
+* [ ] **Verschlüsselte Link-Vault mit Recovery-Code (Wipe-/Multi-Device-Recovery):** Optionaler, clientseitig verschlüsselter Gruppen-Index auf dem Server,
+      der sich über einen einzelnen Recovery-Code (z. B. im Passwortmanager) vollständig auf einem neuen oder geleerten Gerät rehydrieren lässt.
+      *(Passkeys/WebAuthn PRF vorerst bewusst zurückgestellt, um keine Account-/WebAuthn-Komplexität einzuführen.)*
+      Auch als Alternative für den bestehenden Import-Export??

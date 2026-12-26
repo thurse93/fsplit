@@ -160,7 +160,7 @@ Erreichbar über `⚙` im Gruppen-Header, gegliedert in drei Abschnitte:
 | Zustand / Fall | Header-Unterzeile | Verhalten & Nutzerhinweis |
 | :--- | :--- | :--- |
 | **`local_pending`** *(offline erstellt)* | `Nur lokal` bzw. `Nur lokal · X ausstehend` | Voll bedienbar. Tipp auf Unterzeile versucht `POST /api/v1/groups`. Beim Teilen greift die Offline-Warnung (5.2), beim lokalen Entfernen die Datenverlust-Warnung. |
-| **`active`** *(mind. 1× synchronisiert)* | `Synchronisiert` · `Synchronisiere…` · `Offline · X ausstehend` · `Sync fehlgeschlagen · X ausstehend` | Regulärer Sync (Öffnen, `visibilitychange`, nach Eingabe, manueller Tipp; siehe Abschnitt 6.6). Bei `404` dauerhafter Wechsel zu `expired`. |
+| **`active`** *(mind. 1× synchronisiert)* | `Synchronisiert` · `Synchronisiere…` · `Offline · X ausstehend` · `Sync fehlgeschlagen · X ausstehend` | Regulärer Sync (Öffnen, `visibilitychange`, `online`-Reconnect, nach Eingabe, manueller Tipp; siehe Abschnitt 6.6). Bei `404` dauerhafter Wechsel zu `expired`. |
 | **`expired`** *(serverseitig bereinigt)* | `Abgelaufen · Nur Lesen` | Keine weiteren Sync-Versuche. Info-Banner unter dem Header (*„Diese Gruppe ist auf dem Server abgelaufen oder nicht mehr vorhanden. Lokale Einträge bleiben dauerhaft lesbar.“*). `+`-Button und Ausgleichen-Buttons ausgeblendet; Einträge öffnen schreibgeschützt; Gruppenname/Teilnehmer gesperrt; lokales Entfernen bleibt möglich. |
 | **`not_found`** *(Erstaufruf, Server `404`)* | Eigener Screen | Erklärt die drei möglichen Ursachen (ungültiger Link, abgelaufen, Ersteller noch offline). Aktionen: **„Erneut prüfen“** und **„Zur Übersicht“**. Wird nicht als aktive Gruppe gespeichert. |
 | **Erstaufruf offline / Netzwerkfehler** | Eigener Screen | Zeigt kein „Nicht gefunden“, sondern *„Keine Verbindung – Gruppe kann derzeit nicht geladen werden.“* + **„Erneut prüfen“** und **„Zur Übersicht“**. |
@@ -184,7 +184,7 @@ Erreichbar über `⚙` im Gruppen-Header, gegliedert in drei Abschnitte:
 * **Text & Timing:** *„Ausgabe gelöscht“* bzw. *„Ausgleichszahlung gelöscht“* + Button **„Rückgängig“** + `×`. Anzeigedauer **8 Sekunden**, pausiert bei Maus-Hover oder Tastatur-Fokus.
 
 ### 5.4 Announcement-Banner
-* **Bezug:** Dynamisch von `GET /api/v1/meta` (`Cache-Control: no-store`) beim App-Start und bei `visibilitychange`. Offline, bei Fehler oder wenn `announcement === null` wird kein Banner angezeigt.
+* **Bezug:** Dynamisch von `GET /api/v1/meta` (`Cache-Control: no-store`) beim App-Start, bei `visibilitychange` und bei `online`-Reconnect. Offline, bei Fehler oder wenn `announcement === null` wird kein Banner angezeigt.
 * **Platzierung:** Kompakter Hinweisbalken ganz oben im `512 px`-Container oberhalb des Headers (auf Startseite und Gruppenansicht); scrollt normal mit dem Inhalt weg.
 * **Sicheres Rendering:** Strikter Token-Parser ohne HTML-Interpretation ausschließlich für `**fett**`, `*kursiv*` und `[Label](url)` mit Schema-Whitelist (`https://`, `http://`; `target="_blank" rel="noopener noreferrer"`). Text bricht mehrzeilig um.
 * **Ausblenden:** `×`-Button auf der `end`-Seite speichert `announcement.id` in `appState.dismissedAnnouncementId`. Ändert der Betreiber den Text (neuer Hash), erscheint das Banner automatisch wieder.
@@ -220,7 +220,9 @@ Prinzip **„Spät warnen, früh entwarnen“**:
 * **Touch-Ziele:** Mindestens `44 × 44 px` für alle interaktiven Elemente.
 * **Safe-Areas & Tastatur:** Berücksichtigung von `env(safe-area-inset-top/bottom)`. Bottom-Sheets nutzen dynamische Viewport-Höhen (`dvh`) mit fixierter Kopf-/Aktionsleiste und scrollbarem Formularbereich, sodass mobile Bildschirmtastaturen den Speichern-Button nicht verdecken.
 * **Tastatur & Screenreader:** Semantische Landmarken (`header`, `main`), Fokus-Trap und `Escape`-Schließen in allen Sheets/Dialogen (`role="dialog"`, `aria-modal="true"`), Kontrast mindestens WCAG AA.
-* **Stille PWA-Updates:** Kein Update-Banner und kein manueller Reload-Dialog; neue Versionen laden im Hintergrund und werden spätestens beim nächsten App-Start aktiv.
+* **Stille PWA-Updates:** Kein Update-Banner und kein manueller Reload-Dialog; neue Versionen werden beim App-Start sowie bei Rückkehr aus dem Hintergrund (`visibilitychange`) still geprüft, im Hintergrund geladen und spätestens beim nächsten App-Start aktiv.
+* **Plattformneutrale PWA & Speicherpersistenz:** Kein aktiver Install-Nudge und kein iOS-Install-Banner (auf iOS sind Safari- und Homescreen-Speicher getrennt und Link-Capturing fehlt; Browser-Nutzung über geteilte Chat-Links bleibt dort gleichwertig).
+    Beim App-Start fragt die App still `navigator.storage.persist()` an (Best-Effort ohne UI-Hinweis).
 
 ### 6.6 UI-Anbindung & Sync-Lifecycle
 
@@ -229,7 +231,7 @@ Da lokaler Speicher und Sync-Engine bewusst ohne globales Event- oder Subscripti
 * **Lokal-zuerst rendern (bekannte Gruppen) & Erstaufruf per Link:**
     * Lokal bereits bekannte Gruppen sowie die Gruppenliste der Startseite werden beim Öffnen zuerst aus IndexedDB gelesen (inkl. projiziertem Gruppenstand und `pendingCount`) und ohne Netzwerk-Wartezeit angezeigt.
     * Beim erstmaligen Öffnen eines lokal noch unbekannten Gruppenlinks (`#v1.<secret>`) lädt die Ansicht initial vom Server (`GET .../events?after=0`), legt die Gruppe bei Erfolg lokal ab und zeigt dann Gruppenansicht bzw. „Wer bist du?“-Dialog (bei `404` oder Offline-Fehler stattdessen den Link-Status-Screen).
-* **Zentraler Sync-und-Reload-Pfad je aktiver Ansicht:** Jeder Sync-Trigger einer aktiven Ansicht (initiales Öffnen, `visibilitychange` bei Rückkehr in den Vordergrund, eigene Schreibaktion, manueller Refresh im Header oder „Jetzt synchronisieren“ im Teilen-Dialog) läuft über denselben Sync-Handler der Ansicht:
+* **Zentraler Sync-und-Reload-Pfad je aktiver Ansicht:** Jeder Sync-Trigger einer aktiven Ansicht (initiales Öffnen, `visibilitychange` bei Rückkehr in den Vordergrund, `online`-Event bei wiederhergestellter Netzwerkverbindung, eigene Schreibaktion, manueller Refresh im Header oder „Jetzt synchronisieren“ im Teilen-Dialog) läuft über denselben Sync-Handler der Ansicht:
     1. Bei `status === 'expired'` werden keine Netzwerkzugriffe mehr gestartet.
     2. Nach Abschluss des Syncs liest die aktive Ansicht den aktualisierten Zustand lokal aus IndexedDB neu ein (inkl. eventuellem Übergang auf `active` oder `expired`, sodass auch ein geöffnetes Teilen-Sheet unmittelbar den aktuellen Status widerspiegelt).
     3. Bei Netzwerkfehlern oder Offline-Zustand bleibt der lokale Stand sichtbar; Statuszeile und `pendingCount` spiegeln die ausstehenden Änderungen wider.
