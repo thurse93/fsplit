@@ -6,7 +6,7 @@ REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
 OUT_DIR="snapshots"
-WARN_KB=150
+WARN_KB=100
 
 # Base exclusions applied to every snapshot (in addition to .gitignore and Repomix defaults).
 BASE_IGNORE="${OUT_DIR}/**,repo_snapshot.md,**/package-lock.json,**/pnpm-lock.yaml,**/yarn.lock,go.sum,*.db,*.sqlite,*.sqlite3,**/dist/**,build/**,coverage/**,.env,.env.*"
@@ -14,40 +14,54 @@ BASE_IGNORE="${OUT_DIR}/**,repo_snapshot.md,**/package-lock.json,**/pnpm-lock.ya
 # Test files are excluded from standard code snapshots to keep context focused.
 TEST_IGNORE="**/*_test.go,**/*.test.ts,**/*.test.tsx,**/*.spec.ts"
 
+# Active UI focus files for the current work package (update per task in docs/roadmap.md,
+# or override temporarily via UI_FOCUS_INCLUDE="..." ./scripts/snapshot.sh web_ui_focus).
+# Current package: Phase 4 – Gruppenansicht Teilpaket B1 (ExpenseSheet & GroupScreen integration)
+UI_FOCUS_INCLUDE="${UI_FOCUS_INCLUDE:-web/src/screens/GroupScreen.tsx,web/src/screens/groupViewModel.tsx}"
+
 # Default profiles generated when no arguments are passed.
-DEFAULT_PROFILES=(meta specs backend web_core web_core_api web_ui)
+DEFAULT_PROFILES=(meta specs spec_ui backend web_core web_core_api web_ui_shared web_ui_focus)
 
 usage() {
   cat <<'EOF'
 Verwendung: ./scripts/snapshot.sh [profil ...]
 
 Profile:
-  all           Standard-Snapshots erzeugen (meta, specs, backend, web_core, web_core_api, web_ui)
-  meta          Arbeitsweise, Roadmap, Makefile, Repo-/Build-/Lint-Configs + Datei-Index
-  specs         Fach-Spezifikationen (architecture.md, protocol.md, ui.md)
-  backend       Go-Backend (cmd/, internal/, web/embed.go) ohne Tests
-  web_core      Frontend-Kernlogik (crypto/, domain/, storage/, sync/) im Volltext ohne Tests
-  web_core_api  Frontend-Kernlogik komprimiert via --compress (nur Signaturen & Typen)
-  web_ui        Frontend-UI (web/index.html, web/src/ inkl. de.ts, ohne Kernlogik, Tests & currencies.ts)
-  e2e           Playwright-E2E-Tests & Konfiguration (nur bei Bedarf)
+  all            Standard-Snapshots erzeugen (meta, specs, spec_ui, backend, web_core, web_core_api, web_ui_shared, web_ui_focus)
+  meta           Arbeitsweise, Roadmap, Makefile, Repo-/Build-/Lint-Configs + Datei-Index
+  specs          Alle Fach-Spezifikationen (architecture.md, protocol.md, ui.md)
+  spec_ui        Nur UI-Spezifikation (docs/ui.md) – schlank für Phase 4
+  backend        Go-Backend (cmd/, internal/, web/embed.go) ohne Tests
+  web_core       Frontend-Kernlogik (crypto/, domain/, storage/, sync/) im Volltext ohne Tests
+  web_core_api   Frontend-Kernlogik komprimiert via --compress (nur Signaturen & Typen)
+  web_ui_shared  Gemeinsame UI-Basis (Shell, BottomSheet, Icons, App/Context, CSS, i18n-Plumbing & en.ts; ohne Screens/Feature-Sheets/de.ts)
+  web_ui_focus   Aktive UI-Fokusdateien für das laufende Arbeitspaket (UI_FOCUS_INCLUDE)
+  web_ui         Gesamte Frontend-UI im Volltext (nur bei Bedarf, z. B. Phase 5 / Gesamt-Review)
+  web_i18n       Beide Sprachdateien en.ts & de.ts (nur bei Bedarf für Übersetzungs-Audits)
+  e2e            Playwright-E2E-Tests & Konfiguration (nur bei Bedarf)
 
 Beispiele:
   ./scripts/snapshot.sh
-  ./scripts/snapshot.sh meta web_ui
+  ./scripts/snapshot.sh meta web_ui_shared web_ui_focus
+  UI_FOCUS_INCLUDE="web/src/screens/GroupScreen.tsx" ./scripts/snapshot.sh web_ui_focus
   ./scripts/snapshot.sh e2e
 EOF
 }
 
 profile_hint() {
   case "$1" in
-    meta)         echo "immer im Notebook (nach jedem Commit ersetzen)" ;;
-    specs)        echo "immer im Notebook (nur bei Spec-Änderung ersetzen)" ;;
-    backend)      echo "nur bei Backend-/Phase-5-Arbeit" ;;
-    web_core)     echo "Phase 3: Volltext ohne Tests" ;;
-    web_core_api) echo "Phase 4: komprimierte Signaturen/Typen" ;;
-    web_ui)       echo "Phase 4 & E2E: UI-Volltext inkl. de.ts, ohne Tests" ;;
-    e2e)          echo "Phase 5: nur bei E2E-Testarbeit" ;;
-    *)            echo "" ;;
+    meta)          echo "immer im Notebook (nach jedem Commit ersetzen)" ;;
+    specs)         echo "Phase 1–3 / bei Protokoll- & Architekturfragen" ;;
+    spec_ui)       echo "Phase 4: schlanke UI-Spec statt specs.md" ;;
+    backend)       echo "nur bei Backend-/Phase-5-Arbeit" ;;
+    web_core)      echo "Phase 3: Volltext ohne Tests" ;;
+    web_core_api)  echo "Phase 4: komprimierte Signaturen/Typen" ;;
+    web_ui_shared) echo "Phase 4: gemeinsame UI-Basis + en.ts (ohne de.ts & Screens)" ;;
+    web_ui_focus)  echo "Phase 4: nur aktive Dateien des aktuellen Pakets" ;;
+    web_ui)        echo "nur bei Bedarf: gesamte UI im Volltext" ;;
+    web_i18n)      echo "nur bei Bedarf: en.ts + de.ts" ;;
+    e2e)           echo "Phase 5: nur bei E2E-Testarbeit" ;;
+    *)             echo "" ;;
   esac
 }
 
@@ -107,6 +121,14 @@ run_profile() {
         "" \
         "full"
       ;;
+    spec_ui)
+      # Focused UI specification for Phase 4 (avoids loading backend/SQLite/crypto spec sections).
+      generate_snapshot \
+        "spec_ui" \
+        "docs/ui.md" \
+        "" \
+        "full"
+      ;;
     backend)
       generate_snapshot \
         "backend" \
@@ -128,13 +150,37 @@ run_profile() {
         "$TEST_IGNORE" \
         "compress"
       ;;
+    web_ui_shared)
+      # Shared UI primitives, app/context/routing plumbing, CSS, and English i18n keys
+      # (excludes screens, feature sheets/dialogs, de.ts, core modules, tests, and currencies.ts).
+      generate_snapshot \
+        "web_ui_shared" \
+        "web/index.html,web/src/*.ts,web/src/*.tsx,web/src/*.css,web/src/components/AppShell.tsx,web/src/components/BottomSheet.tsx,web/src/components/Icons.tsx,web/src/context/**,web/src/state/**,web/src/hooks/**,web/src/routing/**,web/src/utils/**,web/src/i18n/**" \
+        "${TEST_IGNORE},web/src/i18n/de.ts" \
+        "full"
+      ;;
+    web_ui_focus)
+      # Full text of only the UI files actively modified in the current work package.
+      generate_snapshot \
+        "web_ui_focus" \
+        "$UI_FOCUS_INCLUDE" \
+        "$TEST_IGNORE" \
+        "full"
+      ;;
     web_ui)
-      # Exclude core modules (provided via web_core or web_core_api), tests, and static currency
-      # lookup tables (currencies.ts); keep i18n/de.ts so both v1 locales stay in sync.
+      # Full UI snapshot (on demand only; prefer web_ui_shared + web_ui_focus during Phase 4).
       generate_snapshot \
         "web_ui" \
         "web/index.html,web/src/**" \
         "${TEST_IGNORE},web/src/crypto/**,web/src/domain/**,web/src/storage/**,web/src/sync/**,**/currencies.ts" \
+        "full"
+      ;;
+    web_i18n)
+      # Both translation dictionaries (on demand for translation audits or key refactorings).
+      generate_snapshot \
+        "web_i18n" \
+        "web/src/i18n/en.ts,web/src/i18n/de.ts" \
+        "" \
         "full"
       ;;
     e2e)
@@ -196,7 +242,7 @@ for profile in "${PROFILES[@]}"; do
   if (( size_kb > WARN_KB )); then
     warn="  ⚠️ > ${WARN_KB} KB"
   fi
-  printf "   %-28s %4d KB   (%s)%s\n" "$file" "$size_kb" "$hint" "$warn"
+  printf "   %-30s %4d KB   (%s)%s\n" "$file" "$size_kb" "$hint" "$warn"
 done
 
 echo ""
