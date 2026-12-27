@@ -164,7 +164,9 @@ export const de: Messages = {
   'groupSettings.participantErrorTooLong':
     'Ein Teilnehmername darf maximal {{max}} Zeichen lang sein.',
   'groupSettings.participantErrorMax': 'Maximal {{max}} aktive Teilnehmer zulässig.',
-  'groupSettings.setSelfButton': 'Das bin ich',
+  'groupSettings.selfSelectLabel': 'Du bist',
+  'groupSettings.selfSelectHint':
+    'Hebt deinen Saldo hervor und wählt dich auf diesem Gerät als Zahler vor.',
   'groupSettings.renameAriaLabel': '{{name}} umbenennen',
   'groupSettings.renameInputAriaLabel': 'Neuer Name für {{name}}',
   'groupSettings.saveRenameAriaLabel': 'Neuen Namen speichern',

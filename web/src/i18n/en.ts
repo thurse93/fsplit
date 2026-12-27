@@ -159,7 +159,9 @@ export const en = {
   'groupSettings.participantErrorTooLong':
     'Participant name may be at most {{max}} characters long.',
   'groupSettings.participantErrorMax': 'Maximum of {{max}} active participants allowed.',
-  'groupSettings.setSelfButton': 'This is me',
+  'groupSettings.selfSelectLabel': 'You are',
+  'groupSettings.selfSelectHint':
+    'Highlights your balance and pre-selects you as payer on this device.',
   'groupSettings.renameAriaLabel': 'Rename {{name}}',
   'groupSettings.renameInputAriaLabel': 'New name for {{name}}',
   'groupSettings.saveRenameAriaLabel': 'Save new name',

@@ -40,8 +40,8 @@ const GROUP_NAME_COUNTER_THRESHOLD = Math.floor(MAX_GROUP_NAME_LENGTH * 0.8);
 const PARTICIPANT_NAME_COUNTER_THRESHOLD = Math.floor(MAX_PARTICIPANT_NAME_LENGTH * 0.8);
 
 /**
- * Bottom sheet for editing group metadata, managing participants (2..50 active,
- * rename, local "This is me" switch, guarded delete), and removing the group locally.
+ * Bottom sheet for editing group metadata, selecting the local "You are" identity,
+ * managing participants (2..50 active, rename, guarded delete), and removing the group locally.
  */
 export function GroupSettingsSheet({
   open,
@@ -59,6 +59,8 @@ export function GroupSettingsSheet({
 
   const groupNameInputId = useId();
   const groupNameErrorId = useId();
+  const selfSelectId = useId();
+  const selfSelectHintId = useId();
   const addParticipantInputId = useId();
   const addParticipantErrorId = useId();
   const renameErrorId = useId();
@@ -241,7 +243,9 @@ export function GroupSettingsSheet({
   };
 
   const handleSetSelf = async (participantId: string) => {
-    if (busy) return;
+    if (busy || isExpired || !participantId || participantId === group.selfParticipantId) {
+      return;
+    }
     setBusy(true);
     setActionError(null);
     try {
@@ -410,7 +414,7 @@ export function GroupSettingsSheet({
           <hr class="border-zinc-200/80 dark:border-zinc-800" />
 
           {/* Section 2: Participants */}
-          <section aria-label={t('groupSettings.participantsSection')} class="space-y-3">
+          <section aria-label={t('groupSettings.participantsSection')} class="space-y-4">
             <div class="flex items-baseline justify-between gap-2">
               <h3 class="text-xs font-semibold tracking-wider text-zinc-500 uppercase dark:text-zinc-400">
                 {t('groupSettings.participantsSection')}
@@ -423,174 +427,195 @@ export function GroupSettingsSheet({
               </span>
             </div>
 
-            {!isExpired ? (
-              <form onSubmit={handleAddParticipantSubmit} noValidate class="space-y-1.5">
-                <label htmlFor={addParticipantInputId} class="sr-only">
-                  {t('groupSettings.addParticipantLabel')}
+            {!isExpired && activeCount > 0 ? (
+              <div class="space-y-1">
+                <label
+                  htmlFor={selfSelectId}
+                  class="block text-sm font-medium text-zinc-900 dark:text-zinc-100"
+                >
+                  {t('groupSettings.selfSelectLabel')}
                 </label>
-
-                <div class="flex items-center gap-2">
-                  <input
-                    ref={addParticipantInputRef}
-                    id={addParticipantInputId}
-                    type="text"
-                    value={newParticipantDraft}
-                    maxLength={MAX_PARTICIPANT_NAME_LENGTH}
-                    disabled={busy || atLimit}
-                    placeholder={
-                      atLimit
-                        ? t('groupSettings.participantLimitReached', {
-                            max: MAX_ACTIVE_PARTICIPANTS,
-                          })
-                        : t('groupSettings.addParticipantPlaceholder')
-                    }
-                    aria-invalid={addParticipantErrorText ? 'true' : undefined}
-                    aria-describedby={addParticipantErrorText ? addParticipantErrorId : undefined}
-                    onInput={(event) => handleNewParticipantInput(event.currentTarget.value)}
-                    class={`min-h-11 min-w-0 flex-1 rounded-xl border bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 disabled:opacity-50 dark:bg-zinc-950/60 dark:text-zinc-100 dark:placeholder:text-zinc-500 ${
-                      addParticipantErrorText
-                        ? 'border-red-500 dark:border-red-500/80'
-                        : 'border-zinc-300 dark:border-zinc-700'
-                    }`}
-                  />
-                  <button
-                    type="submit"
-                    disabled={busy || atLimit}
-                    aria-label={t('groupSettings.addParticipantAriaLabel')}
-                    class="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl border border-zinc-300 bg-zinc-100 text-zinc-900 transition-colors hover:bg-zinc-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
-                  >
-                    <PlusIcon />
-                  </button>
-                </div>
-
-                {newParticipantDraft.length >= PARTICIPANT_NAME_COUNTER_THRESHOLD ? (
-                  <p class="text-end text-xs text-zinc-500 tabular-nums dark:text-zinc-400">
-                    {newParticipantDraft.length} / {MAX_PARTICIPANT_NAME_LENGTH}
-                  </p>
-                ) : null}
-
-                {addParticipantErrorText ? (
-                  <p
-                    id={addParticipantErrorId}
-                    role="alert"
-                    class="flex items-center gap-1.5 text-xs text-red-600 dark:text-red-400"
-                  >
-                    <AlertCircleIcon class="size-3.5 shrink-0" />
-                    <span>{addParticipantErrorText}</span>
-                  </p>
-                ) : null}
-              </form>
+                <select
+                  id={selfSelectId}
+                  value={group.selfParticipantId ?? ''}
+                  disabled={busy}
+                  aria-describedby={selfSelectHintId}
+                  onChange={(event) => void handleSetSelf(event.currentTarget.value)}
+                  class="min-h-11 w-full rounded-xl border border-zinc-300 bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-950/60 dark:text-zinc-100"
+                >
+                  {state.activeParticipants.map((participant) => (
+                    <option key={participant.participantId} value={participant.participantId}>
+                      {participant.name}
+                    </option>
+                  ))}
+                </select>
+                <p id={selfSelectHintId} class="text-xs text-zinc-500 dark:text-zinc-400">
+                  {t('groupSettings.selfSelectHint')}
+                </p>
+              </div>
             ) : null}
 
-            <ul class="space-y-2">
-              {state.activeParticipants.map((participant) => {
-                const isSelf = group.selfParticipantId === participant.participantId;
-                const isEditing = editingParticipantId === participant.participantId;
-                const deleteBlockReason = getParticipantDeleteBlockReason(
-                  participant.participantId,
-                  state.referencedParticipantIds,
-                  activeCount,
-                );
-                const deletable = deleteBlockReason === null;
-                const deleteBlockedTitle =
-                  deleteBlockReason === 'referenced'
-                    ? t('groupSettings.deleteBlockedHint')
-                    : deleteBlockReason === 'min_participants'
-                      ? t('groupSettings.deleteMinParticipantsHint', {
-                          min: MIN_ACTIVE_PARTICIPANTS,
-                        })
-                      : undefined;
+            <div class="space-y-3">
+              {!isExpired ? (
+                <form onSubmit={handleAddParticipantSubmit} noValidate class="space-y-1.5">
+                  <label htmlFor={addParticipantInputId} class="sr-only">
+                    {t('groupSettings.addParticipantLabel')}
+                  </label>
 
-                return (
-                  <li
-                    key={participant.participantId}
-                    class="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-800/40"
-                  >
-                    {isEditing ? (
-                      <form
-                        onSubmit={(event) =>
-                          void handleSaveRename(event, participant.participantId, participant.name)
-                        }
-                        noValidate
-                        class="space-y-1.5"
-                      >
-                        <div class="flex items-center gap-1.5">
-                          <input
-                            ref={renameInputRef}
-                            type="text"
-                            value={renameDraft}
-                            maxLength={MAX_PARTICIPANT_NAME_LENGTH}
-                            disabled={busy}
-                            aria-label={t('groupSettings.renameInputAriaLabel', {
-                              name: participant.name,
-                            })}
-                            aria-invalid={renameErrorText ? 'true' : undefined}
-                            aria-describedby={renameErrorText ? renameErrorId : undefined}
-                            onInput={(event) => handleRenameInput(event.currentTarget.value)}
-                            class={`min-h-11 min-w-0 flex-1 rounded-lg border bg-white px-3 py-2 text-sm text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:bg-zinc-900 dark:text-zinc-100 ${
-                              renameErrorText
-                                ? 'border-red-500 dark:border-red-500/80'
-                                : 'border-zinc-300 dark:border-zinc-700'
-                            }`}
-                          />
-                          <button
-                            type="submit"
-                            disabled={busy}
-                            aria-label={t('groupSettings.saveRenameAriaLabel')}
-                            class="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white transition-colors hover:bg-emerald-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:bg-emerald-500 dark:text-zinc-950 dark:hover:bg-emerald-400"
-                          >
-                            <CheckIcon class="size-4" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={cancelRename}
-                            aria-label={t('groupSettings.cancelRenameAriaLabel')}
-                            class="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-zinc-600 transition-colors hover:bg-zinc-200/70 hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-100"
-                          >
-                            <CloseIcon class="size-4" />
-                          </button>
-                        </div>
+                  <div class="flex items-center gap-2">
+                    <input
+                      ref={addParticipantInputRef}
+                      id={addParticipantInputId}
+                      type="text"
+                      value={newParticipantDraft}
+                      maxLength={MAX_PARTICIPANT_NAME_LENGTH}
+                      disabled={busy || atLimit}
+                      placeholder={
+                        atLimit
+                          ? t('groupSettings.participantLimitReached', {
+                              max: MAX_ACTIVE_PARTICIPANTS,
+                            })
+                          : t('groupSettings.addParticipantPlaceholder')
+                      }
+                      aria-invalid={addParticipantErrorText ? 'true' : undefined}
+                      aria-describedby={addParticipantErrorText ? addParticipantErrorId : undefined}
+                      onInput={(event) => handleNewParticipantInput(event.currentTarget.value)}
+                      class={`min-h-11 min-w-0 flex-1 rounded-xl border bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 disabled:opacity-50 dark:bg-zinc-950/60 dark:text-zinc-100 dark:placeholder:text-zinc-500 ${
+                        addParticipantErrorText
+                          ? 'border-red-500 dark:border-red-500/80'
+                          : 'border-zinc-300 dark:border-zinc-700'
+                      }`}
+                    />
+                    <button
+                      type="submit"
+                      disabled={busy || atLimit}
+                      aria-label={t('groupSettings.addParticipantAriaLabel')}
+                      class="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl border border-zinc-300 bg-zinc-100 text-zinc-900 transition-colors hover:bg-zinc-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
+                    >
+                      <PlusIcon />
+                    </button>
+                  </div>
 
-                        {renameErrorText ? (
-                          <p
-                            id={renameErrorId}
-                            role="alert"
-                            class="flex items-center gap-1.5 text-xs text-red-600 dark:text-red-400"
-                          >
-                            <AlertCircleIcon class="size-3.5 shrink-0" />
-                            <span>{renameErrorText}</span>
-                          </p>
-                        ) : null}
-                      </form>
-                    ) : (
-                      <div class="space-y-1">
-                        <div class="flex items-center justify-between gap-2">
-                          <div class="flex min-w-0 flex-1 items-center gap-2">
-                            <span class="truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
-                              {participant.name}
-                            </span>
-                            {isSelf ? (
-                              <span class="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300">
-                                {t('common.you')}
-                              </span>
-                            ) : null}
+                  {newParticipantDraft.length >= PARTICIPANT_NAME_COUNTER_THRESHOLD ? (
+                    <p class="text-end text-xs text-zinc-500 tabular-nums dark:text-zinc-400">
+                      {newParticipantDraft.length} / {MAX_PARTICIPANT_NAME_LENGTH}
+                    </p>
+                  ) : null}
+
+                  {addParticipantErrorText ? (
+                    <p
+                      id={addParticipantErrorId}
+                      role="alert"
+                      class="flex items-center gap-1.5 text-xs text-red-600 dark:text-red-400"
+                    >
+                      <AlertCircleIcon class="size-3.5 shrink-0" />
+                      <span>{addParticipantErrorText}</span>
+                    </p>
+                  ) : null}
+                </form>
+              ) : null}
+
+              <ul class="space-y-2">
+                {state.activeParticipants.map((participant) => {
+                  const isSelf = group.selfParticipantId === participant.participantId;
+                  const isEditing = editingParticipantId === participant.participantId;
+                  const deleteBlockReason = getParticipantDeleteBlockReason(
+                    participant.participantId,
+                    state.referencedParticipantIds,
+                    activeCount,
+                  );
+                  const deletable = deleteBlockReason === null;
+                  const deleteBlockedTitle =
+                    deleteBlockReason === 'referenced'
+                      ? t('groupSettings.deleteBlockedHint')
+                      : deleteBlockReason === 'min_participants'
+                        ? t('groupSettings.deleteMinParticipantsHint', {
+                            min: MIN_ACTIVE_PARTICIPANTS,
+                          })
+                        : undefined;
+
+                  return (
+                    <li
+                      key={participant.participantId}
+                      class="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-800/40"
+                    >
+                      {isEditing ? (
+                        <form
+                          onSubmit={(event) =>
+                            void handleSaveRename(
+                              event,
+                              participant.participantId,
+                              participant.name,
+                            )
+                          }
+                          noValidate
+                          class="space-y-1.5"
+                        >
+                          <div class="flex items-center gap-1.5">
+                            <input
+                              ref={renameInputRef}
+                              type="text"
+                              value={renameDraft}
+                              maxLength={MAX_PARTICIPANT_NAME_LENGTH}
+                              disabled={busy}
+                              aria-label={t('groupSettings.renameInputAriaLabel', {
+                                name: participant.name,
+                              })}
+                              aria-invalid={renameErrorText ? 'true' : undefined}
+                              aria-describedby={renameErrorText ? renameErrorId : undefined}
+                              onInput={(event) => handleRenameInput(event.currentTarget.value)}
+                              class={`min-h-11 min-w-0 flex-1 rounded-lg border bg-white px-3 py-2 text-sm text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:bg-zinc-900 dark:text-zinc-100 ${
+                                renameErrorText
+                                  ? 'border-red-500 dark:border-red-500/80'
+                                  : 'border-zinc-300 dark:border-zinc-700'
+                              }`}
+                            />
+                            <button
+                              type="submit"
+                              disabled={busy}
+                              aria-label={t('groupSettings.saveRenameAriaLabel')}
+                              class="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white transition-colors hover:bg-emerald-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:bg-emerald-500 dark:text-zinc-950 dark:hover:bg-emerald-400"
+                            >
+                              <CheckIcon class="size-4" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={cancelRename}
+                              aria-label={t('groupSettings.cancelRenameAriaLabel')}
+                              class="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-zinc-600 transition-colors hover:bg-zinc-200/70 hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-100"
+                            >
+                              <CloseIcon class="size-4" />
+                            </button>
                           </div>
 
-                          <div class="flex shrink-0 items-center gap-0.5">
-                            {!isSelf ? (
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => void handleSetSelf(participant.participantId)}
-                                class="min-h-11 rounded-lg px-2.5 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-100/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 disabled:opacity-50 dark:text-emerald-400 dark:hover:bg-emerald-950/50"
-                              >
-                                {t('groupSettings.setSelfButton')}
-                              </button>
-                            ) : null}
+                          {renameErrorText ? (
+                            <p
+                              id={renameErrorId}
+                              role="alert"
+                              class="flex items-center gap-1.5 text-xs text-red-600 dark:text-red-400"
+                            >
+                              <AlertCircleIcon class="size-3.5 shrink-0" />
+                              <span>{renameErrorText}</span>
+                            </p>
+                          ) : null}
+                        </form>
+                      ) : (
+                        <div class="space-y-1">
+                          <div class="flex items-center justify-between gap-2">
+                            <div class="flex min-w-0 flex-1 items-center gap-2">
+                              <span class="truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
+                                {participant.name}
+                              </span>
+                              {isSelf ? (
+                                <span class="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300">
+                                  {t('common.you')}
+                                </span>
+                              ) : null}
+                            </div>
 
                             {!isExpired ? (
-                              <>
+                              <div class="flex shrink-0 items-center gap-0.5">
                                 <button
                                   type="button"
                                   disabled={busy}
@@ -617,28 +642,28 @@ export function GroupSettingsSheet({
                                 >
                                   <TrashIcon />
                                 </button>
-                              </>
+                              </div>
                             ) : null}
                           </div>
+
+                          {!isExpired && deleteBlockReason === 'referenced' ? (
+                            <p class="text-xs text-zinc-500 dark:text-zinc-400">
+                              {t('groupSettings.deleteBlockedHint')}
+                            </p>
+                          ) : null}
                         </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
 
-                        {!isExpired && deleteBlockReason === 'referenced' ? (
-                          <p class="text-xs text-zinc-500 dark:text-zinc-400">
-                            {t('groupSettings.deleteBlockedHint')}
-                          </p>
-                        ) : null}
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-
-            {!isExpired && activeCount <= MIN_ACTIVE_PARTICIPANTS ? (
-              <p class="text-xs text-zinc-500 dark:text-zinc-400">
-                {t('groupSettings.deleteMinParticipantsHint', { min: MIN_ACTIVE_PARTICIPANTS })}
-              </p>
-            ) : null}
+              {!isExpired && activeCount <= MIN_ACTIVE_PARTICIPANTS ? (
+                <p class="text-xs text-zinc-500 dark:text-zinc-400">
+                  {t('groupSettings.deleteMinParticipantsHint', { min: MIN_ACTIVE_PARTICIPANTS })}
+                </p>
+              ) : null}
+            </div>
           </section>
 
           <hr class="border-zinc-200/80 dark:border-zinc-800" />

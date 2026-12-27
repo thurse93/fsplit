@@ -25,7 +25,7 @@ Dieses Dokument spezifiziert die Benutzeroberfläche, Screen-Architektur, Intera
 | **Bottom-Sheet** | **Ausgabe erfassen / bearbeiten** | Ausgabe (`expense`) anlegen, bearbeiten, im `expired`-Zustand lesen oder löschen |
 | **Bottom-Sheet** | **Ausgleichszahlung erfassen / bearbeiten** | Ausgleichszahlung (`settlement`) vorausgefüllt oder frei erfassen, bearbeiten oder löschen |
 | **Bottom-Sheet** | **Teilen-Dialog** | Gruppenlink kopieren, System-Share, QR-Code + Offline-/Sync-Hinweise |
-| **Bottom-Sheet** | **Gruppen-Einstellungen** | Gruppe umbenennen, Teilnehmer & „Das bin ich“ verwalten, Gruppe lokal entfernen |
+| **Bottom-Sheet** | **Gruppen-Einstellungen** | Gruppe umbenennen, eigene Identität & Teilnehmer verwalten, Gruppe lokal entfernen |
 | **Bottom-Sheet** | **App-Einstellungen & Gerätewechsel** | Sprache wählen, Link-Export/-Import (Datei & Zwischenablage) |
 | **Dialog**       | **Identitäts-Auswahl („Wer bist du?“)** | Verbindliche Zuordnung der eigenen Person beim Öffnen einer aktiven Gruppe ohne gültige lokale Identität |
 | **Dialog**       | **Entfernen bestätigen** | Expliziter Bestätigungsdialog vor dem lokalen Entfernen einer Gruppe |
@@ -115,7 +115,7 @@ Es gilt das Grundprinzip, dass jede Person mit Zugriff auf eine aktive Gruppe se
     * **Sich selbst neu hinzufügen:** Eingabefeld + Aktion, um sich direkt als neuen Teilnehmer anzulegen (`participant.upsert` + `selfParticipantId`). Ist das Limit von 50 aktiven Teilnehmern erreicht, ist das Hinzufügen deaktiviert und es bleibt nur die Auswahl bestehender Teilnehmer.
     * **Kein Überspringen:** Der Dialog lässt sich nicht per Backdrop-Klick oder `Escape` in die Gruppe hinein schließen; eine **„Zur Übersicht“**-Aktion ermöglicht jederzeit die Rückkehr zur Startseite.
     * **Ausnahme `expired`:** Abgelaufene Gruppen sind schreibgeschützt und öffnen direkt ohne Identitäts-Dialog.
-* **Jederzeit umstellbar:** In den Gruppen-Einstellungen lässt sich **„Das bin ich“** auf einen anderen aktiven Teilnehmer umstellen.
+* **Jederzeit umstellbar:** In den Gruppen-Einstellungen lässt sich die eigene Identität über das Auswahlfeld **„Du bist“** jederzeit auf einen anderen aktiven Teilnehmer umstellen (im Zustand `expired` ausgeblendet).
 * **Standardzahler bei neuen Ausgaben:** „Bezahlt von“ ist immer mit `selfParticipantId` vorbelegt.
 
 ### 4.3 Tab 1: „Ausgaben“ (Standard-Tab)
@@ -156,8 +156,9 @@ Erreichbar über `⚙` im Gruppen-Header, gegliedert in drei Abschnitte:
 
 1. **Gruppe:** Gruppenname ändern (`group.meta.update`, im Zustand `expired` schreibgeschützt), feste Währung nur lesbar.
 2. **Teilnehmer (`X / 50`):**
+    * **Eigene Identität („Du bist“):** Einzelnes Auswahlfeld (`<select>`) direkt am Anfang des Abschnitts mit allen aktiven Teilnehmern und dezentem Hinweis (*„Nur auf diesem Gerät – hebt deinen Saldo hervor und wählt dich als Zahler vor.“*). Ein Wechsel aktualisiert rein lokal `selfParticipantId` (nicht ersatzlos abwählbar; im Zustand `expired` ausgeblendet).
     * Neuen Teilnehmer hinzufügen (deaktiviert bei Erreichen von 50 aktiven Teilnehmern).
-    * Bestehende Teilnehmer umbenennen (`participant.upsert` mit stabiler `participantId`), **„Das bin ich“** auf einen anderen aktiven Teilnehmer umstellen (nicht ersatzlos abwählbar) oder löschen.
+    * **Teilnehmerliste:** Zeigt ausschließlich das **`Du`**-Badge am aktuell gewählten Teilnehmer sowie pro Zeile Umbenennen (`participant.upsert` mit stabiler `participantId`) und Löschen – kein wiederholter Identitäts-Button pro Zeile.
     * **Löschen** gilt einheitlich für alle Teilnehmer (auch den eigenen): Es ist nur aktiv, solange der Teilnehmer an keinem aktiven Eintrag beteiligt ist (sonst deaktiviert mit Hinweis *„An Einträgen beteiligt“*).
       Wird der eigene unreferenzierte Teilnehmer gelöscht, wird `selfParticipantId` geleert und die Gruppenansicht öffnet wieder den **„Wer bist du?“-Dialog**.
 3. **Gefahrenbereich:**
@@ -253,5 +254,5 @@ Da lokaler Speicher und Sync-Engine bewusst ohne globales Event- oder Subscripti
 * **Klare Zuständigkeit bei Routenwechseln:** Eine Ansicht oder ein Sheet startet unmittelbar vor einem Routenwechsel keinen ungekoppelten Hintergrund-Sync für die Zielansicht – die Zielansicht übernimmt ihren Initial-Sync selbst. (Beispiele: Nach „Neue Gruppe erstellen“ synct die geöffnete Gruppenansicht; nach lokalem Entfernen einer Gruppe routet die App ohne Sync zurück zur Startseite.)
 * **Eigene Schreibaktionen vs. rein lokale Änderungen (Gruppenansicht, Sheets & Undo):**
     * **Event-Schreibaktionen** (Gruppe umbenennen, Teilnehmer anlegen/umbenennen/löschen, Selbst-Anlage im „Wer bist du?“-Dialog, Ausgabe/Ausgleichszahlung anlegen, bearbeiten, löschen sowie „Rückgängig“ in der Undo-Snackbar) schreiben das Event sofort lokal in die Outbox, lösen **unmittelbar** ein lokales Neuladen der Gruppenansicht aus (sofortiges UI-Feedback ohne Netzwerk-Wartezeit) und stoßen anschließend den Sync-und-Reload-Pfad der Gruppenansicht an. Schnelle Folgen (z. B. Löschen → direktes Undo) serialisiert die `SyncEngine` intern. Wird der eigene unreferenzierte Teilnehmer gelöscht, leert die Aktion zusätzlich lokal `selfParticipantId`, sodass das sofortige Neuladen den „Wer bist du?“-Dialog wieder öffnet.
-    * **Rein lokale Metadaten-Änderungen** (Auswahl eines bestehenden Teilnehmers im „Wer bist du?“-Dialog, Umstellen von „Das bin ich“ in den Gruppen-Einstellungen) aktualisieren nur den lokalen Zustand der Ansicht ohne Netzwerk-Sync.
+    * **Rein lokale Metadaten-Änderungen** (Auswahl eines bestehenden Teilnehmers im „Wer bist du?“-Dialog, Umstellen von „Du bist“ in den Gruppen-Einstellungen) aktualisieren nur den lokalen Zustand der Ansicht ohne Netzwerk-Sync.
 * **Schutz offener Formulareingaben:** Läuft während eines geöffneten Formular-Sheets ein Sync durch (z. B. nach `visibilitychange`), aktualisiert die dahinterliegende Gruppenansicht ihren Zustand, ohne laufende Benutzereingaben im offenen Sheet zurückzusetzen.

@@ -59,7 +59,7 @@
     * Idee: Die Liste kommt zuerst, das Suchfeld ist Teilelement der Liste
     * Idee: Erstes Element im Ergebnis der Währungssuche sollte per Enter ausgewählt werden können
     * Alles unter Wahrung der Barrierefreiheit (Konzept zuerst in `docs/ui.md` festhalten)
-* "Das bin ich"-Button überbetont: Bei mehreren Teilnehmern steht das einzelne "Du" dem mehrfach vorkommenden "Das bin ich" gegenüber.
+* [x] "Das bin ich"-Button überbetont: Bei mehreren Teilnehmern steht das einzelne "Du" dem mehrfach vorkommenden "Das bin ich" gegenüber.
   Abgesehen davon, dass die Formulierung verwirrend ist ("Das bin ich" kann auch als Information und nicht als Aktion interpretiert werden)
   sind ist der Aktionswechsel im Vergleich zur relevanten information überbetont.
 * **Import JSON komprimieren**: Das Import-JSON wird aktuell mit allen Whitespaces erstellt. Da es sich hier nur um ein Transfer-Format handelt, dass normalerweise kein Mensch lesen muss,
