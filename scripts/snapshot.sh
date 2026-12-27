@@ -23,7 +23,7 @@ web/index.html,\
 web/vite.config.ts,\
 web/public/**,\
 web/src/main.tsx,\
-web/src/App.tsx,\
+web/src/app.tsx,\
 web/src/context/appContext.tsx,\
 web/src/hooks/useAnnouncement.ts,\
 web/src/hooks/announcementController.ts,\

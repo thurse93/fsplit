@@ -4,7 +4,7 @@
 
 * **Aktuelle Phase:** Phase 4 – PWA-Oberfläche & Integration
 * **Aktive Notebook-Quellen:** `snapshots/meta.md` + `snapshots/spec_ui.md` + `snapshots/web_core_api.md` + `snapshots/web_ui_shared.md` + `snapshots/web_ui_focus.md`
-* **Exakter nächster Schritt:** PWA-Härtung (plattformneutral)
+* **Exakter nächster Schritt:** Gruppenlink direkt in der App öffnen
 
 ---
 
@@ -35,7 +35,7 @@
 * [x] Gruppenansicht (Teilpaket B1): Ausgaben-Sheet (Erfassen, Bearbeiten, Read-Only, Löschen inkl. Split-Modi `equal`/`exact`/`shares` & Betragsvalidierung) + Integration in `GroupScreen`
 * [x] Gruppenansicht (Teilpaket B2): Ausgleichszahlungs-Sheet (frei & vorausgefüllt aus Salden-Tab, Bearbeiten, Read-Only, Löschen) sowie Undo-Snackbar für beide Sheets
 * [x] Teilen-Dialog (inkl. QR-Code & Transparenz bei noch nicht synchronisierter Gruppe) sowie sicher geparstes, wegklickbares Announcement-Banner
-- [ ] **PWA-Härtung (plattformneutral)**
+- [x] **PWA-Härtung (plattformneutral)**
   - **Manifest & Icons:** Web-App-Manifest (`web/vite.config.ts`) und App-Icons (`192×192`, `512×512`, `maskable`, Favicon, `apple-touch-icon`) vervollständigen – plattformneutral für Android WebAPK, Desktop und sauberes Homescreen-Icon ohne aktives iOS-Install-Banner.
   - **Service Worker & Offline-Precaching:** Vollständiges Precaching aller statischen Assets inkl. Offline-Kaltstart auf Hash-Links (`/#v1.<secret>`), strikter Ausschluss von `/api/*` und `/healthz`, `cleanupOutdatedCaches` sowie Prüfung der Cache-Header für `sw.js` (`Cache-Control: no-cache`).
   - **Speicher, Reconnect & stille Updates:** Stilles `navigator.storage.persist()` beim App-Start (Best-Effort), `window`-`online`-Trigger für Sync (`HomeScreen`, `GroupScreen`) und Announcement sowie stille SW-Update-Prüfung bei `visibilitychange` (ohne Banner/Reload-Dialog).
