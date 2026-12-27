@@ -15,19 +15,20 @@ Dieses Dokument spezifiziert die Benutzeroberfläche, Screen-Architektur, Intera
 
 ## 2. Screen- & Dialog-Inventar
 
-| Typ | Ansicht / Overlay | Aufgabe |
-| :--- | :--- | :--- |
-| **Screen** | **Startseite („Deine Gruppen“)** | Liste lokal gespeicherter Gruppen, „Neue Gruppe“, Zugang zu App-Einstellungen |
-| **Screen** | **Gruppenansicht** | Hauptarbeitsbereich mit 2 Tabs (*Ausgaben* & *Salden*) |
-| **Screen** | **Link-Status-Screen** | Dedizierte Ansicht bei Erstaufruf für `not_found`, Offline-Erstaufruf oder ungültige/unbekannte Links |
+| Typ              | Ansicht / Overlay | Aufgabe |
+|:-----------------| :--- | :--- |
+| **Screen**       | **Startseite („Deine Gruppen“)** | Liste lokal gespeicherter Gruppen, „Neue Gruppe“, „Gruppe per Link öffnen“, Zugang zu App-Einstellungen |
+| **Screen**       | **Gruppenansicht** | Hauptarbeitsbereich mit 2 Tabs (*Ausgaben* & *Salden*) |
+| **Screen**       | **Link-Status-Screen** | Dedizierte Ansicht bei Erstaufruf für `not_found`, Offline-Erstaufruf oder ungültige/unbekannte Links |
 | **Bottom-Sheet** | **Neue Gruppe** | Gruppenname, Währung, eigenen Namen und weitere Teilnehmer (insgesamt mind. 2) anlegen |
+| **Bottom-Sheet** | **Gruppe per Link öffnen** | Vollständigen Gruppenlink direkt in der App einfügen und öffnen (insbesondere für iOS-PWAs ohne Link-Capturing) |
 | **Bottom-Sheet** | **Ausgabe erfassen / bearbeiten** | Ausgabe (`expense`) anlegen, bearbeiten, im `expired`-Zustand lesen oder löschen |
 | **Bottom-Sheet** | **Ausgleichszahlung erfassen / bearbeiten** | Ausgleichszahlung (`settlement`) vorausgefüllt oder frei erfassen, bearbeiten oder löschen |
 | **Bottom-Sheet** | **Teilen-Dialog** | Gruppenlink kopieren, System-Share, QR-Code + Offline-/Sync-Hinweise |
 | **Bottom-Sheet** | **Gruppen-Einstellungen** | Gruppe umbenennen, Teilnehmer & „Das bin ich“ verwalten, Gruppe lokal entfernen |
 | **Bottom-Sheet** | **App-Einstellungen & Gerätewechsel** | Sprache wählen, Link-Export/-Import (Datei & Zwischenablage) |
-| **Dialog** | **Identitäts-Auswahl („Wer bist du?“)** | Verbindliche Zuordnung der eigenen Person beim Öffnen einer aktiven Gruppe ohne gültige lokale Identität |
-| **Dialog** | **Entfernen bestätigen** | Expliziter Bestätigungsdialog vor dem lokalen Entfernen einer Gruppe |
+| **Dialog**       | **Identitäts-Auswahl („Wer bist du?“)** | Verbindliche Zuordnung der eigenen Person beim Öffnen einer aktiven Gruppe ohne gültige lokale Identität |
+| **Dialog**       | **Entfernen bestätigen** | Expliziter Bestätigungsdialog vor dem lokalen Entfernen einer Gruppe |
 
 ---
 
@@ -44,7 +45,8 @@ Dieses Dokument spezifiziert die Benutzeroberfläche, Screen-Architektur, Intera
         * `Abgelaufen · Nur Lesen` bei `expired`
     * **Kein Löschen auf der Startseite:** Kein Swipe-to-Delete und kein Lösch-Icon in der Liste, um versehentlichen Schlüsselverlust zu verhindern. Das Entfernen aus der lokalen Liste liegt geschützt in den Gruppen-Einstellungen.
 * **Primäraktion:** Prominenter **`+ Neue Gruppe`**-Button unten auf der `end`-Seite.
-* **Empty State (keine lokalen Gruppen):** Kurzer Erklärtext (*„Ausgaben teilen ohne Account – der Gruppenlink ist dein Schlüssel.“*), primärer Button **„Neue Gruppe erstellen“** und sekundäre Aktion **„Gruppen von anderem Gerät importieren“**.
+* **Dezente Sekundäraktion unter der Liste:** Schlichter Ghost-Button **„Gruppe per Link öffnen“** (ohne Rahmen, mind. `44 px` Höhe) direkt unter dem letzten Listeneintrag – plattformneutral auf allen Geräten.
+* **Empty State (keine lokalen Gruppen):** Kurzer Erklärtext (*„Ausgaben teilen ohne Account – der Gruppenlink ist dein Schlüssel.“*), primärer Button **„Neue Gruppe erstellen“**, sekundärer Outline-Button **„Gruppe per Link öffnen“** und tertiärer Text-Button **„Gruppen von anderem Gerät importieren“**.
 
 ### 3.2 Bottom-Sheet „Neue Gruppe“
 * **Felder:**
@@ -74,6 +76,16 @@ Erreichbar über `⚙` im Header der Startseite, gegliedert in zwei Abschnitte:
       Bei Erfolg klare Zusammenfassung (*„3 Gruppen importiert, 1 bereits vorhanden“*), sofortige lokale Aktualisierung der Gruppenliste
       und regulärer Sync der neu ergänzten Gruppen im Lifecycle der Startseite (siehe Abschnitt 6.6);
       bei Abweichung oder defekter Datei vollständige Ablehnung mit konkreter Inline-Fehlermeldung.
+
+### 3.4 Bottom-Sheet „Gruppe per Link öffnen“
+Erreichbar über den dezenten Button **„Gruppe per Link öffnen“** unter der Gruppenliste bzw. im Empty State der Startseite:
+
+* **Eingabefeld:** Einzelnes URL-Eingabefeld (`type="url"`, `inputmode="url"`, Fokus beim Öffnen) mit Platzhalter `https://…/#v1.…` und aktivem Button **„Öffnen“** (kein separater Zwischenablage-Button, damit iOS keinen zusätzlichen System-Bestätigungsdialog auslöst).
+* **Validierung (Komplett-Links, „Spät warnen, früh entwarnen“):**
+    * Akzeptiert ausschließlich vollständige `http:`/`https:`-Links (`https://<host>/#v1.<secret>`), keine isolierten Fragmente.
+    * Prüft strikt `origin === window.location.origin`, das Vorhandensein eines Fragments sowie die Protokollversion und Schlüssel-Syntax über den Gruppenlink-Parser.
+    * Fehler erscheinen konkret inline unter dem Feld (`aria-invalid="true"`, `aria-describedby`, `role="alert"`) und verschwinden beim Weiterbearbeiten sofort.
+* **Ablauf nach „Öffnen“:** Schließt das Sheet und navigiert direkt zur Gruppe (`onOpenGroup(secret)`). Damit greifen unverändert der normale Erstaufruf, der Link-Status-Screen (Offline/`404`) sowie der „Wer bist du?“-Dialog.
 
 ---
 

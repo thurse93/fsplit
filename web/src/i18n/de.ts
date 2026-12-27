@@ -26,12 +26,31 @@ export const de: Messages = {
   'home.emptyTitle': 'Noch keine Gruppen',
   'home.emptyBody': 'Ausgaben teilen ohne Account – der Gruppenlink ist dein Schlüssel.',
   'home.emptyCreateButton': 'Neue Gruppe erstellen',
+  'home.openLinkButton': 'Gruppe per Link öffnen',
   'home.emptyImportButton': 'Gruppen von anderem Gerät importieren',
   'home.unnamedGroup': 'Unbenannte Gruppe',
   'home.statusLocalOnly': 'Nur lokal',
   'home.statusLocalPendingCount': 'Nur lokal · {{count}} ausstehend',
   'home.statusPendingCount': '{{count}} ausstehend',
   'home.statusExpired': 'Abgelaufen · Nur Lesen',
+
+  'openLink.title': 'Gruppe per Link öffnen',
+  'openLink.description':
+    'Füge einen vollständigen Gruppenlink ein, um ihn direkt in der App zu öffnen.',
+  'openLink.inputLabel': 'Gruppenlink',
+  'openLink.inputPlaceholder': 'https://…/#v1.…',
+  'openLink.submitButton': 'Öffnen',
+  'openLink.errorEmpty': 'Bitte gib einen Gruppenlink ein.',
+  'openLink.errorInvalidUrl':
+    'Bitte füge einen vollständigen Link mit https:// ein (z. B. https://…/#v1.…).',
+  'openLink.errorOriginMismatch':
+    'Dieser Link gehört zu {{linkOrigin}}, nicht zu {{expectedOrigin}}. Es können nur Links dieser Instanz geöffnet werden.',
+  'openLink.errorMissingKey':
+    'In diesem Link fehlt der Gruppenschlüssel (#v1.…). Prüfe, ob du den vollständigen Link kopiert hast.',
+  'openLink.errorUnsupportedVersion':
+    'Dieser Link nutzt Protokollversion v{{version}}, die von dieser fsplit-Version nicht unterstützt wird. Bitte aktualisiere die App.',
+  'openLink.errorInvalidKey':
+    'Der Gruppenschlüssel in diesem Link ist ungültig oder unvollständig. Bitte den Absender, den vollständigen Link erneut zu teilen.',
 
   'newGroup.title': 'Neue Gruppe',
   'newGroup.nameLabel': 'Gruppenname',

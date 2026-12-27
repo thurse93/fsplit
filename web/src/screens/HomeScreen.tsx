@@ -6,11 +6,13 @@ import {
   AlertCircleIcon,
   ChevronForwardIcon,
   ClockIcon,
+  LinkIcon,
   PlusIcon,
   SettingsIcon,
   UploadIcon,
 } from '../components/Icons';
 import { NewGroupSheet } from '../components/NewGroupSheet';
+import { OpenGroupLinkSheet } from '../components/OpenGroupLinkSheet';
 import { useAppServices } from '../context/appContext';
 import { useI18n } from '../i18n';
 import type { GroupSummary } from '../storage/types';
@@ -24,7 +26,7 @@ export interface HomeScreenProps {
 
 /**
  * Overview screen ("Your groups") listing locally stored groups sorted by lastOpenedAt
- * descending, with offline-capable group creation and device transfer access.
+ * descending, with offline-capable group creation, direct link opening, and device transfer access.
  */
 export function HomeScreen({ banner, onOpenGroup }: HomeScreenProps) {
   const { storage, engine } = useAppServices();
@@ -32,6 +34,7 @@ export function HomeScreen({ banner, onOpenGroup }: HomeScreenProps) {
 
   const [groups, setGroups] = useState<readonly GroupSummary[] | null>(null);
   const [newGroupOpen, setNewGroupOpen] = useState(false);
+  const [openLinkOpen, setOpenLinkOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialSection, setSettingsInitialSection] = useState<'settings' | 'import'>(
     'settings',
@@ -89,8 +92,6 @@ export function HomeScreen({ banner, onOpenGroup }: HomeScreenProps) {
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('online', handleOnline);
 
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
     return () => {
       cancelled = true;
       document.removeEventListener('visibilitychange', handleVisibilityChange);
@@ -106,6 +107,11 @@ export function HomeScreen({ banner, onOpenGroup }: HomeScreenProps) {
   const handleGroupCreated = (created: CreatedLocalGroup) => {
     setNewGroupOpen(false);
     onOpenGroup(created.group.secret);
+  };
+
+  const handleOpenGroupFromLink = (secret: string) => {
+    setOpenLinkOpen(false);
+    onOpenGroup(secret);
   };
 
   const handleGroupsImported = (importedGroupIds: readonly string[]) => {
@@ -162,10 +168,19 @@ export function HomeScreen({ banner, onOpenGroup }: HomeScreenProps) {
 
               <button
                 type="button"
-                onClick={() => openSettings('import')}
+                onClick={() => setOpenLinkOpen(true)}
                 class="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-sm font-medium text-zinc-900 transition-colors hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
               >
-                <UploadIcon />
+                <LinkIcon class="size-4 shrink-0" />
+                <span>{t('home.openLinkButton')}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openSettings('import')}
+                class="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium text-zinc-600 transition-colors hover:bg-zinc-200/60 hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:text-zinc-400 dark:hover:bg-zinc-800/70 dark:hover:text-zinc-100"
+              >
+                <UploadIcon class="size-4 shrink-0" />
                 <span>{t('home.emptyImportButton')}</span>
               </button>
             </div>
@@ -233,6 +248,17 @@ export function HomeScreen({ banner, onOpenGroup }: HomeScreenProps) {
                 );
               })}
             </ul>
+
+            <div class="pt-1">
+              <button
+                type="button"
+                onClick={() => setOpenLinkOpen(true)}
+                class="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:text-zinc-400 dark:hover:bg-zinc-800/70 dark:hover:text-zinc-100"
+              >
+                <LinkIcon class="size-4 shrink-0" />
+                <span>{t('home.openLinkButton')}</span>
+              </button>
+            </div>
           </section>
         )}
       </AppShell>
@@ -241,6 +267,12 @@ export function HomeScreen({ banner, onOpenGroup }: HomeScreenProps) {
         open={newGroupOpen}
         onClose={() => setNewGroupOpen(false)}
         onCreated={handleGroupCreated}
+      />
+
+      <OpenGroupLinkSheet
+        open={openLinkOpen}
+        onClose={() => setOpenLinkOpen(false)}
+        onOpenGroup={handleOpenGroupFromLink}
       />
 
       <AppSettingsSheet

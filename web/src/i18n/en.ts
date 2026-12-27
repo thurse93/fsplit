@@ -24,12 +24,30 @@ export const en = {
   'home.emptyTitle': 'No groups yet',
   'home.emptyBody': 'Split expenses without an account — the group link is your key.',
   'home.emptyCreateButton': 'Create new group',
+  'home.openLinkButton': 'Open group via link',
   'home.emptyImportButton': 'Import groups from another device',
   'home.unnamedGroup': 'Untitled group',
   'home.statusLocalOnly': 'Local only',
   'home.statusLocalPendingCount': 'Local only · {{count}} pending',
   'home.statusPendingCount': '{{count}} pending',
   'home.statusExpired': 'Expired · Read-only',
+
+  'openLink.title': 'Open group via link',
+  'openLink.description': 'Paste a full group link to open it directly in the app.',
+  'openLink.inputLabel': 'Group link',
+  'openLink.inputPlaceholder': 'https://…/#v1.…',
+  'openLink.submitButton': 'Open',
+  'openLink.errorEmpty': 'Please enter a group link.',
+  'openLink.errorInvalidUrl':
+    'Please paste a complete link starting with https:// (for example https://…/#v1.…).',
+  'openLink.errorOriginMismatch':
+    'This link belongs to {{linkOrigin}}, not {{expectedOrigin}}. Only links for this instance can be opened here.',
+  'openLink.errorMissingKey':
+    'The group key (#v1.…) is missing from this link. Make sure you copied the complete link.',
+  'openLink.errorUnsupportedVersion':
+    'This link uses protocol version v{{version}}, which is not supported by this version of fsplit. Please update the app.',
+  'openLink.errorInvalidKey':
+    'The group key in this link is invalid or incomplete. Ask the sender to share the full link again.',
 
   'newGroup.title': 'New group',
   'newGroup.nameLabel': 'Group name',

@@ -1,10 +1,8 @@
 ## Aktueller Fokus & Exakter nächster Schritt
 
-## Aktueller Fokus & Exakter nächster Schritt
-
-* **Aktuelle Phase:** Phase 4 – PWA-Oberfläche & Integration
-* **Aktive Notebook-Quellen:** `snapshots/meta.md` + `snapshots/spec_ui.md` + `snapshots/web_core_api.md` + `snapshots/web_ui_shared.md` + `snapshots/web_ui_focus.md`
-* **Exakter nächster Schritt:** Gruppenlink direkt in der App öffnen
+* **Aktuelle Phase:** Phase 5 – Betrieb & Release v1
+* **Aktive Notebook-Quellen:** `snapshots/meta.md` + `snapshots/specs.md` + `snapshots/backend.md`
+* **Exakter nächster Schritt:** Container-Build (einzelnes leichtgewichtiges Image) & Konfigurations-/Reverse-Proxy-Dokumentation (`README.md`)
 
 ---
 
@@ -41,7 +39,7 @@
   - **Speicher, Reconnect & stille Updates:** Stilles `navigator.storage.persist()` beim App-Start (Best-Effort), `window`-`online`-Trigger für Sync (`HomeScreen`, `GroupScreen`) und Announcement sowie stille SW-Update-Prüfung bei `visibilitychange` (ohne Banner/Reload-Dialog).
   - **Verifikation:** Playwright-E2E-Test gegen den Produktions-Build (SW-Registrierung, Offline-Reload, lokale Bearbeitung, Sync nach Reconnect).
 
-- [ ] **Gruppenlink direkt in der App öffnen** *(Konzept vor Umsetzung)*
+- [x] **Gruppenlink direkt in der App öffnen** *(Konzept vor Umsetzung)*
   - Direkte Eingabe bzw. Einfügen eines Gruppenlinks (`https://<host>/#v1.<secret>` oder `#v1.<secret>`) innerhalb der App als pragmatischer Ausweg für fehlendes Link-Capturing in iOS-Homescreen-PWAs sowie In-App-Browser.
   - *Offener Konzeptpunkt:* Geeignete UI-Platzierung vor der Umsetzung klären und in `docs/ui.md` festhalten.
 
