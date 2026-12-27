@@ -100,14 +100,14 @@ export function AppSettingsSheet({
     }, 3000);
   };
 
-  const buildExportJson = async (): Promise<string | null> => {
+  const buildExportJson = async (space: number = 2): Promise<string | null> => {
     const groups = await storage.listGroups();
     setGroupCount(groups.length);
     if (groups.length === 0) {
       return null;
     }
     const payload = buildLinksExport(groups, window.location.origin);
-    return JSON.stringify(payload, null, 2);
+    return JSON.stringify(payload, null, space);
   };
 
   const handleDownloadExport = async () => {
@@ -130,7 +130,7 @@ export function AppSettingsSheet({
   };
 
   const handleCopyExport = async () => {
-    const json = await buildExportJson();
+    const json = await buildExportJson(0);
     if (!json) return;
 
     if (!navigator.clipboard?.writeText) {

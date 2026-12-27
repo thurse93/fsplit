@@ -2,7 +2,7 @@
 
 * **Aktuelle Phase:** Offene Punkte & Bugs vor Phase 5 (UI-Feinschliff)
 * **Aktive Notebook-Quellen:** `snapshots/meta.md` + `snapshots/spec_ui.md` + `snapshots/web_core_api.md` + `snapshots/web_ui_shared.md` + `snapshots/web_ui_focus.md`
-* **Exakter nächster Schritt:** **„Das bin ich“-Button in den Gruppen-Einstellungen entschärfen:** Überbetonung und missverständliche Formulierung bei mehreren Teilnehmern auflösen (Konzept zuerst in `docs/ui.md`, dann Umsetzung in `GroupSettingsSheet` inkl. i18n).
+* **Exakter nächster Schritt:** Share-Link für die Gruppe erzeugen?
 
 ---
 
@@ -51,19 +51,7 @@
 
 ## Bekannte Bugs & Offene Punkte
 
-* **Währungen (3-Paket-Schnitt):**
-  * [x] **Paket 1 – Browser-`Intl`-Datenbasis:** Statische Währungstabelle durch `Intl.supportedValuesOf`, `Intl.DisplayNames` und lazy `Intl.NumberFormat` (`minorUnitDigits`) ersetzt; `popularCodes`-Parameter und Default-Vorauswahl vorbereitet.
-  * [x] **Paket 2 – Backend-Konfigurierbarkeit (`FSPLIT_POPULAR_CURRENCIES`) & Client-Caching:** Konfiguration im Go-Backend validieren, über `GET /api/v1/meta` ausliefern, lokal in `appState` cachen und in `NewGroupSheet.tsx` anbinden (erster gültiger Code als Default-Vorauswahl).
-  * [x] **Paket 3 – Auswahl-Menü Währung ist unintuitiv:** Suche und Währungsliste sind aktuell zwei optisch getrennte Elemente. Besser wäre es, Suche und Liste optisch und funktional zu einem Element zusammenzufassen. Verschiedene Ideen dazu (schließen sich tw. aus):
-    * Idee: Währungsauswahl ist ein Dropdown-Menü, das durchsucht werden kann
-    * Idee: Die Liste kommt zuerst, das Suchfeld ist Teilelement der Liste
-    * Idee: Erstes Element im Ergebnis der Währungssuche sollte per Enter ausgewählt werden können
-    * Alles unter Wahrung der Barrierefreiheit (Konzept zuerst in `docs/ui.md` festhalten)
-* [x] "Das bin ich"-Button überbetont: Bei mehreren Teilnehmern steht das einzelne "Du" dem mehrfach vorkommenden "Das bin ich" gegenüber.
-  Abgesehen davon, dass die Formulierung verwirrend ist ("Das bin ich" kann auch als Information und nicht als Aktion interpretiert werden)
-  sind ist der Aktionswechsel im Vergleich zur relevanten information überbetont.
-* **Import JSON komprimieren**: Das Import-JSON wird aktuell mit allen Whitespaces erstellt. Da es sich hier nur um ein Transfer-Format handelt, dass normalerweise kein Mensch lesen muss,
-  könnte man sich überlegen, die Whitespaces zugunsten einer kleineren Datei / Zwischenablage wegzulassen.
+* Share-Link für die Gruppe erzeugen?
 
 ---
 
