@@ -628,7 +628,9 @@ Die konkrete Steuerung des Sync-Lifecycles in den Ansichten, Sheets und bei Rout
 * **`outbox`** (Key: `[groupId, localOrder]`): Noch nicht synchronisierte lokale Events (`groupId`, `localOrder`,
   `eventId`, `v`, `iv`, `payload`)
 * **`appState`** (Key: `key`): Lokale App-Einstellungen (`locale`, `dismissedAnnouncementId`, `popularCurrencies`)
-  * Key **`popularCurrencies`**: JSON-serialisiertes String-Array der zuletzt über `GET /api/v1/meta` empfangenen ISO-4217-Codes (z. B. `["CHF","EUR","USD"]`). Wird beim App-Start geladen und bei erfolgreichem Meta-Fetch aktualisiert; bei Offline/Fehler bleibt der zuletzt gespeicherte Wert erhalten.
+    * Key **`popularCurrencies`**: JSON-serialisiertes String-Array der zuletzt über `GET /api/v1/meta` empfangenen
+      ISO-4217-Codes (z. B. `["CHF","EUR","USD"]`). Wird beim App-Start geladen und bei erfolgreichem Meta-Fetch
+      aktualisiert; bei Offline/Fehler bleibt der zuletzt gespeicherte Wert erhalten.
 
 ### 8.3 Einmaliger Link-Export/-Import (Gerätewechsel)
 
@@ -679,3 +681,47 @@ Alle Konfigurationswerte werden über Umgebungsvariablen gesteuert.
 | `FSPLIT_ANNOUNCEMENT`       | *(leer)*                                          | Optionaler Text für das Betreiber-Banner (unterstützt sichere Basis-Formatierung)              |
 | `FSPLIT_POPULAR_CURRENCIES` | `USD,EUR,GBP,CHF,JPY,CAD,AUD,PLN,CZK,SEK,NOK,DKK` | Kommagetrennte Liste 3-stelliger ISO-4217-Codes.                                               |
 | `FSPLIT_LOG_LEVEL`          | `info`                                            | Log-Level (`debug`, `info`, `warn`, `error`); sensible Header/Fragmente werden niemals geloggt |
+| `FSPLIT_LOG_FORMAT`         | `text`                                            | Log-Ausgabeformat (`text` oder `json`, case-insensitive)                                       |
+
+## 10. Backend-Logging & Datensparsamkeit
+
+Das Backend schreibt strukturierte Logs über Go `log/slog` ausschließlich auf `stdout` (Container-/systemd-kompatibel,
+kein eigenes Dateilogging). Go-interne Servermeldungen (`http.Server.ErrorLog`) werden auf Level `WARN` über denselben
+`slog`-Handler geleitet; Konfigurationsfehler beim Start berücksichtigen nach Möglichkeit bereits `FSPLIT_LOG_FORMAT`.
+
+### 10.1 Stilles Standardverhalten (Proxy-First)
+
+Auf dem Standard-Level `info` schreibt das Backend **keine einzelnen HTTP-Access-Logs**. Verbindungs- und IP-bezogene
+Zugriffslogs gehören bei Bedarf in den vorgeschalteten Reverse Proxy. Einzelne HTTP-Requests werden vom Backend erst ab
+`debug` protokolliert.
+
+### 10.2 Zuordnung zu den Log-Leveln
+
+| Level       | Zweck                                           | Verbindliche Einträge                                                                                                                                                                                                                                                                                                                                                             |
+|:------------|:------------------------------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **`ERROR`** | Betriebs- oder Programmfehler (Handlungsbedarf) | Start-/Konfigurations-/Shutdown- und DB-Fehler, unerwartete `5xx`-Store- oder JSON-Marshaling-Fehler, fehlgeschlagene `/healthz`-DB-Pings (`503`), abgefangene Handler-Panics (Recovery-Middleware liefert `500`-JSON), Cleanup-Worker-Fehler                                                                                                                                     |
+| **`WARN`**  | Ungewöhnliches Verhalten, Missbrauch, Engpass   | Auffällige API-Clientfehler (`400`, `401`, `409`, `413`, `415` auf `/api/*` – ausdrücklich **nicht** `404`), langsame Requests (`duration >= 1s`, z. B. SQLite-Lock-Konkurrenz) sowie interne `http.Server.ErrorLog`-Meldungen                                                                                                                                                    |
+| **`INFO`**  | Lebenszyklus & periodische Bereinigung          | Server-Start (inkl. nicht-sensibler Konfigurationsübersicht inkl. `logFormat`), regulärer Shutdown, Hinweis bei deaktivierter TTL (`TTL=0`) sowie erfolgreiche Cleanup-Durchläufe mit `deleted > 0` (inkl. `durationMs`)                                                                                                                                                          |
+| **`DEBUG`** | Entwicklung & Fehlersuche                       | Ein kompakter Eintrag pro HTTP-Request (`/api/*`, `/healthz`, SPA/Assets) mit `method`, `route`, `status`, `bytes`, `durationMs` (und optional `group`-Tag); Sync-Eckdaten in Gruppen-Handlern (`created`, `incoming`, `accepted`, `after`, `returned`, `lastSeq`, `hasMore`) sowie konkrete `4xx`-Ablehnungsgründe; Cleanup-Durchläufe auch bei `deleted = 0` inkl. `durationMs` |
+
+### 10.3 Sicherheit, Datenschutz & Anti-Enumeration
+
+* **Strikte Ausschlussliste (auf keinem Level):** `Authorization`-Header, `accessToken`, `access_token_hash`,
+  Request-/Response-Bodies, `payload`, `iv`, `eventId`, rohe `groupId`, pauschale Header-/Query-Dumps, Client-IPs
+  (`RemoteAddr`, `X-Forwarded-For`, `X-Real-IP`), `User-Agent`, `Referer`, `Origin` sowie der Klartext von
+  `FSPLIT_ANNOUNCEMENT` (beim Start weiterhin nur `announcementConfigured=true|false`).
+* **Route-Pattern statt Rohpfad:** HTTP-Logs protokollieren ausschließlich das von `net/http` gematchte Route-Pattern
+  (`r.Pattern`, z. B. `GET /api/v1/groups/{groupId}/events` oder `/api/`). Ist kein Pattern gematcht, wird ein fester
+  Platzhalter (`<unmatched>`) statt `r.URL.Path` geloggt, sodass auch bei fehlerhaften Requests keine Pfadsegmente
+  leaken.
+* **Ephemeres Gruppen-Tag per Prozess-HMAC (nur `DEBUG`):** Beim Serverstart erzeugt das Backend einmalig einen
+  zufälligen 32-Byte-Schlüssel im Arbeitsspeicher (`crypto/rand`, niemals persistiert oder geloggt). Für
+  Gruppen-Requests
+  wird daraus ausschließlich auf `DEBUG` ein kurzes Korrelations-Tag berechnet – die ersten **8 Hex-Zeichen** (32 Bit)
+  von `HMAC-SHA256(processKey, groupId)` im Feld `group`. Auf `INFO`, `WARN` und `ERROR` wird dieses Tag niemals
+  geloggt. So bleiben zusammengehörige Sync-Vorgänge in Dev-Sessions verfolgbar, ohne Rückrechenbarkeit auf `groupId`,
+  ohne Abgleichbarkeit mit der SQLite-Datenbank und mit automatischer Rotation bei jedem Neustart.
+* **`404 Not Found` bleibt unterhalb von `WARN`:** Da `404` im Anti-Enumeration- und TTL-Design ein regulärer
+  Alltagsfall
+  ist (abgelaufene Gruppe, Tippfehler, Offline-Ersteller), löst `404` kein `WARN` aus, sondern erscheint erst auf
+  `DEBUG`.

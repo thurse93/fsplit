@@ -1,8 +1,8 @@
 ## Aktueller Fokus & Exakter nächster Schritt
 
-* **Aktuelle Phase:** Offene Punkte & Bugs vor Phase 5 (UI-Feinschliff)
-* **Aktive Notebook-Quellen:** `snapshots/meta.md` + `snapshots/spec_ui.md` + `snapshots/web_core_api.md` + `snapshots/web_ui_shared.md` + `snapshots/web_ui_focus.md`
-* **Exakter nächster Schritt:** Share-Link für die Gruppe erzeugen?
+* **Aktuelle Phase:** Phase 5 – Betrieb & Release v1 (Backend-Logging)
+* **Aktive Notebook-Quellen:** `snapshots/meta.md` + `snapshots/specs.md` + `snapshots/backend.md`
+* **Exakter nächster Schritt:** Arbeitspaket „Backend-Logging & Datensparsamkeit“ gemäß `docs/protocol.md` (Abschnitt 9 & 10) umsetzen (`FSPLIT_LOG_FORMAT`, stilles `INFO`, Request-/Recovery-Middleware, ephemeres Prozess-HMAC-Tag auf `DEBUG`, `/healthz`- und Cleanup-Logs) und über `make lint` + `make test-go` absichern.
 
 ---
 
@@ -44,6 +44,7 @@
   - *Offener Konzeptpunkt:* Geeignete UI-Platzierung vor der Umsetzung klären und in `docs/ui.md` festhalten.
 
 ### Phase 5: Betrieb & Release v1
+* [ ] Backend-Logging & Datensparsamkeit (`FSPLIT_LOG_FORMAT`, stilles `INFO`, `WARN` für auffällige API-Fehler/Slow-Requests, `DEBUG`-Request-/Sync-Logs inkl. ephemerem Prozess-HMAC-Gruppen-Tag, Panic-Recovery, `/healthz`-`ERROR`, `http.Server.ErrorLog`)
 * [ ] Container-Build (einzelnes leichtgewichtiges Image) & Konfigurations-/Reverse-Proxy-Dokumentation (`README.md`)
 * [ ] End-to-End-Abnahme aller Kern- und Randfälle über die E2E-Suite (Offline-Erstellung, Ablauf/Read-Only, Konflikt-Auflösung, Undo, Link-Transfer)
 
@@ -51,14 +52,13 @@
 
 ## Bekannte Bugs & Offene Punkte
 
-* Share-Link für die Gruppe erzeugen?
+* (keine offenen Punkte)
 
 ---
 
 ## Backlog (nach v1 – architektonisch offen gehalten)
 
 * [ ] Weiterführende clientseitige Auswertungen & Diagramme (z. B. Ausgaben pro Person, Zeitverlauf)
-* [ ] Sinnvolle Log-Einträge für die jeweiligen Log Level / Access Logs für das Backend
 * [ ] Unterstützung mehrerer Zahler in der Benutzeroberfläche (im Datenmodell ab v1 vorbereitet)
 * [ ] Weitere Sprachpakete (z. B. Französisch, Italienisch, Spanisch; optional RTL-Sprachen)
 * [ ] Zusätzliche Datenbank-Backends (z. B. PostgreSQL über die gekapselte Speicherschnittstelle)
