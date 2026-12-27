@@ -1,191 +1,198 @@
+import { MAX_MINOR_UNIT_DIGITS, MIN_MINOR_UNIT_DIGITS } from '../domain/types';
 import type { SupportedLocale } from '../i18n';
 
-export interface CurrencyInfo {
+export interface CurrencyOption {
   readonly code: string;
   readonly name: string;
-  readonly minorUnitDigits: 0 | 2 | 3;
-  readonly common?: boolean;
+  readonly popular: boolean;
+}
+
+export interface PartitionedCurrencies {
+  readonly popular: readonly CurrencyOption[];
+  readonly other: readonly CurrencyOption[];
 }
 
 export const DEFAULT_CURRENCY_CODE = 'EUR';
 
 /**
- * Built-in active ISO-4217 currency table with official minor unit digits.
- * Common currencies appear first in recommended display order.
+ * Default priority list for common currencies and minimal fallback when
+ * `Intl.supportedValuesOf('currency')` is unavailable.
  */
-export const CURRENCIES: readonly CurrencyInfo[] = [
-  // Common currencies pinned at the top
-  { code: 'EUR', name: 'Euro', minorUnitDigits: 2, common: true },
-  { code: 'USD', name: 'US Dollar', minorUnitDigits: 2, common: true },
-  { code: 'CHF', name: 'Swiss Franc', minorUnitDigits: 2, common: true },
-  { code: 'GBP', name: 'British Pound', minorUnitDigits: 2, common: true },
-  { code: 'JPY', name: 'Japanese Yen', minorUnitDigits: 0, common: true },
-  { code: 'CAD', name: 'Canadian Dollar', minorUnitDigits: 2, common: true },
-  { code: 'AUD', name: 'Australian Dollar', minorUnitDigits: 2, common: true },
-  { code: 'PLN', name: 'Polish Zloty', minorUnitDigits: 2, common: true },
-  { code: 'CZK', name: 'Czech Koruna', minorUnitDigits: 2, common: true },
-  { code: 'SEK', name: 'Swedish Krona', minorUnitDigits: 2, common: true },
-  { code: 'NOK', name: 'Norwegian Krone', minorUnitDigits: 2, common: true },
-  { code: 'DKK', name: 'Danish Krone', minorUnitDigits: 2, common: true },
-
-  // All other active ISO-4217 currencies (alphabetical by code)
-  { code: 'AED', name: 'UAE Dirham', minorUnitDigits: 2 },
-  { code: 'AFN', name: 'Afghan Afghani', minorUnitDigits: 2 },
-  { code: 'ALL', name: 'Albanian Lek', minorUnitDigits: 2 },
-  { code: 'AMD', name: 'Armenian Dram', minorUnitDigits: 2 },
-  { code: 'AOA', name: 'Angolan Kwanza', minorUnitDigits: 2 },
-  { code: 'ARS', name: 'Argentine Peso', minorUnitDigits: 2 },
-  { code: 'AWG', name: 'Aruban Florin', minorUnitDigits: 2 },
-  { code: 'AZN', name: 'Azerbaijani Manat', minorUnitDigits: 2 },
-  { code: 'BAM', name: 'Bosnia-Herzegovina Convertible Mark', minorUnitDigits: 2 },
-  { code: 'BBD', name: 'Barbadian Dollar', minorUnitDigits: 2 },
-  { code: 'BDT', name: 'Bangladeshi Taka', minorUnitDigits: 2 },
-  { code: 'BGN', name: 'Bulgarian Lev', minorUnitDigits: 2 },
-  { code: 'BHD', name: 'Bahraini Dinar', minorUnitDigits: 3 },
-  { code: 'BIF', name: 'Burundian Franc', minorUnitDigits: 0 },
-  { code: 'BMD', name: 'Bermudan Dollar', minorUnitDigits: 2 },
-  { code: 'BND', name: 'Brunei Dollar', minorUnitDigits: 2 },
-  { code: 'BOB', name: 'Bolivian Boliviano', minorUnitDigits: 2 },
-  { code: 'BRL', name: 'Brazilian Real', minorUnitDigits: 2 },
-  { code: 'BSD', name: 'Bahamian Dollar', minorUnitDigits: 2 },
-  { code: 'BTN', name: 'Bhutanese Ngultrum', minorUnitDigits: 2 },
-  { code: 'BWP', name: 'Botswanan Pula', minorUnitDigits: 2 },
-  { code: 'BYN', name: 'Belarusian Ruble', minorUnitDigits: 2 },
-  { code: 'BZD', name: 'Belize Dollar', minorUnitDigits: 2 },
-  { code: 'CDF', name: 'Congolese Franc', minorUnitDigits: 2 },
-  { code: 'CLP', name: 'Chilean Peso', minorUnitDigits: 0 },
-  { code: 'CNY', name: 'Chinese Yuan', minorUnitDigits: 2 },
-  { code: 'COP', name: 'Colombian Peso', minorUnitDigits: 2 },
-  { code: 'CRC', name: 'Costa Rican Colon', minorUnitDigits: 2 },
-  { code: 'CUP', name: 'Cuban Peso', minorUnitDigits: 2 },
-  { code: 'CVE', name: 'Cape Verdean Escudo', minorUnitDigits: 2 },
-  { code: 'DJF', name: 'Djiboutian Franc', minorUnitDigits: 0 },
-  { code: 'DOP', name: 'Dominican Peso', minorUnitDigits: 2 },
-  { code: 'DZD', name: 'Algerian Dinar', minorUnitDigits: 2 },
-  { code: 'EGP', name: 'Egyptian Pound', minorUnitDigits: 2 },
-  { code: 'ERN', name: 'Eritrean Nakfa', minorUnitDigits: 2 },
-  { code: 'ETB', name: 'Ethiopian Birr', minorUnitDigits: 2 },
-  { code: 'FJD', name: 'Fijian Dollar', minorUnitDigits: 2 },
-  { code: 'FKP', name: 'Falkland Islands Pound', minorUnitDigits: 2 },
-  { code: 'GEL', name: 'Georgian Lari', minorUnitDigits: 2 },
-  { code: 'GHS', name: 'Ghanaian Cedi', minorUnitDigits: 2 },
-  { code: 'GIP', name: 'Gibraltar Pound', minorUnitDigits: 2 },
-  { code: 'GMD', name: 'Gambian Dalasi', minorUnitDigits: 2 },
-  { code: 'GNF', name: 'Guinean Franc', minorUnitDigits: 0 },
-  { code: 'GTQ', name: 'Guatemalan Quetzal', minorUnitDigits: 2 },
-  { code: 'GYD', name: 'Guyanaese Dollar', minorUnitDigits: 2 },
-  { code: 'HKD', name: 'Hong Kong Dollar', minorUnitDigits: 2 },
-  { code: 'HNL', name: 'Honduran Lempira', minorUnitDigits: 2 },
-  { code: 'HTG', name: 'Haitian Gourde', minorUnitDigits: 2 },
-  { code: 'HUF', name: 'Hungarian Forint', minorUnitDigits: 2 },
-  { code: 'IDR', name: 'Indonesian Rupiah', minorUnitDigits: 2 },
-  { code: 'ILS', name: 'Israeli New Shekel', minorUnitDigits: 2 },
-  { code: 'INR', name: 'Indian Rupee', minorUnitDigits: 2 },
-  { code: 'IQD', name: 'Iraqi Dinar', minorUnitDigits: 3 },
-  { code: 'IRR', name: 'Iranian Rial', minorUnitDigits: 2 },
-  { code: 'ISK', name: 'Icelandic Krona', minorUnitDigits: 0 },
-  { code: 'JMD', name: 'Jamaican Dollar', minorUnitDigits: 2 },
-  { code: 'JOD', name: 'Jordanian Dinar', minorUnitDigits: 3 },
-  { code: 'KES', name: 'Kenyan Shilling', minorUnitDigits: 2 },
-  { code: 'KGS', name: 'Kyrgystani Som', minorUnitDigits: 2 },
-  { code: 'KHR', name: 'Cambodian Riel', minorUnitDigits: 2 },
-  { code: 'KMF', name: 'Comorian Franc', minorUnitDigits: 0 },
-  { code: 'KRW', name: 'South Korean Won', minorUnitDigits: 0 },
-  { code: 'KWD', name: 'Kuwaiti Dinar', minorUnitDigits: 3 },
-  { code: 'KYD', name: 'Cayman Islands Dollar', minorUnitDigits: 2 },
-  { code: 'KZT', name: 'Kazakhstani Tenge', minorUnitDigits: 2 },
-  { code: 'LAK', name: 'Laotian Kip', minorUnitDigits: 2 },
-  { code: 'LBP', name: 'Lebanese Pound', minorUnitDigits: 2 },
-  { code: 'LKR', name: 'Sri Lankan Rupee', minorUnitDigits: 2 },
-  { code: 'LRD', name: 'Liberian Dollar', minorUnitDigits: 2 },
-  { code: 'LSL', name: 'Lesotho Loti', minorUnitDigits: 2 },
-  { code: 'LYD', name: 'Libyan Dinar', minorUnitDigits: 3 },
-  { code: 'MAD', name: 'Moroccan Dirham', minorUnitDigits: 2 },
-  { code: 'MDL', name: 'Moldovan Leu', minorUnitDigits: 2 },
-  { code: 'MGA', name: 'Malagasy Ariary', minorUnitDigits: 2 },
-  { code: 'MKD', name: 'Macedonian Denar', minorUnitDigits: 2 },
-  { code: 'MMK', name: 'Myanmar Kyat', minorUnitDigits: 2 },
-  { code: 'MNT', name: 'Mongolian Tugrik', minorUnitDigits: 2 },
-  { code: 'MOP', name: 'Macanese Pataca', minorUnitDigits: 2 },
-  { code: 'MRU', name: 'Mauritanian Ouguiya', minorUnitDigits: 2 },
-  { code: 'MUR', name: 'Mauritian Rupee', minorUnitDigits: 2 },
-  { code: 'MVR', name: 'Maldivian Rufiyaa', minorUnitDigits: 2 },
-  { code: 'MWK', name: 'Malawian Kwacha', minorUnitDigits: 2 },
-  { code: 'MXN', name: 'Mexican Peso', minorUnitDigits: 2 },
-  { code: 'MYR', name: 'Malaysian Ringgit', minorUnitDigits: 2 },
-  { code: 'MZN', name: 'Mozambican Metical', minorUnitDigits: 2 },
-  { code: 'NAD', name: 'Namibian Dollar', minorUnitDigits: 2 },
-  { code: 'NGN', name: 'Nigerian Naira', minorUnitDigits: 2 },
-  { code: 'NIO', name: 'Nicaraguan Cordoba', minorUnitDigits: 2 },
-  { code: 'NPR', name: 'Nepalese Rupee', minorUnitDigits: 2 },
-  { code: 'NZD', name: 'New Zealand Dollar', minorUnitDigits: 2 },
-  { code: 'OMR', name: 'Omani Rial', minorUnitDigits: 3 },
-  { code: 'PAB', name: 'Panamanian Balboa', minorUnitDigits: 2 },
-  { code: 'PEN', name: 'Peruvian Sol', minorUnitDigits: 2 },
-  { code: 'PGK', name: 'Papua New Guinean Kina', minorUnitDigits: 2 },
-  { code: 'PHP', name: 'Philippine Peso', minorUnitDigits: 2 },
-  { code: 'PKR', name: 'Pakistani Rupee', minorUnitDigits: 2 },
-  { code: 'PYG', name: 'Paraguayan Guarani', minorUnitDigits: 0 },
-  { code: 'QAR', name: 'Qatari Rial', minorUnitDigits: 2 },
-  { code: 'RON', name: 'Romanian Leu', minorUnitDigits: 2 },
-  { code: 'RSD', name: 'Serbian Dinar', minorUnitDigits: 2 },
-  { code: 'RUB', name: 'Russian Ruble', minorUnitDigits: 2 },
-  { code: 'RWF', name: 'Rwandan Franc', minorUnitDigits: 0 },
-  { code: 'SAR', name: 'Saudi Riyal', minorUnitDigits: 2 },
-  { code: 'SBD', name: 'Solomon Islands Dollar', minorUnitDigits: 2 },
-  { code: 'SCR', name: 'Seychellois Rupee', minorUnitDigits: 2 },
-  { code: 'SDG', name: 'Sudanese Pound', minorUnitDigits: 2 },
-  { code: 'SGD', name: 'Singapore Dollar', minorUnitDigits: 2 },
-  { code: 'SHP', name: 'Saint Helena Pound', minorUnitDigits: 2 },
-  { code: 'SLE', name: 'Sierra Leonean Leone', minorUnitDigits: 2 },
-  { code: 'SOS', name: 'Somali Shilling', minorUnitDigits: 2 },
-  { code: 'SRD', name: 'Surinamese Dollar', minorUnitDigits: 2 },
-  { code: 'SSP', name: 'South Sudanese Pound', minorUnitDigits: 2 },
-  { code: 'STN', name: 'Sao Tome and Principe Dobra', minorUnitDigits: 2 },
-  { code: 'SYP', name: 'Syrian Pound', minorUnitDigits: 2 },
-  { code: 'SZL', name: 'Swazi Lilangeni', minorUnitDigits: 2 },
-  { code: 'THB', name: 'Thai Baht', minorUnitDigits: 2 },
-  { code: 'TJS', name: 'Tajikistani Somoni', minorUnitDigits: 2 },
-  { code: 'TMT', name: 'Turkmenistani Manat', minorUnitDigits: 2 },
-  { code: 'TND', name: 'Tunisian Dinar', minorUnitDigits: 3 },
-  { code: 'TOP', name: 'Tongan Paanga', minorUnitDigits: 2 },
-  { code: 'TRY', name: 'Turkish Lira', minorUnitDigits: 2 },
-  { code: 'TTD', name: 'Trinidad and Tobago Dollar', minorUnitDigits: 2 },
-  { code: 'TWD', name: 'New Taiwan Dollar', minorUnitDigits: 2 },
-  { code: 'TZS', name: 'Tanzanian Shilling', minorUnitDigits: 2 },
-  { code: 'UAH', name: 'Ukrainian Hryvnia', minorUnitDigits: 2 },
-  { code: 'UGX', name: 'Ugandan Shilling', minorUnitDigits: 0 },
-  { code: 'UYU', name: 'Uruguayan Peso', minorUnitDigits: 2 },
-  { code: 'UZS', name: 'Uzbekistani Som', minorUnitDigits: 2 },
-  { code: 'VES', name: 'Venezuelan Bolivar', minorUnitDigits: 2 },
-  { code: 'VND', name: 'Vietnamese Dong', minorUnitDigits: 0 },
-  { code: 'VUV', name: 'Vanuatu Vatu', minorUnitDigits: 0 },
-  { code: 'WST', name: 'Samoan Tala', minorUnitDigits: 2 },
-  { code: 'XAF', name: 'Central African CFA Franc', minorUnitDigits: 0 },
-  { code: 'XCD', name: 'East Caribbean Dollar', minorUnitDigits: 2 },
-  { code: 'XOF', name: 'West African CFA Franc', minorUnitDigits: 0 },
-  { code: 'XPF', name: 'CFP Franc', minorUnitDigits: 0 },
-  { code: 'YER', name: 'Yemeni Rial', minorUnitDigits: 2 },
-  { code: 'ZAR', name: 'South African Rand', minorUnitDigits: 2 },
-  { code: 'ZMW', name: 'Zambian Kwacha', minorUnitDigits: 2 },
+export const DEFAULT_POPULAR_CURRENCY_CODES: readonly string[] = [
+  'EUR',
+  'USD',
+  'CHF',
+  'GBP',
+  'JPY',
+  'CAD',
+  'AUD',
+  'PLN',
+  'CZK',
+  'SEK',
+  'NOK',
+  'DKK',
 ];
 
-export const COMMON_CURRENCIES: readonly CurrencyInfo[] = CURRENCIES.filter(
-  (item) => item.common === true,
-);
+const DEFAULT_MINOR_UNIT_DIGITS = 2;
+const ISO_CURRENCY_CODE_RE = /^[A-Z]{3}$/;
 
-export const OTHER_CURRENCIES: readonly CurrencyInfo[] = CURRENCIES.filter(
-  (item) => item.common !== true,
-);
+/**
+ * Non-circulating ISO-4217 fund, bond, unit-of-account, precious-metal, and
+ * test codes excluded from the picker while keeping circulating regional
+ * currencies (e.g. XAF, XCD, XOF, XPF).
+ */
+const EXCLUDED_CURRENCY_CODES = new Set<string>([
+  'BOV',
+  'CHE',
+  'CHW',
+  'CLF',
+  'COU',
+  'MXV',
+  'USN',
+  'USS',
+  'UYI',
+  'UYW',
+  'XAG',
+  'XAU',
+  'XBA',
+  'XBB',
+  'XBC',
+  'XBD',
+  'XDR',
+  'XPD',
+  'XPT',
+  'XSU',
+  'XTS',
+  'XUA',
+  'XXX',
+]);
 
-const CURRENCY_BY_CODE = new Map<string, CurrencyInfo>(CURRENCIES.map((item) => [item.code, item]));
+interface CurrencyCatalogEntry {
+  readonly code: string;
+  readonly codeLower: string;
+  readonly name: string;
+  readonly nameLower: string;
+  readonly englishNameLower: string;
+}
 
-const displayNamesCache = new Map<SupportedLocale, Intl.DisplayNames | null>();
+type IntlWithSupportedValues = typeof Intl & {
+  readonly supportedValuesOf?: (key: 'currency') => string[];
+};
 
-function getCurrencyDisplayNames(locale: SupportedLocale): Intl.DisplayNames | null {
+let supportedCodesCache: readonly string[] | null = null;
+let supportedCodeSetCache: ReadonlySet<string> | null = null;
+const displayNamesCache = new Map<string, Intl.DisplayNames | null>();
+const minorUnitDigitsCache = new Map<string, number>();
+const catalogCache = new Map<SupportedLocale, readonly CurrencyCatalogEntry[]>();
+
+function normalizeCurrencyCode(code: string): string {
+  return code.trim().toUpperCase();
+}
+
+function loadSupportedCurrencyCodes(): readonly string[] {
+  const seen = new Set<string>();
+  const supportedValuesOf = (Intl as IntlWithSupportedValues).supportedValuesOf;
+
+  if (typeof supportedValuesOf === 'function') {
+    try {
+      const rawCodes = supportedValuesOf.call(Intl, 'currency');
+      for (const raw of rawCodes) {
+        const code = normalizeCurrencyCode(raw);
+        if (ISO_CURRENCY_CODE_RE.test(code) && !EXCLUDED_CURRENCY_CODES.has(code)) {
+          seen.add(code);
+        }
+      }
+    } catch {
+      // Fall back to the built-in default currency codes below.
+    }
+  }
+
+  if (seen.size === 0) {
+    for (const code of DEFAULT_POPULAR_CURRENCY_CODES) {
+      seen.add(code);
+    }
+  }
+
+  return Array.from(seen).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+function getSupportedCurrencyCodeSet(): ReadonlySet<string> {
+  if (!supportedCodeSetCache) {
+    supportedCodesCache = loadSupportedCurrencyCodes();
+    supportedCodeSetCache = new Set(supportedCodesCache);
+  }
+  return supportedCodeSetCache;
+}
+
+/**
+ * Returns all supported active ISO-4217 currency codes sorted alphabetically.
+ * Backed by `Intl.supportedValuesOf('currency')` with a built-in fallback list.
+ */
+export function getSupportedCurrencyCodes(): readonly string[] {
+  if (!supportedCodesCache) {
+    supportedCodesCache = loadSupportedCurrencyCodes();
+    supportedCodeSetCache = new Set(supportedCodesCache);
+  }
+  return supportedCodesCache;
+}
+
+/**
+ * Checks whether a currency code is present in the supported ISO-4217 set.
+ */
+export function isSupportedCurrencyCode(code: string): boolean {
+  return getSupportedCurrencyCodeSet().has(normalizeCurrencyCode(code));
+}
+
+/**
+ * Normalizes, deduplicates, and filters popular currency codes against the
+ * browser's supported ISO-4217 codes while preserving the configured order.
+ * Passing `undefined` uses the built-in default priority list; passing an
+ * explicit empty array disables pinning.
+ */
+export function resolvePopularCurrencyCodes(popularCodes?: readonly string[]): readonly string[] {
+  const source = popularCodes === undefined ? DEFAULT_POPULAR_CURRENCY_CODES : popularCodes;
+  const supported = getSupportedCurrencyCodeSet();
+  const seen = new Set<string>();
+  const result: string[] = [];
+
+  for (const raw of source) {
+    const code = normalizeCurrencyCode(raw);
+    if (!seen.has(code) && supported.has(code)) {
+      seen.add(code);
+      result.push(code);
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Returns the default preselected currency code: the first valid entry in
+ * `popularCodes` (or the built-in defaults if omitted), falling back to EUR.
+ */
+export function getDefaultCurrencyCode(popularCodes?: readonly string[]): string {
+  const firstPopular = resolvePopularCurrencyCodes(popularCodes)[0];
+  if (firstPopular) {
+    return firstPopular;
+  }
+
+  const supported = getSupportedCurrencyCodeSet();
+  if (supported.has(DEFAULT_CURRENCY_CODE)) {
+    return DEFAULT_CURRENCY_CODE;
+  }
+
+  return getSupportedCurrencyCodes()[0] ?? DEFAULT_CURRENCY_CODE;
+}
+
+function getCurrencyDisplayNames(locale: string): Intl.DisplayNames | null {
   const cached = displayNamesCache.get(locale);
   if (cached !== undefined) {
     return cached;
+  }
+
+  if (typeof Intl.DisplayNames !== 'function') {
+    displayNamesCache.set(locale, null);
+    return null;
   }
 
   try {
@@ -198,79 +205,211 @@ function getCurrencyDisplayNames(locale: SupportedLocale): Intl.DisplayNames | n
   }
 }
 
-export function getCurrencyByCode(code: string): CurrencyInfo | undefined {
-  return CURRENCY_BY_CODE.get(code.toUpperCase());
+function resolveDisplayName(code: string, locale: string): string | null {
+  const displayNames = getCurrencyDisplayNames(locale);
+  if (!displayNames) {
+    return null;
+  }
+
+  try {
+    const resolved = displayNames.of(code);
+    if (resolved && resolved !== code) {
+      return resolved;
+    }
+  } catch {
+    // Ignore unsupported code or runtime errors and let callers fall back.
+  }
+
+  return null;
 }
 
 /**
- * Returns the localized currency name via Intl.DisplayNames with fallback
- * to the built-in English name.
+ * Returns the localized currency name via `Intl.DisplayNames`, falling back
+ * to English and finally the uppercase ISO-4217 code itself.
  */
 export function getLocalizedCurrencyName(code: string, locale: SupportedLocale): string {
-  const upper = code.toUpperCase();
-  const entry = CURRENCY_BY_CODE.get(upper);
-  const displayNames = getCurrencyDisplayNames(locale);
-  if (displayNames) {
-    try {
-      const resolved = displayNames.of(upper);
-      if (resolved && resolved !== upper) {
-        return resolved;
-      }
-    } catch {
-      // Fall back to static name below.
+  const upper = normalizeCurrencyCode(code);
+  if (!upper) {
+    return '';
+  }
+
+  const localized = resolveDisplayName(upper, locale);
+  if (localized) {
+    return localized;
+  }
+
+  if (locale !== 'en') {
+    const english = resolveDisplayName(upper, 'en');
+    if (english) {
+      return english;
     }
   }
-  return entry?.name ?? upper;
+
+  return upper;
 }
 
 /**
- * Filters currencies by ISO-4217 code, English name, or localized name.
- * Ranks exact code matches first, then code prefix, then name matches.
+ * Lazily resolves ISO-4217 minor unit digits (0..4) for a currency code using
+ * `Intl.NumberFormat`, caching the result and falling back to 2 on errors.
  */
-export function searchCurrencies(query: string, locale: SupportedLocale): CurrencyInfo[] {
-  const normalized = query.trim().toLowerCase();
-  if (!normalized) {
-    return [...CURRENCIES];
+export function getCurrencyMinorUnitDigits(code: string): number {
+  const upper = normalizeCurrencyCode(code);
+  if (!ISO_CURRENCY_CODE_RE.test(upper)) {
+    return DEFAULT_MINOR_UNIT_DIGITS;
   }
 
-  const scored: Array<{ readonly item: CurrencyInfo; readonly rank: number }> = [];
+  const cached = minorUnitDigitsCache.get(upper);
+  if (cached !== undefined) {
+    return cached;
+  }
 
-  for (const item of CURRENCIES) {
-    const codeLower = item.code.toLowerCase();
-    const englishLower = item.name.toLowerCase();
-    const localizedLower = getLocalizedCurrencyName(item.code, locale).toLowerCase();
+  let digits = DEFAULT_MINOR_UNIT_DIGITS;
+  try {
+    const resolved = new Intl.NumberFormat('en', {
+      style: 'currency',
+      currency: upper,
+    }).resolvedOptions().maximumFractionDigits;
 
-    let rank = -1;
-    if (codeLower === normalized) {
-      rank = 0;
-    } else if (codeLower.startsWith(normalized)) {
-      rank = 1;
-    } else if (localizedLower.startsWith(normalized) || englishLower.startsWith(normalized)) {
-      rank = 2;
+    if (typeof resolved === 'number' && Number.isInteger(resolved)) {
+      digits = Math.max(MIN_MINOR_UNIT_DIGITS, Math.min(MAX_MINOR_UNIT_DIGITS, resolved));
+    }
+  } catch {
+    digits = DEFAULT_MINOR_UNIT_DIGITS;
+  }
+
+  minorUnitDigitsCache.set(upper, digits);
+  return digits;
+}
+
+function getLocalizedCatalog(locale: SupportedLocale): readonly CurrencyCatalogEntry[] {
+  const cached = catalogCache.get(locale);
+  if (cached) {
+    return cached;
+  }
+
+  const entries: CurrencyCatalogEntry[] = getSupportedCurrencyCodes().map((code) => {
+    const name = getLocalizedCurrencyName(code, locale);
+    const englishName = locale === 'en' ? name : (resolveDisplayName(code, 'en') ?? name);
+    return {
+      code,
+      codeLower: code.toLowerCase(),
+      name,
+      nameLower: name.toLowerCase(),
+      englishNameLower: englishName.toLowerCase(),
+    };
+  });
+
+  catalogCache.set(locale, entries);
+  return entries;
+}
+
+/**
+ * Returns currencies split into popular entries (preserving configured order)
+ * and remaining supported currencies sorted alphabetically by ISO code.
+ */
+export function getPartitionedCurrencies(
+  locale: SupportedLocale,
+  popularCodes?: readonly string[],
+): PartitionedCurrencies {
+  const catalog = getLocalizedCatalog(locale);
+  const resolvedPopular = resolvePopularCurrencyCodes(popularCodes);
+  const popularIndex = new Map<string, number>(resolvedPopular.map((code, index) => [code, index]));
+
+  const popularSlots: Array<CurrencyOption | undefined> = new Array(resolvedPopular.length);
+  const other: CurrencyOption[] = [];
+
+  for (const entry of catalog) {
+    const idx = popularIndex.get(entry.code);
+    if (idx !== undefined) {
+      popularSlots[idx] = { code: entry.code, name: entry.name, popular: true };
+    } else {
+      other.push({ code: entry.code, name: entry.name, popular: false });
+    }
+  }
+
+  const popular = popularSlots.filter((item): item is CurrencyOption => item !== undefined);
+  return { popular, other };
+}
+
+/**
+ * Filters supported currencies by ISO-4217 code, localized name, or English name.
+ * Ranks exact code matches first, then code prefix, name prefix, and substring
+ * matches. Ties prefer popular currencies in their configured order, then code A-Z.
+ */
+export function searchCurrencies(
+  query: string,
+  locale: SupportedLocale,
+  popularCodes?: readonly string[],
+): CurrencyOption[] {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) {
+    const { popular, other } = getPartitionedCurrencies(locale, popularCodes);
+    return [...popular, ...other];
+  }
+
+  const catalog = getLocalizedCatalog(locale);
+  const resolvedPopular = resolvePopularCurrencyCodes(popularCodes);
+  const popularRank = new Map<string, number>(resolvedPopular.map((code, index) => [code, index]));
+
+  const scored: Array<{
+    readonly option: CurrencyOption;
+    readonly matchRank: number;
+    readonly popularOrder: number;
+  }> = [];
+
+  for (const entry of catalog) {
+    let matchRank = -1;
+    if (entry.codeLower === normalized) {
+      matchRank = 0;
+    } else if (entry.codeLower.startsWith(normalized)) {
+      matchRank = 1;
     } else if (
-      codeLower.includes(normalized) ||
-      localizedLower.includes(normalized) ||
-      englishLower.includes(normalized)
+      entry.nameLower.startsWith(normalized) ||
+      entry.englishNameLower.startsWith(normalized)
     ) {
-      rank = 3;
+      matchRank = 2;
+    } else if (
+      entry.codeLower.includes(normalized) ||
+      entry.nameLower.includes(normalized) ||
+      entry.englishNameLower.includes(normalized)
+    ) {
+      matchRank = 3;
     }
 
-    if (rank !== -1) {
-      scored.push({ item, rank });
+    if (matchRank !== -1) {
+      const popIdx = popularRank.get(entry.code);
+      scored.push({
+        option: {
+          code: entry.code,
+          name: entry.name,
+          popular: popIdx !== undefined,
+        },
+        matchRank,
+        popularOrder: popIdx ?? Number.MAX_SAFE_INTEGER,
+      });
     }
   }
 
   scored.sort((a, b) => {
-    if (a.rank !== b.rank) {
-      return a.rank - b.rank;
+    if (a.matchRank !== b.matchRank) {
+      return a.matchRank - b.matchRank;
     }
-    const aCommon = a.item.common ? 0 : 1;
-    const bCommon = b.item.common ? 0 : 1;
-    if (aCommon !== bCommon) {
-      return aCommon - bCommon;
+    if (a.popularOrder !== b.popularOrder) {
+      return a.popularOrder - b.popularOrder;
     }
-    return a.item.code < b.item.code ? -1 : a.item.code > b.item.code ? 1 : 0;
+    return a.option.code < b.option.code ? -1 : a.option.code > b.option.code ? 1 : 0;
   });
 
-  return scored.map((entry) => entry.item);
+  return scored.map((item) => item.option);
+}
+
+/**
+ * Clears internal Intl lookup caches. Intended for unit tests that stub `Intl` APIs.
+ */
+export function resetCurrencyCachesForTesting(): void {
+  supportedCodesCache = null;
+  supportedCodeSetCache = null;
+  displayNamesCache.clear();
+  minorUnitDigitsCache.clear();
+  catalogCache.clear();
 }

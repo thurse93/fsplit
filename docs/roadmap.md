@@ -1,8 +1,8 @@
 ## Aktueller Fokus & Exakter nächster Schritt
 
-* **Aktuelle Phase:** Phase 5 – Betrieb & Release v1
-* **Aktive Notebook-Quellen:** `snapshots/meta.md` + `snapshots/specs.md` + `snapshots/backend.md`
-* **Exakter nächster Schritt:** Container-Build (einzelnes leichtgewichtiges Image) & Konfigurations-/Reverse-Proxy-Dokumentation (`README.md`)
+* **Aktuelle Phase:** Offene Punkte & Bugs vor Phase 5 (Währungen – Paket 2 von 3)
+* **Aktive Notebook-Quellen:** `snapshots/meta.md` + `snapshots/specs.md` + `snapshots/backend.md` + `snapshots/web_core.md` + `snapshots/web_ui_focus.md`
+* **Exakter nächster Schritt:** **Währungen – Paket 2 (Backend-Konfigurierbarkeit & Client-Caching):** `FSPLIT_POPULAR_CURRENCIES` in den Specs (`docs/protocol.md`, `docs/architecture.md`, `docs/ui.md`) und im Go-Backend (`internal/config`, `GET /api/v1/meta`) ergänzen, im Client über `appState` (IndexedDB) cachen und bis `NewGroupSheet.tsx` durchreichen (erster gültiger Code als Default-Vorauswahl).
 
 ---
 
@@ -51,18 +51,19 @@
 
 ## Bekannte Bugs & Offene Punkte
 
-* **Auswahl-Menü Währung ist unintuitiv**: Suche und Währungsliste sind zwei optisch getrennte Elemente.
-  Besser wäre es, Suche und Liste optisch und funktional zu einem Element zusammenzufassen. Verschiedene Ideen dazu (schließen sich tw. aus):
-  * Idee: Währungsauswahl ist ein Dropdown-Menü, das durchsucht werden kann
-  * Idee: Die Liste kommt zuerst, das Suchfeld ist Teilelement der Liste
-  * Idee: Erstes Element im Ergebnis der Währungssuche sollte per Enter ausgewählt werden können
-  * Alles unter Wahrung der Barrierefreiheit
+* **Währungen (3-Paket-Schnitt):**
+  * [x] **Paket 1 – Browser-`Intl`-Datenbasis:** Statische Währungstabelle durch `Intl.supportedValuesOf`, `Intl.DisplayNames` und lazy `Intl.NumberFormat` (`minorUnitDigits`) ersetzt; `popularCodes`-Parameter und Default-Vorauswahl vorbereitet.
+  * [ ] **Paket 2 – Backend-Konfigurierbarkeit (`FSPLIT_POPULAR_CURRENCIES`) & Client-Caching:** Konfiguration im Go-Backend validieren, über `GET /api/v1/meta` ausliefern, lokal in `appState` cachen und in `NewGroupSheet.tsx` anbinden (erster gültiger Code als Default-Vorauswahl).
+  * [ ] **Paket 3 – Auswahl-Menü Währung ist unintuitiv:** Suche und Währungsliste sind aktuell zwei optisch getrennte Elemente. Besser wäre es, Suche und Liste optisch und funktional zu einem Element zusammenzufassen. Verschiedene Ideen dazu (schließen sich tw. aus):
+    * Idee: Währungsauswahl ist ein Dropdown-Menü, das durchsucht werden kann
+    * Idee: Die Liste kommt zuerst, das Suchfeld ist Teilelement der Liste
+    * Idee: Erstes Element im Ergebnis der Währungssuche sollte per Enter ausgewählt werden können
+    * Alles unter Wahrung der Barrierefreiheit (Konzept zuerst in `docs/ui.md` festhalten)
 * "Das bin ich"-Button überbetont: Bei mehreren Teilnehmern steht das einzelne "Du" dem mehrfach vorkommenden "Das bin ich" gegenüber.
   Abgesehen davon, dass die Formulierung verwirrend ist ("Das bin ich" kann auch als Information und nicht als Aktion interpretiert werden)
   sind ist der Aktionswechsel im Vergleich zur relevanten information überbetont.
 * **Import JSON komprimieren**: Das Import-JSON wird aktuell mit allen Whitespaces erstellt. Da es sich hier nur um ein Transfer-Format handelt, dass normalerweise kein Mensch lesen muss,
   könnte man sich überlegen, die Whitespaces zugunsten einer kleineren Datei / Zwischenablage wegzulassen.
-* **currency-Definitionen nötig?** Aktuell definieren wir unterstütze Währungen hartkodiert im Client. Ist das nötig? Gibt es nicht eine entsprechende Browser API?
 
 ---
 
@@ -76,6 +77,6 @@
 * [ ] Schneller 1-Tap-Zahlerwechsel im Ausgaben-Formular (z. B. Chips/Leiste mit „Du“ vorne für bequemes Erfassen fremder Belege)
 * [ ] `selfParticipantId` in den Import-/Export mit aufnehmen
 * [ ] **Verschlüsselte Link-Vault mit Recovery-Code (Wipe-/Multi-Device-Recovery):** Optionaler, clientseitig verschlüsselter Gruppen-Index auf dem Server,
-      der sich über einen einzelnen Recovery-Code (z. B. im Passwortmanager) vollständig auf einem neuen oder geleerten Gerät rehydrieren lässt.
-      *(Passkeys/WebAuthn PRF vorerst bewusst zurückgestellt, um keine Account-/WebAuthn-Komplexität einzuführen.)*
-      Auch als Alternative für den bestehenden Import-Export??
+  der sich über einen einzelnen Recovery-Code (z. B. im Passwortmanager) vollständig auf einem neuen oder geleerten Gerät rehydrieren lässt.
+  *(Passkeys/WebAuthn PRF vorerst bewusst zurückgestellt, um keine Account-/WebAuthn-Komplexität einzuführen.)*
+  Auch als Alternative für den bestehenden Import-Export??

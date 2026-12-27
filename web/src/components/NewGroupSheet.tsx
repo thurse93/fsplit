@@ -1,13 +1,12 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'preact/hooks';
 import { useAppServices } from '../context/appContext';
 import {
-  COMMON_CURRENCIES,
-  DEFAULT_CURRENCY_CODE,
-  OTHER_CURRENCIES,
-  getCurrencyByCode,
-  getLocalizedCurrencyName,
+  getCurrencyMinorUnitDigits,
+  getDefaultCurrencyCode,
+  getPartitionedCurrencies,
+  isSupportedCurrencyCode,
   searchCurrencies,
-  type CurrencyInfo,
+  type CurrencyOption,
 } from '../data/currencies';
 import { MAX_ACTIVE_PARTICIPANTS } from '../domain';
 import { MAX_GROUP_NAME_LENGTH, MAX_PARTICIPANT_NAME_LENGTH } from '../domain/types';
@@ -30,6 +29,8 @@ export interface NewGroupSheetProps {
   readonly open: boolean;
   readonly onClose: () => void;
   readonly onCreated: (created: CreatedLocalGroup) => void;
+  /** Optional operator-configured popular ISO-4217 codes (first valid code becomes default). */
+  readonly popularCurrencyCodes?: readonly string[];
 }
 
 const GROUP_NAME_COUNTER_THRESHOLD = Math.floor(MAX_GROUP_NAME_LENGTH * 0.8);
@@ -40,7 +41,12 @@ const PARTICIPANT_NAME_COUNTER_THRESHOLD = Math.floor(MAX_PARTICIPANT_NAME_LENGT
  * currency, required creator name as participant #1 / selfParticipantId, and
  * 1..49 additional participants).
  */
-export function NewGroupSheet({ open, onClose, onCreated }: NewGroupSheetProps) {
+export function NewGroupSheet({
+  open,
+  onClose,
+  onCreated,
+  popularCurrencyCodes,
+}: NewGroupSheetProps) {
   const { engine } = useAppServices();
   const { locale, t } = useI18n();
 
@@ -58,8 +64,15 @@ export function NewGroupSheet({ open, onClose, onCreated }: NewGroupSheetProps) 
   const participantInputRef = useRef<HTMLInputElement>(null);
   const nextParticipantSeq = useRef(1);
 
+  const defaultCurrencyCode = useMemo(
+    () => getDefaultCurrencyCode(popularCurrencyCodes),
+    [popularCurrencyCodes],
+  );
+  const defaultCurrencyCodeRef = useRef(defaultCurrencyCode);
+  defaultCurrencyCodeRef.current = defaultCurrencyCode;
+
   const [name, setName] = useState('');
-  const [currencyCode, setCurrencyCode] = useState(DEFAULT_CURRENCY_CODE);
+  const [currencyCode, setCurrencyCode] = useState(() => defaultCurrencyCode);
   const [currencyQuery, setCurrencyQuery] = useState('');
   const [selfName, setSelfName] = useState('');
   const [otherParticipants, setOtherParticipants] = useState<readonly DraftParticipant[]>([]);
@@ -68,11 +81,11 @@ export function NewGroupSheet({ open, onClose, onCreated }: NewGroupSheetProps) 
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // Reset form state whenever the sheet is freshly opened.
+  // Reset form state whenever the sheet is freshly opened without disturbing active input.
   useEffect(() => {
     if (!open) return;
     setName('');
-    setCurrencyCode(DEFAULT_CURRENCY_CODE);
+    setCurrencyCode(defaultCurrencyCodeRef.current);
     setCurrencyQuery('');
     setSelfName('');
     setOtherParticipants([]);
@@ -82,13 +95,23 @@ export function NewGroupSheet({ open, onClose, onCreated }: NewGroupSheetProps) 
     setSubmitting(false);
   }, [open]);
 
-  const trimmedCurrencyQuery = currencyQuery.trim();
-  const filteredCurrencies = useMemo(
-    () => (trimmedCurrencyQuery ? searchCurrencies(trimmedCurrencyQuery, locale) : []),
-    [trimmedCurrencyQuery, locale],
+  const partitionedCurrencies = useMemo(
+    () => getPartitionedCurrencies(locale, popularCurrencyCodes),
+    [locale, popularCurrencyCodes],
   );
 
-  const selectedCurrency = getCurrencyByCode(currencyCode) ?? COMMON_CURRENCIES[0];
+  const trimmedCurrencyQuery = currencyQuery.trim();
+  const filteredCurrencies = useMemo(
+    () =>
+      trimmedCurrencyQuery
+        ? searchCurrencies(trimmedCurrencyQuery, locale, popularCurrencyCodes)
+        : [],
+    [trimmedCurrencyQuery, locale, popularCurrencyCodes],
+  );
+
+  const selectedCurrencyCode = isSupportedCurrencyCode(currencyCode)
+    ? currencyCode.trim().toUpperCase()
+    : defaultCurrencyCode;
   const atOtherParticipantLimit = otherParticipants.length >= MAX_OTHER_PARTICIPANTS;
   const totalParticipantCount = (selfName.trim().length > 0 ? 1 : 0) + otherParticipants.length;
 
@@ -199,11 +222,12 @@ export function NewGroupSheet({ open, onClose, onCreated }: NewGroupSheetProps) 
       return;
     }
 
-    const currency = getCurrencyByCode(currencyCode);
-    if (!currency) {
+    if (!isSupportedCurrencyCode(selectedCurrencyCode)) {
       setSubmitError(t('newGroup.createError'));
       return;
     }
+
+    const minorUnitDigits = getCurrencyMinorUnitDigits(selectedCurrencyCode);
 
     setSubmitting(true);
     setSubmitError(null);
@@ -211,8 +235,8 @@ export function NewGroupSheet({ open, onClose, onCreated }: NewGroupSheetProps) 
     try {
       const created = await engine.createLocalGroup({
         name: validation.value.name,
-        currencyCode: currency.code,
-        minorUnitDigits: currency.minorUnitDigits,
+        currencyCode: selectedCurrencyCode,
+        minorUnitDigits,
         participantNames: validation.value.participantNames,
         selfParticipantIndex: validation.value.selfParticipantIndex,
       });
@@ -223,9 +247,8 @@ export function NewGroupSheet({ open, onClose, onCreated }: NewGroupSheetProps) 
     }
   };
 
-  const renderCurrencyOption = (item: CurrencyInfo) => {
-    const selected = item.code === currencyCode;
-    const displayName = getLocalizedCurrencyName(item.code, locale);
+  const renderCurrencyOption = (item: CurrencyOption) => {
+    const selected = item.code === selectedCurrencyCode;
     return (
       <button
         key={item.code}
@@ -241,7 +264,7 @@ export function NewGroupSheet({ open, onClose, onCreated }: NewGroupSheetProps) 
       >
         <span class="flex min-w-0 items-baseline gap-2.5">
           <span class="w-10 shrink-0 font-semibold tabular-nums">{item.code}</span>
-          <span class="truncate text-zinc-600 dark:text-zinc-400">{displayName}</span>
+          <span class="truncate text-zinc-600 dark:text-zinc-400">{item.name}</span>
         </span>
         {selected ? (
           <CheckIcon class="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
@@ -360,11 +383,9 @@ export function NewGroupSheet({ open, onClose, onCreated }: NewGroupSheetProps) 
             >
               {t('newGroup.currencyLabel')}
             </label>
-            {selectedCurrency ? (
-              <span class="rounded-md bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-900 tabular-nums dark:bg-emerald-950/60 dark:text-emerald-200">
-                {selectedCurrency.code}
-              </span>
-            ) : null}
+            <span class="rounded-md bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-900 tabular-nums dark:bg-emerald-950/60 dark:text-emerald-200">
+              {selectedCurrencyCode}
+            </span>
           </div>
           <p class="text-xs text-zinc-600 dark:text-zinc-400">{t('newGroup.currencyHint')}</p>
 
@@ -404,18 +425,32 @@ export function NewGroupSheet({ open, onClose, onCreated }: NewGroupSheetProps) 
               )
             ) : (
               <div class="space-y-2">
-                <div>
-                  <p class="px-2.5 py-1 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase dark:text-zinc-400">
-                    {t('newGroup.currencyCommonHeading')}
-                  </p>
-                  <div class="space-y-0.5">{COMMON_CURRENCIES.map(renderCurrencyOption)}</div>
-                </div>
-                <div class="border-t border-zinc-200/80 pt-1.5 dark:border-zinc-800">
-                  <p class="px-2.5 py-1 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase dark:text-zinc-400">
-                    {t('newGroup.currencyAllHeading')}
-                  </p>
-                  <div class="space-y-0.5">{OTHER_CURRENCIES.map(renderCurrencyOption)}</div>
-                </div>
+                {partitionedCurrencies.popular.length > 0 ? (
+                  <div>
+                    <p class="px-2.5 py-1 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase dark:text-zinc-400">
+                      {t('newGroup.currencyCommonHeading')}
+                    </p>
+                    <div class="space-y-0.5">
+                      {partitionedCurrencies.popular.map(renderCurrencyOption)}
+                    </div>
+                  </div>
+                ) : null}
+                {partitionedCurrencies.other.length > 0 ? (
+                  <div
+                    class={
+                      partitionedCurrencies.popular.length > 0
+                        ? 'border-t border-zinc-200/80 pt-1.5 dark:border-zinc-800'
+                        : undefined
+                    }
+                  >
+                    <p class="px-2.5 py-1 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase dark:text-zinc-400">
+                      {t('newGroup.currencyAllHeading')}
+                    </p>
+                    <div class="space-y-0.5">
+                      {partitionedCurrencies.other.map(renderCurrencyOption)}
+                    </div>
+                  </div>
+                ) : null}
               </div>
             )}
           </div>
