@@ -8,6 +8,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/thurse93/fsplit/internal/store"
 )
@@ -30,8 +31,10 @@ const contentSecurityPolicy = "" +
 type Option func(*options)
 
 type options struct {
-	announcement      string
-	popularCurrencies []string
+	announcement         string
+	popularCurrencies    []string
+	logger               *slog.Logger
+	slowRequestThreshold time.Duration
 }
 
 // WithAnnouncement configures the optional operator announcement exposed via GET /api/v1/meta.
@@ -48,6 +51,19 @@ func WithPopularCurrencies(codes []string) Option {
 	}
 }
 
+// WithLogger configures the structured logger used by HTTP middleware and handlers.
+func WithLogger(logger *slog.Logger) Option {
+	return func(o *options) {
+		o.logger = logger
+	}
+}
+
+func withSlowRequestThreshold(d time.Duration) Option {
+	return func(o *options) {
+		o.slowRequestThreshold = d
+	}
+}
+
 type errorEnvelope struct {
 	Error errorBody `json:"error"`
 }
@@ -57,7 +73,7 @@ type errorBody struct {
 	Message string `json:"message"`
 }
 
-// New constructs the HTTP handler with API routes, healthcheck, security headers, and embedded SPA serving.
+// New constructs the HTTP handler with API routes, healthcheck, security headers, logging, recovery, and embedded SPA serving.
 func New(staticFS fs.FS, st store.Store, opts ...Option) http.Handler {
 	var cfg options
 	for _, opt := range opts {
@@ -66,16 +82,23 @@ func New(staticFS fs.FS, st store.Store, opts ...Option) http.Handler {
 		}
 	}
 
+	logger := cfg.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	tagger := newGroupTagger()
+
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", handleHealthz(st))
+	mux.HandleFunc("GET /healthz", handleHealthz(st, logger))
 	mux.HandleFunc("GET /api/v1/meta", handleMeta(cfg.announcement, cfg.popularCurrencies))
-	mux.HandleFunc("POST /api/v1/groups", handleCreateGroup(st))
-	mux.HandleFunc("GET /api/v1/groups/{groupId}/events", handleListEvents(st))
-	mux.HandleFunc("POST /api/v1/groups/{groupId}/events", handleAppendEvents(st))
-	mux.HandleFunc("/api/", handleAPINotFound)
+	mux.HandleFunc("POST /api/v1/groups", handleCreateGroup(st, logger, tagger))
+	mux.HandleFunc("GET /api/v1/groups/{groupId}/events", handleListEvents(st, logger, tagger))
+	mux.HandleFunc("POST /api/v1/groups/{groupId}/events", handleAppendEvents(st, logger, tagger))
+	mux.HandleFunc("/api/", handleAPINotFound(logger))
 	mux.Handle("/", newSPAHandler(staticFS))
 
-	return securityHeaders(mux)
+	return securityHeaders(requestLogging(logger, cfg.slowRequestThreshold, panicRecovery(logger, mux)))
 }
 
 func securityHeaders(next http.Handler) http.Handler {
@@ -90,9 +113,13 @@ func securityHeaders(next http.Handler) http.Handler {
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
+	writeJSONWithLogger(slog.Default(), w, status, payload)
+}
+
+func writeJSONWithLogger(logger *slog.Logger, w http.ResponseWriter, status int, payload any) {
 	data, err := json.Marshal(payload)
 	if err != nil {
-		slog.Default().Error("failed to marshal json response", "error", err)
+		logger.Error("failed to marshal json response", "error", err)
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusInternalServerError)
@@ -107,7 +134,11 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, errorEnvelope{
+	writeErrorWithLogger(slog.Default(), w, status, code, message)
+}
+
+func writeErrorWithLogger(logger *slog.Logger, w http.ResponseWriter, status int, code, message string) {
+	writeJSONWithLogger(logger, w, status, errorEnvelope{
 		Error: errorBody{
 			Code:    code,
 			Message: message,
@@ -115,19 +146,28 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 	})
 }
 
-func handleHealthz(st store.Store) http.HandlerFunc {
+func handleHealthz(st store.Store, logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if st == nil || st.Ping(r.Context()) != nil {
-			writeError(w, http.StatusServiceUnavailable, "service_unavailable", "Storage unavailable.")
+		if st == nil {
+			logger.Error("healthcheck failed", "reason", "storage_unavailable")
+			writeErrorWithLogger(logger, w, http.StatusServiceUnavailable, "service_unavailable", "Storage unavailable.")
+			return
+		}
+		if err := st.Ping(r.Context()); err != nil {
+			logger.Error("healthcheck failed", "error", err)
+			writeErrorWithLogger(logger, w, http.StatusServiceUnavailable, "service_unavailable", "Storage unavailable.")
 			return
 		}
 
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		writeJSONWithLogger(logger, w, http.StatusOK, map[string]string{"status": "ok"})
 	}
 }
 
-func handleAPINotFound(w http.ResponseWriter, _ *http.Request) {
-	writeError(w, http.StatusNotFound, "not_found", "Not found.")
+func handleAPINotFound(logger *slog.Logger) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		setRequestRejectReason(r, "api_route_not_found")
+		writeErrorWithLogger(logger, w, http.StatusNotFound, "not_found", "Not found.")
+	}
 }
 
 func newSPAHandler(staticFS fs.FS) http.Handler {

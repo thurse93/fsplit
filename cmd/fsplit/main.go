@@ -16,8 +16,18 @@ import (
 	"github.com/thurse93/fsplit/web"
 )
 
+func newLogHandler(format config.LogFormat, level slog.Level) slog.Handler {
+	opts := &slog.HandlerOptions{
+		Level: level,
+	}
+	if format == config.LogFormatJSON {
+		return slog.NewJSONHandler(os.Stdout, opts)
+	}
+	return slog.NewTextHandler(os.Stdout, opts)
+}
+
 func main() {
-	bootstrapLogger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	bootstrapLogger := slog.New(newLogHandler(config.ResolveLogFormatFromEnv(), config.DefaultLogLevel))
 
 	cfg, err := config.LoadFromEnv()
 	if err != nil {
@@ -25,9 +35,8 @@ func main() {
 		os.Exit(1)
 	}
 
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
-		Level: cfg.LogLevel,
-	}))
+	logHandler := newLogHandler(cfg.LogFormat, cfg.LogLevel)
+	logger := slog.New(logHandler)
 	slog.SetDefault(logger)
 
 	distFS, err := web.DistFS()
@@ -67,7 +76,9 @@ func main() {
 			st,
 			server.WithPopularCurrencies(cfg.PopularCurrencies),
 			server.WithAnnouncement(cfg.Announcement),
+			server.WithLogger(logger),
 		),
+		ErrorLog:          slog.NewLogLogger(logHandler, slog.LevelWarn),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -81,6 +92,7 @@ func main() {
 			"dbPath", cfg.DBPath,
 			"groupTTLDays", cfg.GroupTTLDays,
 			"logLevel", cfg.LogLevel.String(),
+			"logFormat", string(cfg.LogFormat),
 			"announcementConfigured", cfg.Announcement != "",
 			"popularCurrencies", cfg.PopularCurrencies,
 		)

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,6 +15,11 @@ import (
 	"github.com/thurse93/fsplit/internal/server"
 	"github.com/thurse93/fsplit/internal/store"
 )
+
+// discardLogger suppresses expected WARN/ERROR logs in negative test cases.
+func discardLogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
 
 type stubStore struct {
 	store.Store
@@ -57,7 +64,11 @@ func TestHealthz(t *testing.T) {
 }
 
 func TestHealthzUnavailable(t *testing.T) {
-	h := server.New(testStaticFS(), &stubStore{pingErr: errors.New("db down")})
+	h := server.New(
+		testStaticFS(),
+		&stubStore{pingErr: errors.New("db down")},
+		server.WithLogger(discardLogger()),
+	)
 	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 	rec := httptest.NewRecorder()
 

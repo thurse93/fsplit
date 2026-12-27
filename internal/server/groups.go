@@ -84,48 +84,98 @@ type listEventsResponse struct {
 	HasMore bool            `json:"hasMore"`
 }
 
-func handleCreateGroup(st store.Store) http.HandlerFunc {
+type rejectReasonError struct {
+	reason string
+	err    error
+}
+
+func (e *rejectReasonError) Error() string {
+	return e.err.Error()
+}
+
+func (e *rejectReasonError) Unwrap() error {
+	return e.err
+}
+
+func withRejectReason(reason string, err error) error {
+	return &rejectReasonError{
+		reason: reason,
+		err:    err,
+	}
+}
+
+func rejectReasonFromError(err error, fallback string) string {
+	var re *rejectReasonError
+	if errors.As(err, &re) && re.reason != "" {
+		return re.reason
+	}
+	return fallback
+}
+
+func handleCreateGroup(st store.Store, logger *slog.Logger, tagger *groupTagger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tokenHash, ok := extractAccessTokenHash(r)
 		if !ok {
-			writeError(w, http.StatusUnauthorized, "unauthorized", "Missing or invalid authorization token.")
+			setRequestRejectReason(r, "invalid_authorization")
+			writeErrorWithLogger(logger, w, http.StatusUnauthorized, "unauthorized", "Missing or invalid authorization token.")
 			return
 		}
 		if !hasJSONContentType(r) {
-			writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json.")
+			setRequestRejectReason(r, "unsupported_media_type")
+			writeErrorWithLogger(logger, w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json.")
 			return
 		}
 		if st == nil {
-			writeError(w, http.StatusServiceUnavailable, "service_unavailable", "Storage unavailable.")
+			logger.Error("storage unavailable", "route", routePattern(r))
+			writeErrorWithLogger(logger, w, http.StatusServiceUnavailable, "service_unavailable", "Storage unavailable.")
 			return
 		}
 
 		var req createGroupRequest
 		if err := decodeJSONBody(w, r, &req); err != nil {
-			writeDecodeError(w, err)
+			writeDecodeErrorWithLogger(logger, w, r, err)
 			return
 		}
 
 		if !isValidGroupID(req.GroupID) {
-			writeError(w, http.StatusBadRequest, "invalid_request", "Invalid groupId.")
+			setRequestRejectReason(r, "invalid_group_id")
+			writeErrorWithLogger(logger, w, http.StatusBadRequest, "invalid_request", "Invalid groupId.")
 			return
+		}
+
+		var groupTag string
+		if logger.Enabled(r.Context(), slog.LevelDebug) {
+			groupTag = tagger.tag(req.GroupID)
+			setRequestGroupTag(r, groupTag)
 		}
 
 		events, err := validateIncomingEvents(req.Events)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			setRequestRejectReason(r, rejectReasonFromError(err, "invalid_events"))
+			writeErrorWithLogger(logger, w, http.StatusBadRequest, "invalid_request", err.Error())
 			return
 		}
 
 		res, err := st.CreateGroup(r.Context(), req.GroupID, tokenHash, events)
 		if err != nil {
 			if errors.Is(err, store.ErrGroupConflict) {
-				writeError(w, http.StatusConflict, "group_conflict", "Group already exists with conflicting credentials or initial event.")
+				setRequestRejectReason(r, "group_conflict")
+				writeErrorWithLogger(logger, w, http.StatusConflict, "group_conflict", "Group already exists with conflicting credentials or initial event.")
 				return
 			}
-			slog.Default().Error("failed to create group", "error", err)
-			writeError(w, http.StatusInternalServerError, "internal_error", "Internal server error.")
+			logger.Error("failed to create group", "error", err)
+			writeErrorWithLogger(logger, w, http.StatusInternalServerError, "internal_error", "Internal server error.")
 			return
+		}
+
+		if logger.Enabled(r.Context(), slog.LevelDebug) {
+			logger.Debug("group created",
+				"group", groupTag,
+				"created", res.Created,
+				"incoming", len(events),
+				"accepted", len(res.Accepted),
+				"lastSeq", res.LastSeq,
+			)
 		}
 
 		status := http.StatusOK
@@ -133,7 +183,7 @@ func handleCreateGroup(st store.Store) http.HandlerFunc {
 			status = http.StatusCreated
 		}
 
-		writeJSON(w, status, createGroupResponse{
+		writeJSONWithLogger(logger, w, status, createGroupResponse{
 			GroupID:  req.GroupID,
 			Accepted: toAcceptedResponses(res.Accepted),
 			LastSeq:  res.LastSeq,
@@ -141,42 +191,63 @@ func handleCreateGroup(st store.Store) http.HandlerFunc {
 	}
 }
 
-func handleListEvents(st store.Store) http.HandlerFunc {
+func handleListEvents(st store.Store, logger *slog.Logger, tagger *groupTagger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tokenHash, ok := extractAccessTokenHash(r)
 		if !ok {
-			writeError(w, http.StatusUnauthorized, "unauthorized", "Missing or invalid authorization token.")
+			setRequestRejectReason(r, "invalid_authorization")
+			writeErrorWithLogger(logger, w, http.StatusUnauthorized, "unauthorized", "Missing or invalid authorization token.")
 			return
 		}
 		if st == nil {
-			writeError(w, http.StatusServiceUnavailable, "service_unavailable", "Storage unavailable.")
+			logger.Error("storage unavailable", "route", routePattern(r))
+			writeErrorWithLogger(logger, w, http.StatusServiceUnavailable, "service_unavailable", "Storage unavailable.")
 			return
 		}
 
 		groupID := r.PathValue("groupId")
 		if !isValidGroupID(groupID) {
-			writeError(w, http.StatusBadRequest, "invalid_request", "Invalid groupId.")
+			setRequestRejectReason(r, "invalid_group_id")
+			writeErrorWithLogger(logger, w, http.StatusBadRequest, "invalid_request", "Invalid groupId.")
 			return
+		}
+
+		var groupTag string
+		if logger.Enabled(r.Context(), slog.LevelDebug) {
+			groupTag = tagger.tag(groupID)
+			setRequestGroupTag(r, groupTag)
 		}
 
 		afterSeq, limit, err := parseListEventsQuery(r)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			setRequestRejectReason(r, rejectReasonFromError(err, "invalid_query"))
+			writeErrorWithLogger(logger, w, http.StatusBadRequest, "invalid_request", err.Error())
 			return
 		}
 
 		res, err := st.ListEvents(r.Context(), groupID, tokenHash, afterSeq, limit)
 		if err != nil {
 			if errors.Is(err, store.ErrGroupNotFound) {
-				writeError(w, http.StatusNotFound, "group_not_found", "Group does not exist or has expired.")
+				setRequestRejectReason(r, "group_not_found")
+				writeErrorWithLogger(logger, w, http.StatusNotFound, "group_not_found", "Group does not exist or has expired.")
 				return
 			}
-			slog.Default().Error("failed to list events", "error", err)
-			writeError(w, http.StatusInternalServerError, "internal_error", "Internal server error.")
+			logger.Error("failed to list events", "error", err)
+			writeErrorWithLogger(logger, w, http.StatusInternalServerError, "internal_error", "Internal server error.")
 			return
 		}
 
-		writeJSON(w, http.StatusOK, listEventsResponse{
+		if logger.Enabled(r.Context(), slog.LevelDebug) {
+			logger.Debug("group events listed",
+				"group", groupTag,
+				"after", afterSeq,
+				"returned", len(res.Events),
+				"lastSeq", res.LastSeq,
+				"hasMore", res.HasMore,
+			)
+		}
+
+		writeJSONWithLogger(logger, w, http.StatusOK, listEventsResponse{
 			Events:  toEventResponses(res.Events),
 			LastSeq: res.LastSeq,
 			HasMore: res.HasMore,
@@ -184,52 +255,73 @@ func handleListEvents(st store.Store) http.HandlerFunc {
 	}
 }
 
-func handleAppendEvents(st store.Store) http.HandlerFunc {
+func handleAppendEvents(st store.Store, logger *slog.Logger, tagger *groupTagger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tokenHash, ok := extractAccessTokenHash(r)
 		if !ok {
-			writeError(w, http.StatusUnauthorized, "unauthorized", "Missing or invalid authorization token.")
+			setRequestRejectReason(r, "invalid_authorization")
+			writeErrorWithLogger(logger, w, http.StatusUnauthorized, "unauthorized", "Missing or invalid authorization token.")
 			return
 		}
 		if !hasJSONContentType(r) {
-			writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json.")
+			setRequestRejectReason(r, "unsupported_media_type")
+			writeErrorWithLogger(logger, w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json.")
 			return
 		}
 		if st == nil {
-			writeError(w, http.StatusServiceUnavailable, "service_unavailable", "Storage unavailable.")
+			logger.Error("storage unavailable", "route", routePattern(r))
+			writeErrorWithLogger(logger, w, http.StatusServiceUnavailable, "service_unavailable", "Storage unavailable.")
 			return
 		}
 
 		groupID := r.PathValue("groupId")
 		if !isValidGroupID(groupID) {
-			writeError(w, http.StatusBadRequest, "invalid_request", "Invalid groupId.")
+			setRequestRejectReason(r, "invalid_group_id")
+			writeErrorWithLogger(logger, w, http.StatusBadRequest, "invalid_request", "Invalid groupId.")
 			return
+		}
+
+		var groupTag string
+		if logger.Enabled(r.Context(), slog.LevelDebug) {
+			groupTag = tagger.tag(groupID)
+			setRequestGroupTag(r, groupTag)
 		}
 
 		var req appendEventsRequest
 		if err := decodeJSONBody(w, r, &req); err != nil {
-			writeDecodeError(w, err)
+			writeDecodeErrorWithLogger(logger, w, r, err)
 			return
 		}
 
 		events, err := validateIncomingEvents(req.Events)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			setRequestRejectReason(r, rejectReasonFromError(err, "invalid_events"))
+			writeErrorWithLogger(logger, w, http.StatusBadRequest, "invalid_request", err.Error())
 			return
 		}
 
 		res, err := st.AppendEvents(r.Context(), groupID, tokenHash, events)
 		if err != nil {
 			if errors.Is(err, store.ErrGroupNotFound) {
-				writeError(w, http.StatusNotFound, "group_not_found", "Group does not exist or has expired.")
+				setRequestRejectReason(r, "group_not_found")
+				writeErrorWithLogger(logger, w, http.StatusNotFound, "group_not_found", "Group does not exist or has expired.")
 				return
 			}
-			slog.Default().Error("failed to append events", "error", err)
-			writeError(w, http.StatusInternalServerError, "internal_error", "Internal server error.")
+			logger.Error("failed to append events", "error", err)
+			writeErrorWithLogger(logger, w, http.StatusInternalServerError, "internal_error", "Internal server error.")
 			return
 		}
 
-		writeJSON(w, http.StatusOK, appendEventsResponse{
+		if logger.Enabled(r.Context(), slog.LevelDebug) {
+			logger.Debug("group events appended",
+				"group", groupTag,
+				"incoming", len(events),
+				"accepted", len(res.Accepted),
+				"lastSeq", res.LastSeq,
+			)
+		}
+
+		writeJSONWithLogger(logger, w, http.StatusOK, appendEventsResponse{
 			Accepted: toAcceptedResponses(res.Accepted),
 			LastSeq:  res.LastSeq,
 		})
@@ -292,13 +384,15 @@ func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) error {
 	return nil
 }
 
-func writeDecodeError(w http.ResponseWriter, err error) {
+func writeDecodeErrorWithLogger(logger *slog.Logger, w http.ResponseWriter, r *http.Request, err error) {
 	var maxBytesErr *http.MaxBytesError
 	if errors.As(err, &maxBytesErr) {
-		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "Request body exceeds maximum size of 256 KiB.")
+		setRequestRejectReason(r, "request_body_too_large")
+		writeErrorWithLogger(logger, w, http.StatusRequestEntityTooLarge, "payload_too_large", "Request body exceeds maximum size of 256 KiB.")
 		return
 	}
-	writeError(w, http.StatusBadRequest, "invalid_request", "Malformed JSON request body.")
+	setRequestRejectReason(r, "malformed_json")
+	writeErrorWithLogger(logger, w, http.StatusBadRequest, "invalid_request", "Malformed JSON request body.")
 }
 
 func parseListEventsQuery(r *http.Request) (int64, int, error) {
@@ -307,11 +401,11 @@ func parseListEventsQuery(r *http.Request) (int64, int, error) {
 	var afterSeq int64
 	if vals, ok := q["after"]; ok {
 		if len(vals) != 1 {
-			return 0, 0, errors.New("Query parameter 'after' must be specified at most once.")
+			return 0, 0, withRejectReason("invalid_query_after", errors.New("Query parameter 'after' must be specified at most once."))
 		}
 		parsed, err := strconv.ParseInt(vals[0], 10, 64)
 		if err != nil || parsed < 0 {
-			return 0, 0, errors.New("Query parameter 'after' must be an integer >= 0.")
+			return 0, 0, withRejectReason("invalid_query_after", errors.New("Query parameter 'after' must be an integer >= 0."))
 		}
 		afterSeq = parsed
 	}
@@ -319,11 +413,11 @@ func parseListEventsQuery(r *http.Request) (int64, int, error) {
 	limit := defaultListEventsLimit
 	if vals, ok := q["limit"]; ok {
 		if len(vals) != 1 {
-			return 0, 0, errors.New("Query parameter 'limit' must be specified at most once.")
+			return 0, 0, withRejectReason("invalid_query_limit", errors.New("Query parameter 'limit' must be specified at most once."))
 		}
 		parsed, err := strconv.Atoi(vals[0])
 		if err != nil || parsed < 1 || parsed > maxListEventsLimit {
-			return 0, 0, errors.New("Query parameter 'limit' must be an integer between 1 and 500.")
+			return 0, 0, withRejectReason("invalid_query_limit", errors.New("Query parameter 'limit' must be an integer between 1 and 500."))
 		}
 		limit = parsed
 	}
@@ -333,22 +427,25 @@ func parseListEventsQuery(r *http.Request) (int64, int, error) {
 
 func validateIncomingEvents(in []incomingEventRequest) ([]store.NewEvent, error) {
 	if len(in) < 1 || len(in) > maxEventsPerPush {
-		return nil, errors.New("events must contain between 1 and 50 items.")
+		return nil, withRejectReason("invalid_events_count", errors.New("events must contain between 1 and 50 items."))
 	}
 
 	out := make([]store.NewEvent, 0, len(in))
 	for _, ev := range in {
 		if !isValidUUIDv4(ev.EventID) {
-			return nil, errors.New("Invalid eventId: expected lowercase UUIDv4.")
+			return nil, withRejectReason("invalid_event_id", errors.New("Invalid eventId: expected lowercase UUIDv4."))
 		}
 		if ev.V != supportedProtocolVersion {
-			return nil, errors.New("Unsupported event protocol version.")
+			return nil, withRejectReason("unsupported_protocol_version", errors.New("Unsupported event protocol version."))
 		}
 		if !isValidIV(ev.IV) {
-			return nil, errors.New("Invalid iv: expected 12 bytes encoded as 16-character Base64URL.")
+			return nil, withRejectReason("invalid_iv", errors.New("Invalid iv: expected 12 bytes encoded as 16-character Base64URL."))
 		}
 		if err := validatePayload(ev.Payload); err != nil {
-			return nil, err
+			if errors.Is(err, errPayloadTooLarge) {
+				return nil, withRejectReason("event_payload_too_large", err)
+			}
+			return nil, withRejectReason("invalid_event_payload", err)
 		}
 
 		out = append(out, store.NewEvent{

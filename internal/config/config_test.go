@@ -151,6 +151,72 @@ func TestLoadLogLevels(t *testing.T) {
 	}
 }
 
+func TestLoadLogFormat(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		env     map[string]string
+		want    config.LogFormat
+		wantErr string
+	}{
+		{
+			name: "default when unset",
+			env:  map[string]string{},
+			want: config.LogFormatText,
+		},
+		{
+			name: "explicit text",
+			env:  map[string]string{"FSPLIT_LOG_FORMAT": "text"},
+			want: config.LogFormatText,
+		},
+		{
+			name: "explicit json case-insensitive and trimmed",
+			env:  map[string]string{"FSPLIT_LOG_FORMAT": "  JsOn  "},
+			want: config.LogFormatJSON,
+		},
+		{
+			name:    "invalid format rejected",
+			env:     map[string]string{"FSPLIT_LOG_FORMAT": "yaml"},
+			wantErr: "invalid FSPLIT_LOG_FORMAT",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg, err := config.Load(mapLookup(tc.env))
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("Load() error = %v, want substring %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load() unexpected error: %v", err)
+			}
+			if cfg.LogFormat != tc.want {
+				t.Fatalf("cfg.LogFormat = %q, want %q", cfg.LogFormat, tc.want)
+			}
+		})
+	}
+}
+
+func TestResolveLogFormatBestEffort(t *testing.T) {
+	t.Parallel()
+
+	if got := config.ResolveLogFormat(mapLookup(map[string]string{})); got != config.LogFormatText {
+		t.Fatalf("ResolveLogFormat(unset) = %q, want %q", got, config.LogFormatText)
+	}
+	if got := config.ResolveLogFormat(mapLookup(map[string]string{"FSPLIT_LOG_FORMAT": "JSON"})); got != config.LogFormatJSON {
+		t.Fatalf("ResolveLogFormat(JSON) = %q, want %q", got, config.LogFormatJSON)
+	}
+	if got := config.ResolveLogFormat(mapLookup(map[string]string{"FSPLIT_LOG_FORMAT": "invalid"})); got != config.LogFormatText {
+		t.Fatalf("ResolveLogFormat(invalid) = %q, want fallback %q", got, config.LogFormatText)
+	}
+}
+
 func TestLoadPopularCurrencies(t *testing.T) {
 	t.Run("defaults when unset or whitespace", func(t *testing.T) {
 		for _, raw := range []string{"", "   "} {

@@ -11,11 +11,20 @@ import (
 	"time"
 )
 
+// LogFormat defines the structured log output format.
+type LogFormat string
+
+const (
+	LogFormatText LogFormat = "text"
+	LogFormatJSON LogFormat = "json"
+)
+
 const (
 	DefaultListenAddr   = ":8080"
 	DefaultDBPath       = "./data/fsplit.db"
 	DefaultGroupTTLDays = 365
 	DefaultLogLevel     = slog.LevelInfo
+	DefaultLogFormat    = LogFormatText
 
 	// Upper bound (~100 years) to prevent time.Duration int64 overflow (~292 years).
 	maxGroupTTLDays      = 36500
@@ -51,11 +60,31 @@ type Config struct {
 	Announcement      string
 	PopularCurrencies []string
 	LogLevel          slog.Level
+	LogFormat         LogFormat
 }
 
 // LoadFromEnv loads and validates server configuration from process environment variables.
 func LoadFromEnv() (Config, error) {
 	return Load(os.LookupEnv)
+}
+
+// ResolveLogFormatFromEnv performs a best-effort lookup of FSPLIT_LOG_FORMAT for
+// bootstrap logging before full configuration validation completes.
+func ResolveLogFormatFromEnv() LogFormat {
+	return ResolveLogFormat(os.LookupEnv)
+}
+
+// ResolveLogFormat returns the parsed FSPLIT_LOG_FORMAT or DefaultLogFormat if unset or invalid.
+func ResolveLogFormat(lookup func(string) (string, bool)) LogFormat {
+	rawFormat := lookupTrimmed(lookup, "FSPLIT_LOG_FORMAT")
+	if rawFormat == "" {
+		return DefaultLogFormat
+	}
+	parsed, err := parseLogFormat(rawFormat)
+	if err != nil {
+		return DefaultLogFormat
+	}
+	return parsed
 }
 
 // Load parses and validates server configuration using the provided lookup function.
@@ -97,6 +126,15 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		logLevel = parsed
 	}
 
+	logFormat := DefaultLogFormat
+	if rawFormat := lookupTrimmed(lookup, "FSPLIT_LOG_FORMAT"); rawFormat != "" {
+		parsed, err := parseLogFormat(rawFormat)
+		if err != nil {
+			return Config{}, err
+		}
+		logFormat = parsed
+	}
+
 	announcement := lookupTrimmed(lookup, "FSPLIT_ANNOUNCEMENT")
 
 	popularCurrencies := DefaultPopularCurrencies()
@@ -116,6 +154,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		Announcement:      announcement,
 		PopularCurrencies: popularCurrencies,
 		LogLevel:          logLevel,
+		LogFormat:         logFormat,
 	}, nil
 }
 
@@ -139,6 +178,17 @@ func parseLogLevel(raw string) (slog.Level, error) {
 		return slog.LevelError, nil
 	default:
 		return 0, fmt.Errorf("invalid FSPLIT_LOG_LEVEL %q: must be one of debug, info, warn, error", raw)
+	}
+}
+
+func parseLogFormat(raw string) (LogFormat, error) {
+	switch strings.ToLower(raw) {
+	case string(LogFormatText):
+		return LogFormatText, nil
+	case string(LogFormatJSON):
+		return LogFormatJSON, nil
+	default:
+		return "", fmt.Errorf("invalid FSPLIT_LOG_FORMAT %q: must be one of text, json", raw)
 	}
 }
 

@@ -69,7 +69,7 @@ func newTestServerWithSQLite(t *testing.T, ttl time.Duration, clk *fakeClock) ht
 	}
 	t.Cleanup(func() { _ = st.Close() })
 
-	return server.New(testStaticFS(), st)
+	return server.New(testStaticFS(), st, server.WithLogger(discardLogger()))
 }
 
 func makeGroupID(seed byte) string {
@@ -624,7 +624,11 @@ func TestRequestLimitsAndValidation(t *testing.T) {
 }
 
 func TestInternalStoreErrorsDoNotLeakDetails(t *testing.T) {
-	h := server.New(testStaticFS(), &failingStore{err: errors.New("sqlite disk full secret detail")})
+	h := server.New(
+		testStaticFS(),
+		&failingStore{err: errors.New("sqlite disk full secret detail")},
+		server.WithLogger(discardLogger()),
+	)
 
 	groupID := makeGroupID(9)
 	token := makeAccessToken(19)

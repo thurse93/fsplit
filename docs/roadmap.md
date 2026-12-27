@@ -44,7 +44,7 @@
   - *Offener Konzeptpunkt:* Geeignete UI-Platzierung vor der Umsetzung klären und in `docs/ui.md` festhalten.
 
 ### Phase 5: Betrieb & Release v1
-* [ ] Backend-Logging & Datensparsamkeit (`FSPLIT_LOG_FORMAT`, stilles `INFO`, `WARN` für auffällige API-Fehler/Slow-Requests, `DEBUG`-Request-/Sync-Logs inkl. ephemerem Prozess-HMAC-Gruppen-Tag, Panic-Recovery, `/healthz`-`ERROR`, `http.Server.ErrorLog`)
+* [x] Backend-Logging & Datensparsamkeit (`FSPLIT_LOG_FORMAT`, stilles `INFO`, `WARN` für auffällige API-Fehler/Slow-Requests, `DEBUG`-Request-/Sync-Logs inkl. ephemerem Prozess-HMAC-Gruppen-Tag, Panic-Recovery, `/healthz`-`ERROR`, `http.Server.ErrorLog`)
 * [ ] Container-Build (einzelnes leichtgewichtiges Image) & Konfigurations-/Reverse-Proxy-Dokumentation (`README.md`)
 * [ ] End-to-End-Abnahme aller Kern- und Randfälle über die E2E-Suite (Offline-Erstellung, Ablauf/Read-Only, Konflikt-Auflösung, Undo, Link-Transfer)
 
