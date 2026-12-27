@@ -4,7 +4,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
+	"slices"
 	"strings"
+
+	"github.com/thurse93/fsplit/internal/config"
 )
 
 type announcementResponse struct {
@@ -13,11 +16,12 @@ type announcementResponse struct {
 }
 
 type metaResponse struct {
-	ProtocolVersion int                   `json:"protocolVersion"`
-	Announcement    *announcementResponse `json:"announcement"`
+	ProtocolVersion   int                   `json:"protocolVersion"`
+	Announcement      *announcementResponse `json:"announcement"`
+	PopularCurrencies []string              `json:"popularCurrencies"`
 }
 
-func handleMeta(rawAnnouncement string) http.HandlerFunc {
+func handleMeta(rawAnnouncement string, popularCurrencies []string) http.HandlerFunc {
 	trimmed := strings.TrimSpace(rawAnnouncement)
 
 	var announcement *announcementResponse
@@ -29,9 +33,15 @@ func handleMeta(rawAnnouncement string) http.HandlerFunc {
 		}
 	}
 
+	currencies := slices.Clone(popularCurrencies)
+	if len(currencies) == 0 {
+		currencies = config.DefaultPopularCurrencies()
+	}
+
 	payload := metaResponse{
-		ProtocolVersion: supportedProtocolVersion,
-		Announcement:    announcement,
+		ProtocolVersion:   supportedProtocolVersion,
+		Announcement:      announcement,
+		PopularCurrencies: currencies,
 	}
 
 	return func(w http.ResponseWriter, _ *http.Request) {

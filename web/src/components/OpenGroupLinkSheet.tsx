@@ -37,7 +37,7 @@ export function OpenGroupLinkSheet({ open, onClose, onOpenGroup }: OpenGroupLink
       case 'empty':
         return t('openLink.errorEmpty');
       case 'invalid_url':
-        return t('openLink.errorInvalidUrl');
+        return t('openLink.errorInvalidUrl', { origin: window.location.origin });
       case 'origin_mismatch':
         return t('openLink.errorOriginMismatch', {
           linkOrigin: err.linkOrigin,
@@ -121,7 +121,7 @@ export function OpenGroupLinkSheet({ open, onClose, onOpenGroup }: OpenGroupLink
                 setError(null);
               }
             }}
-            placeholder={t('openLink.inputPlaceholder')}
+            placeholder={`${window.location.origin}/#v1.…`}
             aria-invalid={errorMessage ? 'true' : undefined}
             aria-describedby={errorMessage ? `${errorId} ${hintId}` : hintId}
             class={`min-h-11 w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500 ${

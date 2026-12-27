@@ -21,6 +21,7 @@ import { resolveHomeGroupStatus } from './homeGroupStatus';
 
 export interface HomeScreenProps {
   readonly banner?: ComponentChildren;
+  readonly popularCurrencyCodes?: readonly string[];
   readonly onOpenGroup: (secret: string) => void;
 }
 
@@ -28,7 +29,7 @@ export interface HomeScreenProps {
  * Overview screen ("Your groups") listing locally stored groups sorted by lastOpenedAt
  * descending, with offline-capable group creation, direct link opening, and device transfer access.
  */
-export function HomeScreen({ banner, onOpenGroup }: HomeScreenProps) {
+export function HomeScreen({ banner, popularCurrencyCodes, onOpenGroup }: HomeScreenProps) {
   const { storage, engine } = useAppServices();
   const { t } = useI18n();
 
@@ -267,6 +268,7 @@ export function HomeScreen({ banner, onOpenGroup }: HomeScreenProps) {
         open={newGroupOpen}
         onClose={() => setNewGroupOpen(false)}
         onCreated={handleGroupCreated}
+        popularCurrencyCodes={popularCurrencyCodes}
       />
 
       <OpenGroupLinkSheet

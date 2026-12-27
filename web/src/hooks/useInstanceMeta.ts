@@ -1,27 +1,36 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { useAppServices } from '../context/appContext';
 import type { ActiveAnnouncement } from '../sync/engine';
-import { AnnouncementController } from './announcementController';
+import { InstanceMetaController } from './instanceMetaController';
 
-export interface UseAnnouncementResult {
+export interface UseInstanceMetaResult {
   readonly announcement: ActiveAnnouncement | null;
+  readonly popularCurrencies: readonly string[] | undefined;
   readonly dismissAnnouncement: () => void;
 }
 
 /**
- * Loads the server announcement at app startup, on foreground return (`visibilitychange`),
- * and on network reconnect (`online`). Returns null offline, on errors, or once dismissed by ID.
+ * Loads `/api/v1/meta` at app startup, on foreground return (`visibilitychange`),
+ * and on network reconnect (`online`). Announcements clear offline/on error,
+ * while popular currencies hydrate from IndexedDB cache and stay available offline.
  */
-export function useAnnouncement(): UseAnnouncementResult {
-  const { engine } = useAppServices();
+export function useInstanceMeta(): UseInstanceMetaResult {
+  const { engine, initialPopularCurrencies } = useAppServices();
   const [announcement, setAnnouncement] = useState<ActiveAnnouncement | null>(null);
-  const controllerRef = useRef<AnnouncementController | null>(null);
+  const [popularCurrencies, setPopularCurrencies] = useState<readonly string[] | undefined>(
+    initialPopularCurrencies,
+  );
+  const controllerRef = useRef<InstanceMetaController | null>(null);
 
   useEffect(() => {
-    const controller = new AnnouncementController({
-      fetchAnnouncement: () => engine.fetchVisibleAnnouncement(),
+    setPopularCurrencies(initialPopularCurrencies);
+
+    const controller = new InstanceMetaController({
+      initialPopularCurrencies,
+      fetchMeta: () => engine.fetchInstanceMeta(),
       dismissAnnouncement: (id) => engine.dismissAnnouncement(id),
-      onChange: (next) => setAnnouncement(next),
+      onAnnouncementChange: (next) => setAnnouncement(next),
+      onPopularCurrenciesChange: (next) => setPopularCurrencies(next),
     });
     controllerRef.current = controller;
 
@@ -47,11 +56,11 @@ export function useAnnouncement(): UseAnnouncementResult {
         controllerRef.current = null;
       }
     };
-  }, [engine]);
+  }, [engine, initialPopularCurrencies]);
 
   const dismissAnnouncement = useCallback(() => {
     void controllerRef.current?.dismiss();
   }, []);
 
-  return { announcement, dismissAnnouncement };
+  return { announcement, popularCurrencies, dismissAnnouncement };
 }

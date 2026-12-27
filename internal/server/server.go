@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/thurse93/fsplit/internal/store"
@@ -29,13 +30,21 @@ const contentSecurityPolicy = "" +
 type Option func(*options)
 
 type options struct {
-	announcement string
+	announcement      string
+	popularCurrencies []string
 }
 
 // WithAnnouncement configures the optional operator announcement exposed via GET /api/v1/meta.
 func WithAnnouncement(text string) Option {
 	return func(o *options) {
 		o.announcement = text
+	}
+}
+
+// WithPopularCurrencies configures the prioritized ISO-4217 currency list exposed via GET /api/v1/meta.
+func WithPopularCurrencies(codes []string) Option {
+	return func(o *options) {
+		o.popularCurrencies = slices.Clone(codes)
 	}
 }
 
@@ -59,7 +68,7 @@ func New(staticFS fs.FS, st store.Store, opts ...Option) http.Handler {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", handleHealthz(st))
-	mux.HandleFunc("GET /api/v1/meta", handleMeta(cfg.announcement))
+	mux.HandleFunc("GET /api/v1/meta", handleMeta(cfg.announcement, cfg.popularCurrencies))
 	mux.HandleFunc("POST /api/v1/groups", handleCreateGroup(st))
 	mux.HandleFunc("GET /api/v1/groups/{groupId}/events", handleListEvents(st))
 	mux.HandleFunc("POST /api/v1/groups/{groupId}/events", handleAppendEvents(st))

@@ -65,6 +65,7 @@ func main() {
 		Handler: server.New(
 			distFS,
 			st,
+			server.WithPopularCurrencies(cfg.PopularCurrencies),
 			server.WithAnnouncement(cfg.Announcement),
 		),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -81,6 +82,7 @@ func main() {
 			"groupTTLDays", cfg.GroupTTLDays,
 			"logLevel", cfg.LogLevel.String(),
 			"announcementConfigured", cfg.Announcement != "",
+			"popularCurrencies", cfg.PopularCurrencies,
 		)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err

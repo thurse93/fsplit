@@ -14,17 +14,14 @@ BASE_IGNORE="${OUT_DIR}/**,repo_snapshot.md,**/package-lock.json,**/pnpm-lock.ya
 # Test files are excluded from standard code snapshots to keep context focused.
 TEST_IGNORE="**/*_test.go,**/*.test.ts,**/*.test.tsx,**/*.spec.ts"
 
-# Active UI focus files for the current work package (update per task in docs/roadmap.md,
-# or override temporarily via UI_FOCUS_INCLUDE="..." ./scripts/snapshot.sh web_ui_focus).
-# Current package: Währungen – Paket 2 (Backend-Konfigurierbarkeit & Client-Caching)
+# Active UI focus files for the current work package (update per task in docs/roadmap.md)
 UI_FOCUS_INCLUDE="\
-web/src/app.tsx,\
-web/src/context/appContext.tsx,\
-web/src/hooks/useAnnouncement.ts,\
-web/src/hooks/announcementController.ts,\
 web/src/screens/HomeScreen.tsx,\
 web/src/components/NewGroupSheet.tsx,\
-web/src/data/currencies.ts"
+web/src/components/BottomSheet.tsx,\
+web/src/components/newGroupValidation.ts,\
+web/src/components/newGroupValidation.test.ts,\
+"
 
 # Default profiles generated when no arguments are passed.
 DEFAULT_PROFILES=(meta specs spec_ui backend web_core web_core_api web_ui_shared web_ui_focus)

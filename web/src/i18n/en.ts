@@ -33,13 +33,12 @@ export const en = {
   'home.statusExpired': 'Expired · Read-only',
 
   'openLink.title': 'Open group via link',
-  'openLink.description': 'Paste a full group link to open it directly in the app.',
+  'openLink.description': 'Paste group link to open it directly in the app.',
   'openLink.inputLabel': 'Group link',
-  'openLink.inputPlaceholder': 'https://…/#v1.…',
   'openLink.submitButton': 'Open',
   'openLink.errorEmpty': 'Please enter a group link.',
   'openLink.errorInvalidUrl':
-    'Please paste a complete link starting with https:// (for example https://…/#v1.…).',
+    'Please paste a complete link starting with the protocol (for example {{origin}}/#v1.…).',
   'openLink.errorOriginMismatch':
     'This link belongs to {{linkOrigin}}, not {{expectedOrigin}}. Only links for this instance can be opened here.',
   'openLink.errorMissingKey':

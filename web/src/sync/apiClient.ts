@@ -69,6 +69,7 @@ export interface ServerAnnouncement {
 export interface MetaApiResponse {
   readonly protocolVersion: number;
   readonly announcement: ServerAnnouncement | null;
+  readonly popularCurrencies: readonly string[];
 }
 
 export interface FsplitApiClient {

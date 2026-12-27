@@ -12,17 +12,17 @@ export interface PartitionedCurrencies {
   readonly other: readonly CurrencyOption[];
 }
 
-export const DEFAULT_CURRENCY_CODE = 'EUR';
+export const DEFAULT_CURRENCY_CODE = 'USD';
 
 /**
  * Default priority list for common currencies and minimal fallback when
  * `Intl.supportedValuesOf('currency')` is unavailable.
  */
 export const DEFAULT_POPULAR_CURRENCY_CODES: readonly string[] = [
-  'EUR',
   'USD',
-  'CHF',
+  'EUR',
   'GBP',
+  'CHF',
   'JPY',
   'CAD',
   'AUD',

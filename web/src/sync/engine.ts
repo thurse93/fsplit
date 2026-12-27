@@ -29,9 +29,10 @@ import {
   DEFAULT_PULL_LIMIT,
   MAX_EVENTS_PER_PUSH,
   type FsplitApiClient,
-  type ServerAnnouncement,
+  MetaApiResponse,
 } from './apiClient';
 import { parseAnnouncementText, type AnnouncementToken } from './announcement';
+import { normalizePopularCurrencyCodes, serializePopularCurrencies } from './popularCurrencies';
 
 export const MIN_INITIAL_PARTICIPANTS = 2;
 
@@ -111,6 +112,16 @@ export interface ActiveAnnouncement {
   readonly text: string;
   readonly tokens: readonly AnnouncementToken[];
 }
+
+export type InstanceMetaResult =
+  | {
+      readonly ok: true;
+      readonly announcement: ActiveAnnouncement | null;
+      readonly popularCurrencies: readonly string[] | undefined;
+    }
+  | {
+      readonly ok: false;
+    };
 
 export interface SyncEngineOptions {
   readonly storage: FsplitStorage;
@@ -716,32 +727,51 @@ export class SyncEngine {
   }
 
   /**
-   * Fetches the current operator announcement from GET /api/v1/meta and returns
-   * safely parsed tokens unless the announcement was already dismissed or the request failed.
+   * Fetches `/api/v1/meta` once to refresh both the visible operator announcement
+   * and the locally cached `popularCurrencies` list in IndexedDB `appState`.
+   * Returns `{ ok: false }` offline or on network/server errors without clearing
+   * previously cached popular currencies.
    */
-  async fetchVisibleAnnouncement(): Promise<ActiveAnnouncement | null> {
-    let announcement: ServerAnnouncement | null;
+  async fetchInstanceMeta(): Promise<InstanceMetaResult> {
+    let meta: MetaApiResponse;
     try {
-      const meta = await this.api.fetchMeta();
-      announcement = meta.announcement;
+      meta = await this.api.fetchMeta();
     } catch {
-      // Announcements are never cached stale in offline mode.
-      return null;
+      return { ok: false };
     }
 
-    if (!announcement || announcement.text.trim().length === 0) {
-      return null;
+    const popularCurrencies = normalizePopularCurrencyCodes(meta.popularCurrencies);
+    if (popularCurrencies) {
+      try {
+        await this.storage.setAppState(
+          'popularCurrencies',
+          serializePopularCurrencies(popularCurrencies),
+        );
+      } catch {
+        // Best-effort cache persistence; keep the fetched value in memory.
+      }
     }
 
-    const dismissedId = await this.storage.getAppState('dismissedAnnouncementId');
-    if (dismissedId === announcement.id) {
-      return null;
+    let announcement: ActiveAnnouncement | null = null;
+    if (meta.announcement) {
+      const id = meta.announcement.id.trim();
+      const text = meta.announcement.text.trim();
+      if (id.length > 0 && text.length > 0) {
+        const dismissedId = await this.storage.getAppState('dismissedAnnouncementId');
+        if (dismissedId !== id) {
+          announcement = {
+            id,
+            text,
+            tokens: parseAnnouncementText(text),
+          };
+        }
+      }
     }
 
     return {
-      id: announcement.id,
-      text: announcement.text,
-      tokens: parseAnnouncementText(announcement.text),
+      ok: true,
+      announcement,
+      popularCurrencies,
     };
   }
 

@@ -4,10 +4,12 @@ import { I18nProvider, resolveInitialLocale, type SupportedLocale } from '../i18
 import { openFsplitStorage, type FsplitStorage } from '../storage';
 import { FetchApiClient } from '../sync/apiClient';
 import { SyncEngine } from '../sync/engine';
+import { parseStoredPopularCurrencies } from '../sync/popularCurrencies';
 
 export interface AppServices {
   readonly storage: FsplitStorage;
   readonly engine: SyncEngine;
+  readonly initialPopularCurrencies: readonly string[] | undefined;
 }
 
 type BootstrapState =
@@ -32,8 +34,9 @@ export interface AppProviderProps {
 }
 
 /**
- * Bootstraps IndexedDB storage, API client, SyncEngine, and persisted locale once
- * at application startup and provides them via Preact context.
+ * Bootstraps IndexedDB storage, API client, SyncEngine, persisted locale,
+ * and cached popular currencies once at application startup and provides
+ * them via Preact context.
  */
 export function AppProvider({ children }: AppProviderProps) {
   const [locale, setLocaleState] = useState<SupportedLocale>(() =>
@@ -54,16 +57,23 @@ export function AppProvider({ children }: AppProviderProps) {
         }
         openedStorage = storage;
 
-        const storedLocale = await storage.getAppState('locale');
+        const [storedLocale, storedPopularCurrencies] = await Promise.all([
+          storage.getAppState('locale'),
+          storage.getAppState('popularCurrencies'),
+        ]);
         if (!cancelled) {
           setLocaleState(resolveInitialLocale(storedLocale, detectBrowserLanguages()));
         }
 
+        const initialPopularCurrencies = parseStoredPopularCurrencies(storedPopularCurrencies);
         const api = new FetchApiClient();
         const engine = new SyncEngine({ storage, api });
 
         if (!cancelled) {
-          setBootstrap({ status: 'ready', services: { storage, engine } });
+          setBootstrap({
+            status: 'ready',
+            services: { storage, engine, initialPopularCurrencies },
+          });
         }
       } catch (error) {
         if (!cancelled) {

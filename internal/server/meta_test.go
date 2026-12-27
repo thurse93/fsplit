@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/thurse93/fsplit/internal/config"
 	"github.com/thurse93/fsplit/internal/server"
 )
 
@@ -18,6 +20,7 @@ type metaPayload struct {
 		ID   string `json:"id"`
 		Text string `json:"text"`
 	} `json:"announcement"`
+	PopularCurrencies []string `json:"popularCurrencies"`
 }
 
 func TestMetaWithoutAnnouncement(t *testing.T) {
@@ -61,6 +64,10 @@ func TestMetaWithoutAnnouncement(t *testing.T) {
 	}
 	if body.Announcement != nil {
 		t.Fatalf("announcement = %+v, want nil", body.Announcement)
+	}
+	wantCurrencies := config.DefaultPopularCurrencies()
+	if !slices.Equal(body.PopularCurrencies, wantCurrencies) {
+		t.Fatalf("popularCurrencies = %v, want %v", body.PopularCurrencies, wantCurrencies)
 	}
 }
 
@@ -152,5 +159,55 @@ func TestMetaAnnouncementHashStabilityAndChange(t *testing.T) {
 	}
 	if idA == idB {
 		t.Fatalf("hash did not change for different announcement text: %q", idA)
+	}
+}
+
+func TestMetaWithPopularCurrencies(t *testing.T) {
+	configured := []string{"CHF", "EUR", "USD"}
+	h := server.New(testStaticFS(), &stubStore{}, server.WithPopularCurrencies(configured))
+
+	// Mutate caller slice after construction to verify defensive cloning.
+	configured[0] = "XXX"
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/meta", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", cc)
+	}
+
+	var body metaPayload
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("unmarshal meta payload: %v", err)
+	}
+	want := []string{"CHF", "EUR", "USD"}
+	if !slices.Equal(body.PopularCurrencies, want) {
+		t.Fatalf("popularCurrencies = %v, want %v", body.PopularCurrencies, want)
+	}
+}
+
+func TestMetaEmptyPopularCurrenciesFallsBackToDefaults(t *testing.T) {
+	for _, input := range [][]string{nil, {}} {
+		h := server.New(testStaticFS(), &stubStore{}, server.WithPopularCurrencies(input))
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/meta", nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+		}
+
+		var body metaPayload
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("unmarshal meta payload: %v", err)
+		}
+		want := config.DefaultPopularCurrencies()
+		if !slices.Equal(body.PopularCurrencies, want) {
+			t.Fatalf("popularCurrencies = %v, want %v", body.PopularCurrencies, want)
+		}
 	}
 }

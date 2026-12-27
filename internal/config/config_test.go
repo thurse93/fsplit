@@ -1,7 +1,9 @@
 package config_test
 
 import (
+	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -147,6 +149,70 @@ func TestLoadLogLevels(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLoadPopularCurrencies(t *testing.T) {
+	t.Run("defaults when unset or whitespace", func(t *testing.T) {
+		for _, raw := range []string{"", "   "} {
+			cfg, err := config.Load(func(key string) (string, bool) {
+				if key == "FSPLIT_POPULAR_CURRENCIES" && raw != "" {
+					return raw, true
+				}
+				return "", false
+			})
+			if err != nil {
+				t.Fatalf("Load(%q) unexpected error: %v", raw, err)
+			}
+			want := config.DefaultPopularCurrencies()
+			if !slices.Equal(cfg.PopularCurrencies, want) {
+				t.Fatalf("got %v, want %v", cfg.PopularCurrencies, want)
+			}
+		}
+	})
+
+	t.Run("normalizes trims and deduplicates preserving order", func(t *testing.T) {
+		cfg, err := config.Load(func(key string) (string, bool) {
+			if key == "FSPLIT_POPULAR_CURRENCIES" {
+				return " chf, eur , CHF , usd, EUR ", true
+			}
+			return "", false
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		want := []string{"CHF", "EUR", "USD"}
+		if !slices.Equal(cfg.PopularCurrencies, want) {
+			t.Fatalf("got %v, want %v", cfg.PopularCurrencies, want)
+		}
+	})
+
+	t.Run("rejects invalid entries fail-fast", func(t *testing.T) {
+		tooMany := make([]string, 51)
+		for i := range tooMany {
+			tooMany[i] = fmt.Sprintf("A%c%c", 'A'+(i/26), 'A'+(i%26))
+		}
+		invalid := []string{
+			"EUR,,USD",
+			",EUR",
+			"EUR,",
+			",",
+			"EURO",
+			"EU",
+			"EU1",
+			"ÄUR",
+			strings.Join(tooMany, ","),
+		}
+		for _, raw := range invalid {
+			if _, err := config.Load(func(key string) (string, bool) {
+				if key == "FSPLIT_POPULAR_CURRENCIES" {
+					return raw, true
+				}
+				return "", false
+			}); err == nil {
+				t.Fatalf("expected error for FSPLIT_POPULAR_CURRENCIES=%q, got nil", raw)
+			}
+		}
+	})
 }
 
 func TestLoadValidationErrors(t *testing.T) {

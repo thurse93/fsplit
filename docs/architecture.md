@@ -92,13 +92,12 @@ Ein geteilter Link dient gleichzeitig als Einladung und kryptografischer Schlüs
 ## 7. Betriebsmodell, Konfiguration & Betreiber-Kommunikation
 
 * **Deployment:** Bereitstellung als einzelner, leichtgewichtiger Container zum Betrieb hinter einem bestehenden Reverse Proxy (der TLS/HTTPS und Rate-Limiting verantwortet).
-* **Konfiguration:** Alle Betriebsparameter (z. B. Inaktivitäts-Ablaufzeit, Ankündigungstext) sind über Umgebungsvariablen steuerbar. Für potenziell sensible Konfigurationswerte gilt die Konvention, diese alternativ auch aus Dateien einlesen zu können.
+* **Konfiguration:** Alle Betriebsparameter (z. B. Inaktivitäts-Ablaufzeit, Ankündigungstext, bevorzugte Standardwährungen) sind über Umgebungsvariablen steuerbar. Für potenziell sensible Konfigurationswerte gilt die Konvention, diese alternativ auch aus Dateien einlesen zu können.
 * **Datenhaltung:** Schlanke, dateibasierte Persistenz für unkomplizierten Betrieb und einfache Backups; intern hinter einer minimalen Speicherschnittstelle gekapselt, um spätere Alternativen nicht zu verbauen.
-* **Betreiber-Ankündigungen (Announcement-Banner):**
-  * Über Konfigurationsparameter kann der Betreiber eine kurze Nachricht als Banner am oberen Bildschirmrand einblenden (z. B. für geplante Wartungsfenster).
-  * Unterstützt wird eine streng sichere, rudimentäre Textformatierung (Fett, Kursiv, Web-Links) ohne HTML-Ausführung.
-  * Das Banner ist vom Nutzer wegklickbar; die Ausblendung bezieht sich auf die jeweilige Nachricht, sodass geänderte spätere Ankündigungen automatisch wieder erscheinen.
-  * Ankündigungen werden dynamisch vom Server bezogen und im Offline-Modus nicht als veraltete Warnungen festgehalten.
+* **Instanz-Metadaten & Betreiber-Ankündigungen:**
+  * Über Konfigurationsparameter kann der Betreiber sowohl eine kurze Nachricht als Banner am oberen Bildschirmrand (z. B. für geplante Wartungsfenster) als auch die priorisierte Währungsliste für neue Gruppen vorgeben.
+  * Das Banner unterstützt eine streng sichere, rudimentäre Textformatierung (Fett, Kursiv, Web-Links) ohne HTML-Ausführung, ist wegklickbar (bezogen auf die jeweilige Nachricht) und wird im Offline-Modus niemals als veraltete Warnung festgehalten.
+  * Die bevorzugten Währungen werden dagegen lokal gecacht, sodass sie auch beim Offline-Erstellen neuer Gruppen sofort zur Verfügung stehen.
 
 ---
 

@@ -4,7 +4,7 @@ import { AnnouncementBanner } from './components/AnnouncementBanner';
 import { AppShell } from './components/AppShell';
 import { AlertCircleIcon } from './components/Icons';
 import { AppProvider, useAppServices } from './context/appContext';
-import { useAnnouncement } from './hooks/useAnnouncement';
+import { useInstanceMeta } from './hooks/useInstanceMeta';
 import { useI18n } from './i18n';
 import { useHashRoute } from './router/hashRouter';
 import { GroupScreen } from './screens/GroupScreen';
@@ -152,7 +152,7 @@ function BootErrorScreen() {
 
 function RoutedApp() {
   const { route, goHome, goToGroup } = useHashRoute();
-  const { announcement, dismissAnnouncement } = useAnnouncement();
+  const { announcement, popularCurrencies, dismissAnnouncement } = useInstanceMeta();
 
   const announcementBanner = announcement ? (
     <AnnouncementBanner announcement={announcement} onDismiss={dismissAnnouncement} />
@@ -160,7 +160,13 @@ function RoutedApp() {
 
   switch (route.view) {
     case 'home':
-      return <HomeScreen banner={announcementBanner} onOpenGroup={goToGroup} />;
+      return (
+        <HomeScreen
+          banner={announcementBanner}
+          popularCurrencyCodes={popularCurrencies}
+          onOpenGroup={goToGroup}
+        />
+      );
     case 'group':
       return (
         <GroupRouteView

@@ -443,7 +443,7 @@ Wird ausschließlich von Clients im Zustand `local_pending` aufgerufen.
 #### `GET /api/v1/meta` — Instanz-Metadaten & Betreiber-Ankündigung
 
 * Kein `Authorization`-Header erforderlich.
-* Response-Header: `Cache-Control: no-store` (verhindert Caching veralteter Ankündigungen im Browser/Service Worker).
+* Response-Header: `Cache-Control: no-store` (verhindert HTTP-/Service-Worker-Caching veralteter Ankündigungen).
 * **Response (`200 OK`):**
   ```json
   {
@@ -451,7 +451,21 @@ Wird ausschließlich von Clients im Zustand `local_pending` aufgerufen.
     "announcement": {
       "id": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "text": "Wartung am **Sonntag 03:00 UTC**. Mehr unter [Status](https://status.example.org)."
-    }
+    },
+    "popularCurrencies": [
+      "USD",
+      "EUR",
+      "GBP",
+      "CHF",
+      "JPY",
+      "CAD",
+      "AUD",
+      "PLN",
+      "CZK",
+      "SEK",
+      "NOK",
+      "DKK"
+    ]
   }
   ```
     * Ist keine Ankündigung konfiguriert, ist `"announcement": null`.
@@ -460,6 +474,11 @@ Wird ausschließlich von Clients im Zustand `local_pending` aufgerufen.
     * **Sichere Textformatierung (kein HTML):** Der Client parst den Text mit einem minimalen Token-Parser und
       unterstützt ausschließlich `**fett**`, `*kursiv*` und `[Label](url)` (strikte Schema-Whitelist: nur `https://` und
       `http://`; Links öffnen mit `rel="noopener noreferrer"`). Alle anderen Zeichen werden als reiner Text gerendert.
+    * `popularCurrencies` ist immer ein nicht-leeres Array eindeutiger, großgeschriebener 3-stelliger ISO-4217-Codes
+      in der vom Betreiber konfigurierten Reihenfolge (Default:
+      `USD, EUR, GBP, CHF, JPY, CAD, AUD, PLN, CZK, SEK, NOK, DKK`).
+      Der Client filtert die Liste gegen die vom Browser unterstützten ISO-4217-Codes, cached sie lokal in IndexedDB
+      (`appState.popularCurrencies`) und nutzt den ersten gültigen Code als Vorauswahl für neue Gruppen.
 
 #### `GET /healthz` — Healthcheck
 
@@ -586,23 +605,30 @@ Die vier Zustände aus `docs/architecture.md` werden clientseitig wie folgt gest
 
 #### Schnittstellen-Vertrag zur UI-Schicht
 
-Entsprechend der strikten Trennung zwischen UI-Schicht und frameworkfreier Kernlogik (Abschnitt 1.2) gelten für Speicher und Sync-Engine zwei feste Garantien:
+Entsprechend der strikten Trennung zwischen UI-Schicht und frameworkfreier Kernlogik (Abschnitt 1.2) gelten für Speicher
+und Sync-Engine zwei feste Garantien:
 
-* **Kein globales Event-/Subscription-System:** `storage` und `SyncEngine` sind rein aufrufbasiert und halten keine UI-Listener. Ansichten lesen ihren darzustellenden Zustand nach eigenen Schreibaktionen oder Sync-Durchläufen gezielt lokal aus IndexedDB neu ein.
-* **Serialisierung pro Gruppe:** Parallele Sync-Trigger für dieselbe `groupId` (z. B. schnelles Löschen mit direktem Undo oder Überlappung mit `visibilitychange`) werden innerhalb der `SyncEngine` zuverlässig serialisiert.
+* **Kein globales Event-/Subscription-System:** `storage` und `SyncEngine` sind rein aufrufbasiert und halten keine
+  UI-Listener. Ansichten lesen ihren darzustellenden Zustand nach eigenen Schreibaktionen oder Sync-Durchläufen gezielt
+  lokal aus IndexedDB neu ein.
+* **Serialisierung pro Gruppe:** Parallele Sync-Trigger für dieselbe `groupId` (z. B. schnelles Löschen mit direktem
+  Undo oder Überlappung mit `visibilitychange`) werden innerhalb der `SyncEngine` zuverlässig serialisiert.
 
-Die konkrete Steuerung des Sync-Lifecycles in den Ansichten, Sheets und bei Routenwechseln ist verbindlich in `docs/ui.md` (Abschnitt 6.6) festgelegt.
+Die konkrete Steuerung des Sync-Lifecycles in den Ansichten, Sheets und bei Routenwechseln ist verbindlich in
+`docs/ui.md` (Abschnitt 6.6) festgelegt.
 
 ### 8.2 IndexedDB-Struktur (`fsplit_db`, Version 1)
 
 * **`groups`** (Key: `groupId`):
   `{ groupId, secret, status, lastSyncedSeq, cachedName, cachedCurrency, lastOpenedAt, selfParticipantId? }`
-  *(Die rein lokale Zuordnung `selfParticipantId` wird bei lokaler Gruppenanlage direkt gesetzt; bei per Link geöffneten oder importierten Gruppen wird sie beim ersten Öffnen einer aktiven Gruppe über den Identitäts-Dialog ergänzt.)*
+  *(Die rein lokale Zuordnung `selfParticipantId` wird bei lokaler Gruppenanlage direkt gesetzt; bei per Link geöffneten
+  oder importierten Gruppen wird sie beim ersten Öffnen einer aktiven Gruppe über den Identitäts-Dialog ergänzt.)*
 * **`events`** (Key: `[groupId, seq]`): Bestätigte, entschlüsselbare Event-Envelopes (`groupId`, `seq`, `eventId`, `v`,
   `iv`, `payload`)
 * **`outbox`** (Key: `[groupId, localOrder]`): Noch nicht synchronisierte lokale Events (`groupId`, `localOrder`,
   `eventId`, `v`, `iv`, `payload`)
-* **`appState`** (Key: `key`): Lokale App-Einstellungen (`locale`, `dismissedAnnouncementId`)
+* **`appState`** (Key: `key`): Lokale App-Einstellungen (`locale`, `dismissedAnnouncementId`, `popularCurrencies`)
+  * Key **`popularCurrencies`**: JSON-serialisiertes String-Array der zuletzt über `GET /api/v1/meta` empfangenen ISO-4217-Codes (z. B. `["CHF","EUR","USD"]`). Wird beim App-Start geladen und bei erfolgreichem Meta-Fetch aktualisiert; bei Offline/Fehler bleibt der zuletzt gespeicherte Wert erhalten.
 
 ### 8.3 Einmaliger Link-Export/-Import (Gerätewechsel)
 
@@ -635,7 +661,8 @@ JSON-Format (Export als Datei oder Zwischenablage):
 2. Der Client prüft `origin === window.location.origin`. Weicht der Origin ab, wird der gesamte Import mit einer klaren
    Fehlermeldung abgelehnt.
 3. Für jeden gültigen Eintrag wird die `groupId` abgeleitet; bereits lokal vorhandene Gruppen werden übersprungen, neue
-   Gruppen lokal ergänzt und anschließend regulär synchronisiert. Die rein lokale Zuordnung `selfParticipantId` ist nicht
+   Gruppen lokal ergänzt und anschließend regulär synchronisiert. Die rein lokale Zuordnung `selfParticipantId` ist
+   nicht
    Teil des Exports und wird auf dem neuen Gerät beim ersten Öffnen jeder aktiven Gruppe einmalig ausgewählt.
 
 ---
@@ -644,10 +671,11 @@ JSON-Format (Export als Datei oder Zwischenablage):
 
 Alle Konfigurationswerte werden über Umgebungsvariablen gesteuert.
 
-| Variable                   | Standardwert       | Beschreibung                                                                                   |
-|:---------------------------|:-------------------|:-----------------------------------------------------------------------------------------------|
-| `FSPLIT_LISTEN_ADDR`       | `:8080`            | Bind-Adresse und Port des HTTP-Servers                                                         |
-| `FSPLIT_DB_PATH`           | `./data/fsplit.db` | Pfad zur SQLite-Datenbankdatei (Verzeichnis wird bei Bedarf angelegt)                          |
-| `FSPLIT_GROUP_TTL_DAYS`    | `365`              | Tage ohne Schreibaktivität bis zur automatischen Gruppenlöschung (`0` = deaktiviert)           |
-| `FSPLIT_ANNOUNCEMENT`      | *(leer)*           | Optionaler Text für das Betreiber-Banner (unterstützt sichere Basis-Formatierung)              |
-| `FSPLIT_LOG_LEVEL`         | `info`             | Log-Level (`debug`, `info`, `warn`, `error`); sensible Header/Fragmente werden niemals geloggt |
+| Variable                    | Standardwert                                      | Beschreibung                                                                                   |
+|:----------------------------|:--------------------------------------------------|:-----------------------------------------------------------------------------------------------|
+| `FSPLIT_LISTEN_ADDR`        | `:8080`                                           | Bind-Adresse und Port des HTTP-Servers                                                         |
+| `FSPLIT_DB_PATH`            | `./data/fsplit.db`                                | Pfad zur SQLite-Datenbankdatei (Verzeichnis wird bei Bedarf angelegt)                          |
+| `FSPLIT_GROUP_TTL_DAYS`     | `365`                                             | Tage ohne Schreibaktivität bis zur automatischen Gruppenlöschung (`0` = deaktiviert)           |
+| `FSPLIT_ANNOUNCEMENT`       | *(leer)*                                          | Optionaler Text für das Betreiber-Banner (unterstützt sichere Basis-Formatierung)              |
+| `FSPLIT_POPULAR_CURRENCIES` | `USD,EUR,GBP,CHF,JPY,CAD,AUD,PLN,CZK,SEK,NOK,DKK` | Kommagetrennte Liste 3-stelliger ISO-4217-Codes.                                               |
+| `FSPLIT_LOG_LEVEL`          | `info`                                            | Log-Level (`debug`, `info`, `warn`, `error`); sensible Header/Fragmente werden niemals geloggt |

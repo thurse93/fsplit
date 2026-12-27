@@ -51,7 +51,7 @@ Dieses Dokument spezifiziert die Benutzeroberfläche, Screen-Architektur, Intera
 ### 3.2 Bottom-Sheet „Neue Gruppe“
 * **Felder:**
     1. **Gruppenname** *(Pflicht, 1–100 Zeichen, Fokus beim Öffnen)*
-    2. **Währung** *(Pflicht, ISO-4217)*: Auswahl mit häufigen Währungen oben (`EUR`, `USD`, `CHF`, `GBP`, …) plus Suchfeld über die eingebaute Währungsliste (setzt `minorUnitDigits` automatisch). Dezenter Hinweis: *„Kann nach dem Erstellen nicht geändert werden.“*
+    2. **Währung** *(Pflicht, ISO-4217)*: Auswahl mit häufigen Währungen oben (standardmäßig `USD`, `EUR`, `GBP`, `CHF`, …; über `GET /api/v1/meta` vom Server-Betreiber konfigurierbar und lokal in `appState` gecacht, wobei der erste gültige Code als Vorauswahl dient) plus Suchfeld über die vom Browser unterstützte ISO-4217-Währungsliste (setzt `minorUnitDigits` automatisch). Dezenter Hinweis: *„Kann nach dem Erstellen nicht geändert werden.“*
     3. **Dein Name** *(Pflicht, 1–60 Zeichen)*: Legt automatisch den ersten Teilnehmer der Gruppe an und speichert dessen ID lokal als `selfParticipantId`.
     4. **Weitere Teilnehmer** *(Pflicht, mindestens 1 weiterer Teilnehmer; insgesamt 2–50 Teilnehmer inkl. eigenem Namen)*: Eingabezeile (`Name` + Enter/`+`). Angelegte Personen erscheinen als Zeilen mit Entfernen-Button.
 * **Ablauf nach „Erstellen“:**

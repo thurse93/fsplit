@@ -44,7 +44,7 @@ export interface AcceptedServerEvent {
   readonly seq: number;
 }
 
-export type AppStateKey = 'locale' | 'dismissedAnnouncementId';
+export type AppStateKey = 'locale' | 'dismissedAnnouncementId' | 'popularCurrencies';
 
 export interface AppStateRecord {
   readonly key: AppStateKey;

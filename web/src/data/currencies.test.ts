@@ -52,8 +52,8 @@ describe('currencies', () => {
       seen.add(code);
     }
 
-    expect(seen.has('EUR')).toBe(true);
     expect(seen.has('USD')).toBe(true);
+    expect(seen.has('EUR')).toBe(true);
     expect(seen.has('XTS')).toBe(false);
     expect(seen.has('XXX')).toBe(false);
     expect(seen.has('XDR')).toBe(false);
@@ -64,11 +64,11 @@ describe('currencies', () => {
     expect(other.some((c) => popularSet.has(c.code))).toBe(false);
   });
 
-  it('pins default popular currencies at the top and selects EUR by default', () => {
+  it('pins default popular currencies at the top and selects USD by default', () => {
     const { popular } = getPartitionedCurrencies('en');
-    expect(popular.slice(0, 4).map((c) => c.code)).toEqual(['EUR', 'USD', 'CHF', 'GBP']);
+    expect(popular.slice(0, 4).map((c) => c.code)).toEqual(['USD', 'EUR', 'GBP', 'CHF']);
     expect(getDefaultCurrencyCode()).toBe(DEFAULT_CURRENCY_CODE);
-    expect(isSupportedCurrencyCode('eur')).toBe(true);
+    expect(isSupportedCurrencyCode('usd')).toBe(true);
     expect(isSupportedCurrencyCode('  chf ')).toBe(true);
     expect(isSupportedCurrencyCode('ZZZ')).toBe(false);
   });
@@ -161,7 +161,7 @@ describe('currencies', () => {
 
     const fallbackCodes = getSupportedCurrencyCodes();
     expect(fallbackCodes).toEqual([...DEFAULT_POPULAR_CURRENCY_CODES].sort());
-    expect(getDefaultCurrencyCode()).toBe('EUR');
+    expect(getDefaultCurrencyCode()).toBe('USD');
 
     Object.defineProperty(Intl, 'supportedValuesOf', {
       value: () => {

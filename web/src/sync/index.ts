@@ -21,8 +21,16 @@ export {
   type ActiveAnnouncement,
   type CreatedLocalGroup,
   type CreateLocalGroupInput,
+  type InstanceMetaResult,
   type LoadedGroup,
   type OpenGroupFromSecretResult,
   type SyncEngineOptions,
   type SyncOutcome,
 } from './engine';
+export {
+  areCurrencyListsEqual,
+  MAX_POPULAR_CURRENCIES,
+  normalizePopularCurrencyCodes,
+  parseStoredPopularCurrencies,
+  serializePopularCurrencies,
+} from './popularCurrencies';

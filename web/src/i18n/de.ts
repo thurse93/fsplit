@@ -35,14 +35,12 @@ export const de: Messages = {
   'home.statusExpired': 'Abgelaufen · Nur Lesen',
 
   'openLink.title': 'Gruppe per Link öffnen',
-  'openLink.description':
-    'Füge einen vollständigen Gruppenlink ein, um ihn direkt in der App zu öffnen.',
+  'openLink.description': 'Füge einen Gruppenlink ein, um ihn direkt in der App zu öffnen.',
   'openLink.inputLabel': 'Gruppenlink',
-  'openLink.inputPlaceholder': 'https://…/#v1.…',
   'openLink.submitButton': 'Öffnen',
   'openLink.errorEmpty': 'Bitte gib einen Gruppenlink ein.',
   'openLink.errorInvalidUrl':
-    'Bitte füge einen vollständigen Link mit https:// ein (z. B. https://…/#v1.…).',
+    'Bitte füge einen vollständigen Link mit Protokoll ein (z. B. {{origin}}/#v1.…).',
   'openLink.errorOriginMismatch':
     'Dieser Link gehört zu {{linkOrigin}}, nicht zu {{expectedOrigin}}. Es können nur Links dieser Instanz geöffnet werden.',
   'openLink.errorMissingKey':
