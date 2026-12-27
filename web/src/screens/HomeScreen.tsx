@@ -82,11 +82,19 @@ export function HomeScreen({ banner, onOpenGroup }: HomeScreenProps) {
       }
     };
 
+    const handleOnline = () => {
+      void refreshAndSync();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('online', handleOnline);
+
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       cancelled = true;
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('online', handleOnline);
     };
   }, [storage, engine]);
 

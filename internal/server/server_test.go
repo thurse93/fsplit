@@ -99,6 +99,83 @@ func TestSecurityHeadersAndSPA(t *testing.T) {
 	}
 }
 
+func TestStaticPWAHeaders(t *testing.T) {
+	t.Parallel()
+
+	staticFS := fstest.MapFS{
+		"index.html":               {Data: []byte("<!doctype html><html><body>fsplit</body></html>")},
+		"sw.js":                    {Data: []byte("self.addEventListener('fetch', () => {});")},
+		"manifest.webmanifest":     {Data: []byte(`{"name":"fsplit","display":"standalone"}`)},
+		"workbox-9c191d2f.js":      {Data: []byte("// workbox")},
+		"assets/index-abc12345.js": {Data: []byte("console.log('ok');")},
+		"pwa-192x192.png":          {Data: []byte("png")},
+	}
+
+	handler := server.New(staticFS, nil)
+
+	tests := []struct {
+		name             string
+		path             string
+		wantCacheControl string
+	}{
+		{
+			name:             "index root uses no-cache",
+			path:             "/",
+			wantCacheControl: "no-cache",
+		},
+		{
+			name:             "service worker uses no-cache",
+			path:             "/sw.js",
+			wantCacheControl: "no-cache",
+		},
+		{
+			name:             "web manifest uses no-cache",
+			path:             "/manifest.webmanifest",
+			wantCacheControl: "no-cache",
+		},
+		{
+			name:             "hashed bundle asset is immutable",
+			path:             "/assets/index-abc12345.js",
+			wantCacheControl: "public, max-age=31536000, immutable",
+		},
+		{
+			name:             "hashed workbox runtime is immutable",
+			path:             "/workbox-9c191d2f.js",
+			wantCacheControl: "public, max-age=31536000, immutable",
+		},
+		{
+			name:             "root icon gets moderate cache lifetime",
+			path:             "/pwa-192x192.png",
+			wantCacheControl: "public, max-age=86400",
+		},
+		{
+			name:             "meta endpoint stays no-store",
+			path:             "/api/v1/meta",
+			wantCacheControl: "no-store",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET %s: status = %d, want %d", tc.path, rec.Code, http.StatusOK)
+			}
+			if got := rec.Header().Get("Cache-Control"); got != tc.wantCacheControl {
+				t.Fatalf("GET %s: Cache-Control = %q, want %q", tc.path, got, tc.wantCacheControl)
+			}
+
+			csp := rec.Header().Get("Content-Security-Policy")
+			if !strings.Contains(csp, "manifest-src 'self'") || !strings.Contains(csp, "worker-src 'self'") {
+				t.Fatalf("GET %s: CSP missing PWA directives: %q", tc.path, csp)
+			}
+		})
+	}
+}
+
 func TestRoutingBoundaries(t *testing.T) {
 	h := server.New(testStaticFS(), &stubStore{})
 

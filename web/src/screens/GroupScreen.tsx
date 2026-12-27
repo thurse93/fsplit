@@ -154,10 +154,16 @@ export function GroupScreen({
       }
     };
 
+    const handleOnline = () => {
+      void syncAndReload();
+    };
+
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('online', handleOnline);
     return () => {
       mountedRef.current = false;
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('online', handleOnline);
     };
   }, [initialLoaded.group.status, initialSyncNeeded, syncAndReload]);
 

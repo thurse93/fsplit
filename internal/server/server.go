@@ -137,6 +137,9 @@ func newSPAHandler(staticFS fs.FS) http.Handler {
 		}
 
 		if info, err := fs.Stat(staticFS, cleanPath); err == nil && !info.IsDir() {
+			if cacheControl := staticCacheControl(cleanPath); cacheControl != "" {
+				w.Header().Set("Cache-Control", cacheControl)
+			}
 			fileServer.ServeHTTP(w, r)
 			return
 		}
@@ -149,6 +152,19 @@ func newSPAHandler(staticFS fs.FS) http.Handler {
 
 		serveIndexHTML(w, r, staticFS)
 	})
+}
+
+func staticCacheControl(cleanPath string) string {
+	switch {
+	case cleanPath == "sw.js", cleanPath == "manifest.webmanifest":
+		return "no-cache"
+	case strings.HasPrefix(cleanPath, "assets/"):
+		return "public, max-age=31536000, immutable"
+	case strings.HasPrefix(cleanPath, "workbox-") && strings.HasSuffix(cleanPath, ".js"):
+		return "public, max-age=31536000, immutable"
+	default:
+		return "public, max-age=86400"
+	}
 }
 
 func serveIndexHTML(w http.ResponseWriter, r *http.Request, staticFS fs.FS) {

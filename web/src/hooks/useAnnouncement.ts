@@ -9,8 +9,8 @@ export interface UseAnnouncementResult {
 }
 
 /**
- * Loads the server announcement at app startup and on foreground return (`visibilitychange`).
- * Returns null offline, on errors, or once dismissed by ID.
+ * Loads the server announcement at app startup, on foreground return (`visibilitychange`),
+ * and on network reconnect (`online`). Returns null offline, on errors, or once dismissed by ID.
  */
 export function useAnnouncement(): UseAnnouncementResult {
   const { engine } = useAppServices();
@@ -33,9 +33,15 @@ export function useAnnouncement(): UseAnnouncementResult {
       }
     };
 
+    const handleOnline = () => {
+      void controller.refresh();
+    };
+
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('online', handleOnline);
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('online', handleOnline);
       controller.dispose();
       if (controllerRef.current === controller) {
         controllerRef.current = null;
