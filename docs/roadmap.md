@@ -1,8 +1,8 @@
 ## Aktueller Fokus & Exakter nächster Schritt
 
-* **Aktuelle Phase:** Offene Punkte & Bugs vor Phase 5 (Währungen – Paket 2 von 3)
-* **Aktive Notebook-Quellen:** `snapshots/meta.md` + `snapshots/specs_ui.md` + `snapshots/web_core_api.md` + `snapshots/web_ui_shared.md` + `snapshots/web_ui_focus.md`
-* **Exakter nächster Schritt:** **Währungen – Paket 3 – Auswahl-Menü Währung ist unintuitiv** Suche und Währungsliste sind aktuell zwei optisch getrennte Elemente. Besser wäre es, Suche und Liste optisch und funktional zu einem Element zusammenzufassen.
+* **Aktuelle Phase:** Offene Punkte & Bugs vor Phase 5 (UI-Feinschliff)
+* **Aktive Notebook-Quellen:** `snapshots/meta.md` + `snapshots/spec_ui.md` + `snapshots/web_core_api.md` + `snapshots/web_ui_shared.md` + `snapshots/web_ui_focus.md`
+* **Exakter nächster Schritt:** **„Das bin ich“-Button in den Gruppen-Einstellungen entschärfen:** Überbetonung und missverständliche Formulierung bei mehreren Teilnehmern auflösen (Konzept zuerst in `docs/ui.md`, dann Umsetzung in `GroupSettingsSheet` inkl. i18n).
 
 ---
 
@@ -54,7 +54,7 @@
 * **Währungen (3-Paket-Schnitt):**
   * [x] **Paket 1 – Browser-`Intl`-Datenbasis:** Statische Währungstabelle durch `Intl.supportedValuesOf`, `Intl.DisplayNames` und lazy `Intl.NumberFormat` (`minorUnitDigits`) ersetzt; `popularCodes`-Parameter und Default-Vorauswahl vorbereitet.
   * [x] **Paket 2 – Backend-Konfigurierbarkeit (`FSPLIT_POPULAR_CURRENCIES`) & Client-Caching:** Konfiguration im Go-Backend validieren, über `GET /api/v1/meta` ausliefern, lokal in `appState` cachen und in `NewGroupSheet.tsx` anbinden (erster gültiger Code als Default-Vorauswahl).
-  * [ ] **Paket 3 – Auswahl-Menü Währung ist unintuitiv:** Suche und Währungsliste sind aktuell zwei optisch getrennte Elemente. Besser wäre es, Suche und Liste optisch und funktional zu einem Element zusammenzufassen. Verschiedene Ideen dazu (schließen sich tw. aus):
+  * [x] **Paket 3 – Auswahl-Menü Währung ist unintuitiv:** Suche und Währungsliste sind aktuell zwei optisch getrennte Elemente. Besser wäre es, Suche und Liste optisch und funktional zu einem Element zusammenzufassen. Verschiedene Ideen dazu (schließen sich tw. aus):
     * Idee: Währungsauswahl ist ein Dropdown-Menü, das durchsucht werden kann
     * Idee: Die Liste kommt zuerst, das Suchfeld ist Teilelement der Liste
     * Idee: Erstes Element im Ergebnis der Währungssuche sollte per Enter ausgewählt werden können

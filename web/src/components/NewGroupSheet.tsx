@@ -1,19 +1,18 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'preact/hooks';
 import { useAppServices } from '../context/appContext';
 import {
   getCurrencyMinorUnitDigits,
   getDefaultCurrencyCode,
-  getPartitionedCurrencies,
+  getLocalizedCurrencyName,
   isSupportedCurrencyCode,
-  searchCurrencies,
-  type CurrencyOption,
 } from '../data/currencies';
 import { MAX_ACTIVE_PARTICIPANTS } from '../domain';
 import { MAX_GROUP_NAME_LENGTH, MAX_PARTICIPANT_NAME_LENGTH } from '../domain/types';
 import { useI18n } from '../i18n';
 import type { CreatedLocalGroup } from '../sync/engine';
 import { BottomSheet } from './BottomSheet';
-import { AlertCircleIcon, CheckIcon, CloseIcon, PlusIcon, SearchIcon } from './Icons';
+import { CurrencyPickerList, CurrencyPickerSearch, useCurrencyPicker } from './CurrencyPickerView';
+import { AlertCircleIcon, ArrowBackIcon, ChevronForwardIcon, CloseIcon, PlusIcon } from './Icons';
 import {
   MAX_OTHER_PARTICIPANTS,
   MIN_OTHER_PARTICIPANTS,
@@ -38,8 +37,8 @@ const PARTICIPANT_NAME_COUNTER_THRESHOLD = Math.floor(MAX_PARTICIPANT_NAME_LENGT
 
 /**
  * Bottom sheet for creating a new group offline-first (name, immutable ISO-4217
- * currency, required creator name as participant #1 / selfParticipantId, and
- * 1..49 additional participants).
+ * currency via an in-sheet drill-in picker, required creator name as participant #1 /
+ * selfParticipantId, and 1..49 additional participants).
  */
 export function NewGroupSheet({
   open,
@@ -53,16 +52,22 @@ export function NewGroupSheet({
   const formId = useId();
   const nameInputId = useId();
   const nameErrorId = useId();
-  const currencySearchId = useId();
+  const currencyLabelId = useId();
+  const currencyValueId = useId();
+  const currencyHintId = useId();
   const selfNameInputId = useId();
   const selfNameErrorId = useId();
   const participantInputId = useId();
   const participantErrorId = useId();
 
+  const sheetBodyRef = useRef<HTMLDivElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const currencyTriggerRef = useRef<HTMLButtonElement>(null);
+  const currencySearchInputRef = useRef<HTMLInputElement>(null);
   const selfNameInputRef = useRef<HTMLInputElement>(null);
   const participantInputRef = useRef<HTMLInputElement>(null);
   const nextParticipantSeq = useRef(1);
+  const prevCurrencyPickerOpenRef = useRef(false);
 
   const defaultCurrencyCode = useMemo(
     () => getDefaultCurrencyCode(popularCurrencyCodes),
@@ -73,7 +78,7 @@ export function NewGroupSheet({
 
   const [name, setName] = useState('');
   const [currencyCode, setCurrencyCode] = useState(() => defaultCurrencyCode);
-  const [currencyQuery, setCurrencyQuery] = useState('');
+  const [currencyPickerOpen, setCurrencyPickerOpen] = useState(false);
   const [selfName, setSelfName] = useState('');
   const [otherParticipants, setOtherParticipants] = useState<readonly DraftParticipant[]>([]);
   const [participantDraft, setParticipantDraft] = useState('');
@@ -81,37 +86,76 @@ export function NewGroupSheet({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // Reset form state whenever the sheet is freshly opened without disturbing active input.
+  const selectedCurrencyCode = isSupportedCurrencyCode(currencyCode)
+    ? currencyCode.trim().toUpperCase()
+    : defaultCurrencyCode;
+  const selectedCurrencyName = useMemo(
+    () => getLocalizedCurrencyName(selectedCurrencyCode, locale),
+    [selectedCurrencyCode, locale],
+  );
+
+  const handleSelectCurrency = useCallback((nextCode: string) => {
+    setCurrencyCode(nextCode);
+    setCurrencyPickerOpen(false);
+    setSubmitError(null);
+  }, []);
+
+  const currencyPicker = useCurrencyPicker({
+    active: open && currencyPickerOpen,
+    selectedCode: selectedCurrencyCode,
+    popularCurrencyCodes,
+    scrollContainerRef: sheetBodyRef,
+    onSelect: handleSelectCurrency,
+  });
+
+  // Reset form state whenever the sheet opens or closes so reopening always starts on the form.
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setCurrencyPickerOpen(false);
+      currencyPicker.resetQuery();
+      return;
+    }
+
     setName('');
     setCurrencyCode(defaultCurrencyCodeRef.current);
-    setCurrencyQuery('');
+    setCurrencyPickerOpen(false);
+    currencyPicker.resetQuery();
     setSelfName('');
     setOtherParticipants([]);
     setParticipantDraft('');
     setErrors({});
     setSubmitError(null);
     setSubmitting(false);
-  }, [open]);
+  }, [open, currencyPicker.resetQuery]);
 
-  const partitionedCurrencies = useMemo(
-    () => getPartitionedCurrencies(locale, popularCurrencyCodes),
-    [locale, popularCurrencyCodes],
-  );
+  // Manage focus transitions when drilling into and returning from the currency picker view.
+  useEffect(() => {
+    const wasPickerOpen = prevCurrencyPickerOpenRef.current;
+    prevCurrencyPickerOpenRef.current = currencyPickerOpen;
 
-  const trimmedCurrencyQuery = currencyQuery.trim();
-  const filteredCurrencies = useMemo(
-    () =>
-      trimmedCurrencyQuery
-        ? searchCurrencies(trimmedCurrencyQuery, locale, popularCurrencyCodes)
-        : [],
-    [trimmedCurrencyQuery, locale, popularCurrencyCodes],
-  );
+    if (!open) return;
 
-  const selectedCurrencyCode = isSupportedCurrencyCode(currencyCode)
-    ? currencyCode.trim().toUpperCase()
-    : defaultCurrencyCode;
+    if (currencyPickerOpen && !wasPickerOpen) {
+      currencySearchInputRef.current?.focus();
+    } else if (!currencyPickerOpen && wasPickerOpen) {
+      currencyTriggerRef.current?.focus();
+    }
+  }, [open, currencyPickerOpen]);
+
+  const openCurrencyPicker = () => {
+    currencyPicker.resetQuery();
+    setCurrencyPickerOpen(true);
+  };
+
+  const closeCurrencyPicker = () => {
+    setCurrencyPickerOpen(false);
+  };
+
+  const handleSheetClose = () => {
+    setCurrencyPickerOpen(false);
+    onClose();
+  };
+
   const atOtherParticipantLimit = otherParticipants.length >= MAX_OTHER_PARTICIPANTS;
   const totalParticipantCount = (selfName.trim().length > 0 ? 1 : 0) + otherParticipants.length;
 
@@ -247,32 +291,6 @@ export function NewGroupSheet({
     }
   };
 
-  const renderCurrencyOption = (item: CurrencyOption) => {
-    const selected = item.code === selectedCurrencyCode;
-    return (
-      <button
-        key={item.code}
-        type="button"
-        role="option"
-        aria-selected={selected}
-        onClick={() => setCurrencyCode(item.code)}
-        class={`flex min-h-11 w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-start text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 ${
-          selected
-            ? 'bg-emerald-50 text-emerald-950 dark:bg-emerald-950/50 dark:text-emerald-100'
-            : 'text-zinc-900 hover:bg-zinc-100 dark:text-zinc-100 dark:hover:bg-zinc-800/80'
-        }`}
-      >
-        <span class="flex min-w-0 items-baseline gap-2.5">
-          <span class="w-10 shrink-0 font-semibold tabular-nums">{item.code}</span>
-          <span class="truncate text-zinc-600 dark:text-zinc-400">{item.name}</span>
-        </span>
-        {selected ? (
-          <CheckIcon class="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-        ) : null}
-      </button>
-    );
-  };
-
   const nameErrorText =
     errors.name === 'required'
       ? t('newGroup.nameErrorRequired')
@@ -303,298 +321,278 @@ export function NewGroupSheet({
   return (
     <BottomSheet
       open={open}
-      onClose={onClose}
-      title={t('newGroup.title')}
+      onClose={handleSheetClose}
+      onEscape={currencyPickerOpen ? closeCurrencyPicker : handleSheetClose}
+      title={currencyPickerOpen ? t('newGroup.currencyPickerTitle') : t('newGroup.title')}
+      headerStart={
+        currencyPickerOpen ? (
+          <button
+            type="button"
+            onClick={closeCurrencyPicker}
+            aria-label={t('common.back')}
+            class="-ms-2 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+          >
+            <ArrowBackIcon />
+          </button>
+        ) : undefined
+      }
+      subHeader={
+        currencyPickerOpen ? (
+          <CurrencyPickerSearch inputRef={currencySearchInputRef} controller={currencyPicker} />
+        ) : undefined
+      }
       initialFocusRef={nameInputRef}
+      bodyRef={sheetBodyRef}
+      fullHeight={currencyPickerOpen}
       footer={
-        <button
-          type="submit"
-          form={formId}
-          disabled={submitting}
-          class="min-h-11 w-full rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 disabled:opacity-60 dark:bg-emerald-500 dark:text-zinc-950 dark:hover:bg-emerald-400"
-        >
-          {submitting ? t('newGroup.submittingButton') : t('newGroup.submitButton')}
-        </button>
+        currencyPickerOpen ? undefined : (
+          <button
+            type="submit"
+            form={formId}
+            disabled={submitting}
+            class="min-h-11 w-full rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 disabled:opacity-60 dark:bg-emerald-500 dark:text-zinc-950 dark:hover:bg-emerald-400"
+          >
+            {submitting ? t('newGroup.submittingButton') : t('newGroup.submitButton')}
+          </button>
+        )
       }
     >
-      <form id={formId} onSubmit={handleSubmit} noValidate class="space-y-6">
-        {submitError ? (
-          <div
-            role="alert"
-            class="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-start text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200"
-          >
-            <AlertCircleIcon class="mt-0.5 size-4 shrink-0" />
-            <span>{submitError}</span>
-          </div>
-        ) : null}
-
-        {/* 1. Group name */}
-        <div class="space-y-1.5 text-start">
-          <div class="flex items-baseline justify-between gap-2">
-            <label
-              htmlFor={nameInputId}
-              class="text-sm font-semibold text-zinc-900 dark:text-zinc-100"
-            >
-              {t('newGroup.nameLabel')}
-            </label>
-            {name.length >= GROUP_NAME_COUNTER_THRESHOLD ? (
-              <span class="text-xs text-zinc-500 tabular-nums dark:text-zinc-400">
-                {name.length} / {MAX_GROUP_NAME_LENGTH}
-              </span>
-            ) : null}
-          </div>
-
-          <input
-            ref={nameInputRef}
-            id={nameInputId}
-            type="text"
-            value={name}
-            maxLength={MAX_GROUP_NAME_LENGTH}
-            autoComplete="off"
-            placeholder={t('newGroup.namePlaceholder')}
-            aria-invalid={nameErrorText ? 'true' : undefined}
-            aria-describedby={nameErrorText ? nameErrorId : undefined}
-            onInput={(event) => handleNameChange(event.currentTarget.value)}
-            class={`min-h-11 w-full rounded-xl border bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:bg-zinc-950/60 dark:text-zinc-100 dark:placeholder:text-zinc-500 ${
-              nameErrorText
-                ? 'border-red-500 dark:border-red-500/80'
-                : 'border-zinc-300 dark:border-zinc-700'
-            }`}
-          />
-
-          {nameErrorText ? (
-            <p
-              id={nameErrorId}
+      {currencyPickerOpen ? (
+        <CurrencyPickerList
+          controller={currencyPicker}
+          selectedCode={selectedCurrencyCode}
+          onSelect={handleSelectCurrency}
+        />
+      ) : (
+        <form id={formId} onSubmit={handleSubmit} noValidate class="space-y-6">
+          {submitError ? (
+            <div
               role="alert"
-              class="flex items-center gap-1.5 text-xs text-red-600 dark:text-red-400"
+              class="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-start text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200"
             >
-              <AlertCircleIcon class="size-3.5 shrink-0" />
-              <span>{nameErrorText}</span>
-            </p>
+              <AlertCircleIcon class="mt-0.5 size-4 shrink-0" />
+              <span>{submitError}</span>
+            </div>
           ) : null}
-        </div>
 
-        {/* 2. Currency (ISO-4217, immutable) */}
-        <div class="space-y-2 text-start">
-          <div class="flex items-baseline justify-between gap-2">
-            <label
-              htmlFor={currencySearchId}
-              class="text-sm font-semibold text-zinc-900 dark:text-zinc-100"
-            >
-              {t('newGroup.currencyLabel')}
-            </label>
-            <span class="rounded-md bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-900 tabular-nums dark:bg-emerald-950/60 dark:text-emerald-200">
-              {selectedCurrencyCode}
-            </span>
-          </div>
-          <p class="text-xs text-zinc-600 dark:text-zinc-400">{t('newGroup.currencyHint')}</p>
+          {/* 1. Group name */}
+          <div class="space-y-1.5 text-start">
+            <div class="flex items-baseline justify-between gap-2">
+              <label
+                htmlFor={nameInputId}
+                class="text-sm font-semibold text-zinc-900 dark:text-zinc-100"
+              >
+                {t('newGroup.nameLabel')}
+              </label>
+              {name.length >= GROUP_NAME_COUNTER_THRESHOLD ? (
+                <span class="text-xs text-zinc-500 tabular-nums dark:text-zinc-400">
+                  {name.length} / {MAX_GROUP_NAME_LENGTH}
+                </span>
+              ) : null}
+            </div>
 
-          <div class="relative">
-            <span class="pointer-events-none absolute inset-y-0 start-3 flex items-center text-zinc-400 dark:text-zinc-500">
-              <SearchIcon />
-            </span>
             <input
-              id={currencySearchId}
-              type="search"
-              value={currencyQuery}
-              autoComplete="off"
-              aria-label={t('newGroup.currencySearchAriaLabel')}
-              placeholder={t('newGroup.currencySearchPlaceholder')}
-              onInput={(event) => setCurrencyQuery(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  event.preventDefault();
-                }
-              }}
-              class="min-h-11 w-full rounded-xl border border-zinc-300 bg-zinc-50 py-2.5 ps-9 pe-3.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:border-zinc-700 dark:bg-zinc-950/60 dark:text-zinc-100 dark:placeholder:text-zinc-500"
-            />
-          </div>
-
-          <div
-            role="listbox"
-            aria-label={t('newGroup.currencyLabel')}
-            class="max-h-44 overflow-y-auto rounded-xl border border-zinc-200 bg-zinc-50/70 p-1.5 dark:border-zinc-800 dark:bg-zinc-950/50"
-          >
-            {trimmedCurrencyQuery ? (
-              filteredCurrencies.length > 0 ? (
-                <div class="space-y-0.5">{filteredCurrencies.map(renderCurrencyOption)}</div>
-              ) : (
-                <p class="px-3 py-4 text-center text-xs text-zinc-500 dark:text-zinc-400">
-                  {t('newGroup.currencyNoResults')}
-                </p>
-              )
-            ) : (
-              <div class="space-y-2">
-                {partitionedCurrencies.popular.length > 0 ? (
-                  <div>
-                    <p class="px-2.5 py-1 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase dark:text-zinc-400">
-                      {t('newGroup.currencyCommonHeading')}
-                    </p>
-                    <div class="space-y-0.5">
-                      {partitionedCurrencies.popular.map(renderCurrencyOption)}
-                    </div>
-                  </div>
-                ) : null}
-                {partitionedCurrencies.other.length > 0 ? (
-                  <div
-                    class={
-                      partitionedCurrencies.popular.length > 0
-                        ? 'border-t border-zinc-200/80 pt-1.5 dark:border-zinc-800'
-                        : undefined
-                    }
-                  >
-                    <p class="px-2.5 py-1 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase dark:text-zinc-400">
-                      {t('newGroup.currencyAllHeading')}
-                    </p>
-                    <div class="space-y-0.5">
-                      {partitionedCurrencies.other.map(renderCurrencyOption)}
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* 3. Your name (required, becomes participant #1 / selfParticipantId) */}
-        <div class="space-y-1.5 text-start">
-          <div class="flex items-baseline justify-between gap-2">
-            <label
-              htmlFor={selfNameInputId}
-              class="text-sm font-semibold text-zinc-900 dark:text-zinc-100"
-            >
-              {t('newGroup.selfNameLabel')}
-            </label>
-            {selfName.length >= PARTICIPANT_NAME_COUNTER_THRESHOLD ? (
-              <span class="text-xs text-zinc-500 tabular-nums dark:text-zinc-400">
-                {selfName.length} / {MAX_PARTICIPANT_NAME_LENGTH}
-              </span>
-            ) : null}
-          </div>
-          <p class="text-xs text-zinc-600 dark:text-zinc-400">{t('newGroup.selfNameHint')}</p>
-
-          <input
-            ref={selfNameInputRef}
-            id={selfNameInputId}
-            type="text"
-            value={selfName}
-            maxLength={MAX_PARTICIPANT_NAME_LENGTH}
-            autoComplete="name"
-            placeholder={t('newGroup.selfNamePlaceholder')}
-            aria-invalid={selfNameErrorText ? 'true' : undefined}
-            aria-describedby={selfNameErrorText ? selfNameErrorId : undefined}
-            onInput={(event) => handleSelfNameChange(event.currentTarget.value)}
-            class={`min-h-11 w-full rounded-xl border bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:bg-zinc-950/60 dark:text-zinc-100 dark:placeholder:text-zinc-500 ${
-              selfNameErrorText
-                ? 'border-red-500 dark:border-red-500/80'
-                : 'border-zinc-300 dark:border-zinc-700'
-            }`}
-          />
-
-          {selfNameErrorText ? (
-            <p
-              id={selfNameErrorId}
-              role="alert"
-              class="flex items-center gap-1.5 text-xs text-red-600 dark:text-red-400"
-            >
-              <AlertCircleIcon class="size-3.5 shrink-0" />
-              <span>{selfNameErrorText}</span>
-            </p>
-          ) : null}
-        </div>
-
-        {/* 4. Other participants (1..49; total 2..50 including creator) */}
-        <div class="space-y-2.5 text-start">
-          <div class="flex items-baseline justify-between gap-2">
-            <label
-              htmlFor={participantInputId}
-              class="text-sm font-semibold text-zinc-900 dark:text-zinc-100"
-            >
-              {t('newGroup.participantsLabel')}
-            </label>
-            <span class="text-xs text-zinc-500 tabular-nums dark:text-zinc-400">
-              {t('newGroup.participantsCount', {
-                count: totalParticipantCount,
-                max: MAX_ACTIVE_PARTICIPANTS,
-              })}
-            </span>
-          </div>
-
-          <div class="flex items-center gap-2">
-            <input
-              ref={participantInputRef}
-              id={participantInputId}
+              ref={nameInputRef}
+              id={nameInputId}
               type="text"
-              value={participantDraft}
-              maxLength={MAX_PARTICIPANT_NAME_LENGTH}
-              disabled={atOtherParticipantLimit}
+              value={name}
+              maxLength={MAX_GROUP_NAME_LENGTH}
               autoComplete="off"
-              placeholder={t('newGroup.participantPlaceholder')}
-              aria-invalid={participantErrorText ? 'true' : undefined}
-              aria-describedby={participantErrorText ? participantErrorId : undefined}
-              onInput={(event) => handleParticipantDraftChange(event.currentTarget.value)}
-              onKeyDown={handleParticipantKeyDown}
-              class={`min-h-11 min-w-0 flex-1 rounded-xl border bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 disabled:opacity-50 dark:bg-zinc-950/60 dark:text-zinc-100 dark:placeholder:text-zinc-500 ${
-                participantErrorText
+              placeholder={t('newGroup.namePlaceholder')}
+              aria-invalid={nameErrorText ? 'true' : undefined}
+              aria-describedby={nameErrorText ? nameErrorId : undefined}
+              onInput={(event) => handleNameChange(event.currentTarget.value)}
+              class={`min-h-11 w-full rounded-xl border bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:bg-zinc-950/60 dark:text-zinc-100 dark:placeholder:text-zinc-500 ${
+                nameErrorText
                   ? 'border-red-500 dark:border-red-500/80'
                   : 'border-zinc-300 dark:border-zinc-700'
               }`}
             />
-            <button
-              type="button"
-              disabled={atOtherParticipantLimit}
-              onClick={handleAddParticipant}
-              aria-label={t('newGroup.participantAddAriaLabel')}
-              class="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl border border-zinc-300 bg-zinc-100 text-zinc-900 transition-colors hover:bg-zinc-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
+
+            {nameErrorText ? (
+              <p
+                id={nameErrorId}
+                role="alert"
+                class="flex items-center gap-1.5 text-xs text-red-600 dark:text-red-400"
+              >
+                <AlertCircleIcon class="size-3.5 shrink-0" />
+                <span>{nameErrorText}</span>
+              </p>
+            ) : null}
+          </div>
+
+          {/* 2. Currency (ISO-4217, immutable, opens in-sheet drill-in picker) */}
+          <div class="space-y-1.5 text-start">
+            <span
+              id={currencyLabelId}
+              class="block text-sm font-semibold text-zinc-900 dark:text-zinc-100"
             >
-              <PlusIcon />
+              {t('newGroup.currencyLabel')}
+            </span>
+            <p id={currencyHintId} class="text-xs text-zinc-600 dark:text-zinc-400">
+              {t('newGroup.currencyHint')}
+            </p>
+
+            <button
+              ref={currencyTriggerRef}
+              type="button"
+              aria-labelledby={`${currencyLabelId} ${currencyValueId}`}
+              aria-describedby={currencyHintId}
+              onClick={openCurrencyPicker}
+              class="flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border border-zinc-300 bg-zinc-50 px-3.5 py-2.5 text-start text-sm text-zinc-900 transition-colors hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:border-zinc-700 dark:bg-zinc-950/60 dark:text-zinc-100 dark:hover:bg-zinc-800/80"
+            >
+              <span id={currencyValueId} class="flex min-w-0 items-baseline gap-2.5">
+                <span class="shrink-0 font-semibold tabular-nums">{selectedCurrencyCode}</span>
+                {selectedCurrencyName !== selectedCurrencyCode ? (
+                  <span class="truncate text-zinc-600 dark:text-zinc-400">
+                    {selectedCurrencyName}
+                  </span>
+                ) : null}
+              </span>
+              <ChevronForwardIcon class="size-4 shrink-0 text-zinc-400 dark:text-zinc-500" />
             </button>
           </div>
 
-          {participantDraft.length >= PARTICIPANT_NAME_COUNTER_THRESHOLD ? (
-            <p class="text-end text-xs text-zinc-500 tabular-nums dark:text-zinc-400">
-              {participantDraft.length} / {MAX_PARTICIPANT_NAME_LENGTH}
-            </p>
-          ) : null}
+          {/* 3. Your name (required, becomes participant #1 / selfParticipantId) */}
+          <div class="space-y-1.5 text-start">
+            <div class="flex items-baseline justify-between gap-2">
+              <label
+                htmlFor={selfNameInputId}
+                class="text-sm font-semibold text-zinc-900 dark:text-zinc-100"
+              >
+                {t('newGroup.selfNameLabel')}
+              </label>
+              {selfName.length >= PARTICIPANT_NAME_COUNTER_THRESHOLD ? (
+                <span class="text-xs text-zinc-500 tabular-nums dark:text-zinc-400">
+                  {selfName.length} / {MAX_PARTICIPANT_NAME_LENGTH}
+                </span>
+              ) : null}
+            </div>
+            <p class="text-xs text-zinc-600 dark:text-zinc-400">{t('newGroup.selfNameHint')}</p>
 
-          {participantErrorText ? (
-            <p
-              id={participantErrorId}
-              role="alert"
-              class="flex items-center gap-1.5 text-xs text-red-600 dark:text-red-400"
-            >
-              <AlertCircleIcon class="size-3.5 shrink-0" />
-              <span>{participantErrorText}</span>
-            </p>
-          ) : null}
+            <input
+              ref={selfNameInputRef}
+              id={selfNameInputId}
+              type="text"
+              value={selfName}
+              maxLength={MAX_PARTICIPANT_NAME_LENGTH}
+              autoComplete="name"
+              placeholder={t('newGroup.selfNamePlaceholder')}
+              aria-invalid={selfNameErrorText ? 'true' : undefined}
+              aria-describedby={selfNameErrorText ? selfNameErrorId : undefined}
+              onInput={(event) => handleSelfNameChange(event.currentTarget.value)}
+              class={`min-h-11 w-full rounded-xl border bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:bg-zinc-950/60 dark:text-zinc-100 dark:placeholder:text-zinc-500 ${
+                selfNameErrorText
+                  ? 'border-red-500 dark:border-red-500/80'
+                  : 'border-zinc-300 dark:border-zinc-700'
+              }`}
+            />
 
-          {otherParticipants.length > 0 ? (
-            <ul class="space-y-1.5 pt-1">
-              {otherParticipants.map((participant) => (
-                <li
-                  key={participant.id}
-                  class="flex items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-zinc-50 py-1 ps-3.5 pe-1 dark:border-zinc-800 dark:bg-zinc-800/40"
-                >
-                  <span class="min-w-0 flex-1 truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
-                    {participant.name}
-                  </span>
+            {selfNameErrorText ? (
+              <p
+                id={selfNameErrorId}
+                role="alert"
+                class="flex items-center gap-1.5 text-xs text-red-600 dark:text-red-400"
+              >
+                <AlertCircleIcon class="size-3.5 shrink-0" />
+                <span>{selfNameErrorText}</span>
+              </p>
+            ) : null}
+          </div>
 
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveParticipant(participant.id)}
-                    aria-label={t('newGroup.participantRemoveAriaLabel', {
-                      name: participant.name,
-                    })}
-                    class="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-100"
+          {/* 4. Other participants (1..49; total 2..50 including creator) */}
+          <div class="space-y-2.5 text-start">
+            <div class="flex items-baseline justify-between gap-2">
+              <label
+                htmlFor={participantInputId}
+                class="text-sm font-semibold text-zinc-900 dark:text-zinc-100"
+              >
+                {t('newGroup.participantsLabel')}
+              </label>
+              <span class="text-xs text-zinc-500 tabular-nums dark:text-zinc-400">
+                {t('newGroup.participantsCount', {
+                  count: totalParticipantCount,
+                  max: MAX_ACTIVE_PARTICIPANTS,
+                })}
+              </span>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <input
+                ref={participantInputRef}
+                id={participantInputId}
+                type="text"
+                value={participantDraft}
+                maxLength={MAX_PARTICIPANT_NAME_LENGTH}
+                disabled={atOtherParticipantLimit}
+                autoComplete="off"
+                placeholder={t('newGroup.participantPlaceholder')}
+                aria-invalid={participantErrorText ? 'true' : undefined}
+                aria-describedby={participantErrorText ? participantErrorId : undefined}
+                onInput={(event) => handleParticipantDraftChange(event.currentTarget.value)}
+                onKeyDown={handleParticipantKeyDown}
+                class={`min-h-11 min-w-0 flex-1 rounded-xl border bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 disabled:opacity-50 dark:bg-zinc-950/60 dark:text-zinc-100 dark:placeholder:text-zinc-500 ${
+                  participantErrorText
+                    ? 'border-red-500 dark:border-red-500/80'
+                    : 'border-zinc-300 dark:border-zinc-700'
+                }`}
+              />
+              <button
+                type="button"
+                disabled={atOtherParticipantLimit}
+                onClick={handleAddParticipant}
+                aria-label={t('newGroup.participantAddAriaLabel')}
+                class="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl border border-zinc-300 bg-zinc-100 text-zinc-900 transition-colors hover:bg-zinc-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
+              >
+                <PlusIcon />
+              </button>
+            </div>
+
+            {participantDraft.length >= PARTICIPANT_NAME_COUNTER_THRESHOLD ? (
+              <p class="text-end text-xs text-zinc-500 tabular-nums dark:text-zinc-400">
+                {participantDraft.length} / {MAX_PARTICIPANT_NAME_LENGTH}
+              </p>
+            ) : null}
+
+            {participantErrorText ? (
+              <p
+                id={participantErrorId}
+                role="alert"
+                class="flex items-center gap-1.5 text-xs text-red-600 dark:text-red-400"
+              >
+                <AlertCircleIcon class="size-3.5 shrink-0" />
+                <span>{participantErrorText}</span>
+              </p>
+            ) : null}
+
+            {otherParticipants.length > 0 ? (
+              <ul class="space-y-1.5 pt-1">
+                {otherParticipants.map((participant) => (
+                  <li
+                    key={participant.id}
+                    class="flex items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-zinc-50 py-1 ps-3.5 pe-1 dark:border-zinc-800 dark:bg-zinc-800/40"
                   >
-                    <CloseIcon class="size-4" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
-      </form>
+                    <span class="min-w-0 flex-1 truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
+                      {participant.name}
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveParticipant(participant.id)}
+                      aria-label={t('newGroup.participantRemoveAriaLabel', {
+                        name: participant.name,
+                      })}
+                      class="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-100"
+                    >
+                      <CloseIcon class="size-4" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        </form>
+      )}
     </BottomSheet>
   );
 }
