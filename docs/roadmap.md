@@ -1,8 +1,8 @@
 ## Aktueller Fokus & Exakter nächster Schritt
 
-* **Aktuelle Phase:** Release v1 abgeschlossen (bereit für Tagging / CI / Backlog)
-* **Aktive Notebook-Quellen:** `snapshots/meta.md` + `snapshots/specs.md`
-* **Exakter nächster Schritt:** Optional GitHub-Actions-CI (Go-Tests, Web-Tests, E2E, Container-Build) & Release `v1.0.0` vorbereiten oder erstes Backlog-Feature auswählen
+* **Aktuelle Phase:** Phase 5 – Betrieb & Release v1 (Nachtrag vor Release: Betreiber-Links, „Über fsplit“ & In-App-Lizenzen)
+* **Aktive Notebook-Quellen:** `snapshots/meta.md`, `snapshots/specs.md`, `snapshots/backend.md`, `snapshots/web_ui_shared.md`, `snapshots/web_ui_focus.md`
+* **Exakter nächster Schritt:** Teil A umsetzen – Backend (`FSPLIT_PRIVACY_URL`, `FSPLIT_IMPRINT_URL`, `legal` in `GET /api/v1/meta`), Build/PWA (`THIRD_PARTY_NOTICES.txt` in Precache & `navigateFallbackDenylist`, `__APP_VERSION__` in `web/vite.config.ts` & `Dockerfile`) sowie Client-Sync/Hooks (`announcement.ts`, `apiClient.ts`, `engine.ts`, `instanceMetaController.ts`, `useInstanceMeta.ts`) inkl. Go- & Vitest-Tests
 
 ---
 
@@ -38,7 +38,6 @@
   - **Service Worker & Offline-Precaching:** Vollständiges Precaching aller statischen Assets inkl. Offline-Kaltstart auf Hash-Links (`/#v1.<secret>`), strikter Ausschluss von `/api/*` und `/healthz`, `cleanupOutdatedCaches` sowie Prüfung der Cache-Header für `sw.js` (`Cache-Control: no-cache`).
   - **Speicher, Reconnect & stille Updates:** Stilles `navigator.storage.persist()` beim App-Start (Best-Effort), `window`-`online`-Trigger für Sync (`HomeScreen`, `GroupScreen`) und Announcement sowie stille SW-Update-Prüfung bei `visibilitychange` (ohne Banner/Reload-Dialog).
   - **Verifikation:** Playwright-E2E-Test gegen den Produktions-Build (SW-Registrierung, Offline-Reload, lokale Bearbeitung, Sync nach Reconnect).
-
 - [x] **Gruppenlink direkt in der App öffnen** *(Konzept vor Umsetzung)*
   - Direkte Eingabe bzw. Einfügen eines Gruppenlinks (`https://<host>/#v1.<secret>` oder `#v1.<secret>`) innerhalb der App als pragmatischer Ausweg für fehlendes Link-Capturing in iOS-Homescreen-PWAs sowie In-App-Browser.
   - *Offener Konzeptpunkt:* Geeignete UI-Platzierung vor der Umsetzung klären und in `docs/ui.md` festhalten.
@@ -50,6 +49,9 @@
 * [x] Multi-Stage-Container-Build (`Dockerfile`, `.dockerignore`, Distroless-Runtime, `-healthcheck`-Flag, OCI-Labels für `ghcr.io`)
 * [x] Konfigurations-, Betriebs- & Reverse-Proxy-Dokumentation (`README.md`) inkl. LICENSE & Third-Party-Notices
 * [x] End-to-End-Abnahme aller Kern- und Randfälle über die E2E-Suite (Offline-Erstellung, Ablauf/Read-Only, Konflikt-Auflösung, Undo, Link-Transfer)
+* [ ] **Betreiber-Links, „Über fsplit“ & In-App-Lizenzen** *(Specs in `protocol.md`, `ui.md` & `README.md` aktualisiert)*
+  * [ ] **Teil A (Backend, Build/PWA & Client-Sync):** `FSPLIT_PRIVACY_URL` & `FSPLIT_IMPRINT_URL` (Fail-Fast-Validierung + `legal` in `GET /api/v1/meta`), `THIRD_PARTY_NOTICES.txt` in Service-Worker-Precache & `navigateFallbackDenylist`, `__APP_VERSION__` im Frontend-Build (`web/vite.config.ts` & `Dockerfile`), Client-Validierung & `InstanceMetaController`/`useInstanceMeta` inkl. Go- & Vitest-Tests
+  * [ ] **Teil B (UI, i18n & E2E):** Optionaler Betreiber-Footer (`AppShell`, `HomeScreen`), Abschnitt „Über fsplit“ & In-Sheet-Drill-In für `/THIRD_PARTY_NOTICES.txt` (`AppSettingsSheet`), i18n (`en.ts`, `de.ts`) sowie Playwright-E2E-Verifikation
 
 ---
 

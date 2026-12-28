@@ -468,7 +468,11 @@ Wird ausschließlich von Clients im Zustand `local_pending` aufgerufen.
       "SEK",
       "NOK",
       "DKK"
-    ]
+    ],
+    "legal": {
+      "privacyUrl": "https://legal.example.com/privacy",
+      "imprintUrl": "https://legal.example.com/imprint"
+    }
   }
   ```
     * Ist keine Ankündigung konfiguriert, ist `"announcement": null`.
@@ -482,6 +486,7 @@ Wird ausschließlich von Clients im Zustand `local_pending` aufgerufen.
       `USD, EUR, GBP, CHF, JPY, CAD, AUD, PLN, CZK, SEK, NOK, DKK`).
       Der Client filtert die Liste gegen die vom Browser unterstützten ISO-4217-Codes, cached sie lokal in IndexedDB
       (`appState.popularCurrencies`) und nutzt den ersten gültigen Code als Vorauswahl für neue Gruppen.
+    * **`legal`:** Immer als Objekt mit den Feldern `privacyUrl` und `imprintUrl` enthalten (`string | null`). Nicht konfigurierte Links werden als `null` serialisiert.
 
 #### `GET /healthz` — Healthcheck
 
@@ -492,60 +497,162 @@ Wird ausschließlich von Clients im Zustand `local_pending` aufgerufen.
 
 ## 7. Server-Datenhaltung & Inaktivitäts-Bereinigung (TTL)
 
-## 7. Server-Datenhaltung & Inaktivitäts-Bereinigung (TTL)
-
 ### 7.1 SQLite-Schema
 
 ```sql
-CREATE TABLE IF NOT EXISTS groups (
-    group_id          TEXT    PRIMARY KEY,
-    access_token_hash BLOB    NOT NULL,
-    last_seq          INTEGER NOT NULL DEFAULT 0,
-    created_at        INTEGER NOT NULL, -- Unix-Timestamp (Sekunden UTC)
-    last_activity_at  INTEGER NOT NULL  -- Unix-Timestamp (Sekunden UTC)
+CREATE TABLE IF NOT EXISTS groups
+(
+    group_id
+    TEXT
+    PRIMARY
+    KEY,
+    access_token_hash
+    BLOB
+    NOT
+    NULL,
+    last_seq
+    INTEGER
+    NOT
+    NULL
+    DEFAULT
+    0,
+    created_at
+    INTEGER
+    NOT
+    NULL, -- Unix-Timestamp (Sekunden UTC)
+    last_activity_at
+    INTEGER
+    NOT
+    NULL  -- Unix-Timestamp (Sekunden UTC)
 );
 
 CREATE INDEX IF NOT EXISTS idx_groups_last_activity
     ON groups (last_activity_at);
 
-CREATE TABLE IF NOT EXISTS events (
-    group_id         TEXT    NOT NULL,
-    seq              INTEGER NOT NULL,
-    event_id         TEXT    NOT NULL,
-    protocol_version INTEGER NOT NULL,
-    iv               TEXT    NOT NULL,
-    payload          TEXT    NOT NULL,
-    PRIMARY KEY (group_id, seq),
-    UNIQUE (group_id, event_id),
-    FOREIGN KEY (group_id) REFERENCES groups (group_id) ON DELETE CASCADE
-);
+CREATE TABLE IF NOT EXISTS events
+(
+    group_id
+    TEXT
+    NOT
+    NULL,
+    seq
+    INTEGER
+    NOT
+    NULL,
+    event_id
+    TEXT
+    NOT
+    NULL,
+    protocol_version
+    INTEGER
+    NOT
+    NULL,
+    iv
+    TEXT
+    NOT
+    NULL,
+    payload
+    TEXT
+    NOT
+    NULL,
+    PRIMARY
+    KEY
+(
+    group_id,
+    seq
+),
+    UNIQUE
+(
+    group_id,
+    event_id
+),
+    FOREIGN KEY
+(
+    group_id
+) REFERENCES groups
+(
+    group_id
+) ON DELETE CASCADE
+    );
 ```
 
 ### 7.2 PostgreSQL-Schema & Zugriffsverhalten
 
 ```sql
-CREATE TABLE IF NOT EXISTS groups (
-    group_id          TEXT   PRIMARY KEY,
-    access_token_hash BYTEA  NOT NULL,
-    last_seq          BIGINT NOT NULL DEFAULT 0,
-    created_at        BIGINT NOT NULL, -- Unix-Timestamp (Sekunden UTC)
-    last_activity_at  BIGINT NOT NULL  -- Unix-Timestamp (Sekunden UTC)
+CREATE TABLE IF NOT EXISTS groups
+(
+    group_id
+    TEXT
+    PRIMARY
+    KEY,
+    access_token_hash
+    BYTEA
+    NOT
+    NULL,
+    last_seq
+    BIGINT
+    NOT
+    NULL
+    DEFAULT
+    0,
+    created_at
+    BIGINT
+    NOT
+    NULL, -- Unix-Timestamp (Sekunden UTC)
+    last_activity_at
+    BIGINT
+    NOT
+    NULL  -- Unix-Timestamp (Sekunden UTC)
 );
 
 CREATE INDEX IF NOT EXISTS idx_groups_last_activity
     ON groups (last_activity_at);
 
-CREATE TABLE IF NOT EXISTS events (
-    group_id         TEXT    NOT NULL,
-    seq              BIGINT  NOT NULL,
-    event_id         TEXT    NOT NULL,
-    protocol_version INTEGER NOT NULL,
-    iv               TEXT    NOT NULL,
-    payload          TEXT    NOT NULL,
-    PRIMARY KEY (group_id, seq),
-    UNIQUE (group_id, event_id),
-    FOREIGN KEY (group_id) REFERENCES groups (group_id) ON DELETE CASCADE
-);
+CREATE TABLE IF NOT EXISTS events
+(
+    group_id
+    TEXT
+    NOT
+    NULL,
+    seq
+    BIGINT
+    NOT
+    NULL,
+    event_id
+    TEXT
+    NOT
+    NULL,
+    protocol_version
+    INTEGER
+    NOT
+    NULL,
+    iv
+    TEXT
+    NOT
+    NULL,
+    payload
+    TEXT
+    NOT
+    NULL,
+    PRIMARY
+    KEY
+(
+    group_id,
+    seq
+),
+    UNIQUE
+(
+    group_id,
+    event_id
+),
+    FOREIGN KEY
+(
+    group_id
+) REFERENCES groups
+(
+    group_id
+) ON DELETE CASCADE
+    );
 ```
 
 * **Schema-Initialisierung:** Idempotentes `CREATE TABLE IF NOT EXISTS` beim Serverstart (kein separates
@@ -619,7 +726,8 @@ Die konkrete Steuerung des Sync-Lifecycles in den Ansichten, Sheets und bei Rout
 
 * **`groups`** (Key: `groupId`):
   `{ groupId, secret, status, lastSyncedSeq, cachedName, cachedCurrency, lastOpenedAt, selfParticipantId? }`
-  *(Die rein lokale Zuordnung `selfParticipantId` wird bei lokaler Gruppenanlage direkt gesetzt und beim Link-Export/-Import
+  *(Die rein lokale Zuordnung `selfParticipantId` wird bei lokaler Gruppenanlage direkt gesetzt und beim
+  Link-Export/-Import
   optional übernommen; fehlt sie – z. B. bei per Link geöffneten Gruppen – oder ist der Teilnehmer nicht mehr aktiv,
   wird sie beim Öffnen einer aktiven Gruppe über den Identitäts-Dialog ergänzt.)*
 * **`events`** (Key: `[groupId, seq]`): Bestätigte, entschlüsselbare Event-Envelopes (`groupId`, `seq`, `eventId`, `v`,
@@ -676,18 +784,20 @@ JSON-Format (Export als Datei oder Zwischenablage):
 
 Alle Konfigurationswerte werden über Umgebungsvariablen gesteuert.
 
-| Variable                        | Standardwert                                      | Beschreibung                                                                                                                  |
-|:--------------------------------|:--------------------------------------------------|:------------------------------------------------------------------------------------------------------------------------------|
-| `FSPLIT_LISTEN_ADDR`            | `:8080`                                           | Bind-Adresse und Port des HTTP-Servers                                                                                        |
-| `FSPLIT_SQLITE_PATH`            | `./data/fsplit.db`                                | Pfad zur SQLite-Datenbankdatei (Verzeichnis wird bei Bedarf angelegt); schließt `FSPLIT_POSTGRES_*` aus                       |
-| `FSPLIT_POSTGRES_DSN`           | *(leer)*                                          | PostgreSQL-URI oder libpq-Keyword/Value-DSN (`pgxpool.ParseConfig`); schließt `FSPLIT_SQLITE_PATH` aus                        |
-| `FSPLIT_POSTGRES_PASSWORD`      | *(leer)*                                          | Optionales PostgreSQL-Passwort (setzt `ConnConfig.Password`); schließt `*_PASSWORD_FILE` und Passwort im DSN aus              |
-| `FSPLIT_POSTGRES_PASSWORD_FILE` | *(leer)*                                          | Pfad zur Passwort-Datei für PostgreSQL; schließt `*_PASSWORD` und Passwort im DSN aus                                         |
-| `FSPLIT_GROUP_TTL_DAYS`         | `365`                                             | Tage ohne Schreibaktivität bis zur automatischen Gruppenlöschung (`0` = deaktiviert)                                         |
-| `FSPLIT_ANNOUNCEMENT`           | *(leer)*                                          | Optionaler Text für das Betreiber-Banner (unterstützt sichere Basis-Formatierung)                                             |
-| `FSPLIT_POPULAR_CURRENCIES`     | `USD,EUR,GBP,CHF,JPY,CAD,AUD,PLN,CZK,SEK,NOK,DKK` | Kommagetrennte Liste 3-stelliger ISO-4217-Codes.                                                                              |
-| `FSPLIT_LOG_LEVEL`              | `info`                                            | Log-Level (`debug`, `info`, `warn`, `error`); sensible Header/Fragmente/Secrets werden niemals geloggt                        |
-| `FSPLIT_LOG_FORMAT`             | `text`                                            | Log-Ausgabeformat (`text` oder `json`, case-insensitive)                                                                      |
+| Variable                        | Standardwert                                      | Beschreibung                                                                                                     |
+|:--------------------------------|:--------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------|
+| `FSPLIT_LISTEN_ADDR`            | `:8080`                                           | Bind-Adresse und Port des HTTP-Servers                                                                           |
+| `FSPLIT_SQLITE_PATH`            | `./data/fsplit.db`                                | Pfad zur SQLite-Datenbankdatei (Verzeichnis wird bei Bedarf angelegt); schließt `FSPLIT_POSTGRES_*` aus          |
+| `FSPLIT_POSTGRES_DSN`           | *(leer)*                                          | PostgreSQL-URI oder libpq-Keyword/Value-DSN (`pgxpool.ParseConfig`); schließt `FSPLIT_SQLITE_PATH` aus           |
+| `FSPLIT_POSTGRES_PASSWORD`      | *(leer)*                                          | Optionales PostgreSQL-Passwort (setzt `ConnConfig.Password`); schließt `*_PASSWORD_FILE` und Passwort im DSN aus |
+| `FSPLIT_POSTGRES_PASSWORD_FILE` | *(leer)*                                          | Pfad zur Passwort-Datei für PostgreSQL; schließt `*_PASSWORD` und Passwort im DSN aus                            |
+| `FSPLIT_GROUP_TTL_DAYS`         | `365`                                             | Tage ohne Schreibaktivität bis zur automatischen Gruppenlöschung (`0` = deaktiviert)                             |
+| `FSPLIT_ANNOUNCEMENT`           | *(leer)*                                          | Optionaler Text für das Betreiber-Banner (unterstützt sichere Basis-Formatierung)                                |
+| `FSPLIT_POPULAR_CURRENCIES`     | `USD,EUR,GBP,CHF,JPY,CAD,AUD,PLN,CZK,SEK,NOK,DKK` | Kommagetrennte Liste 3-stelliger ISO-4217-Codes.                                                                 |
+| `FSPLIT_LOG_LEVEL`              | `info`                                            | Log-Level (`debug`, `info`, `warn`, `error`); sensible Header/Fragmente/Secrets werden niemals geloggt           |
+| `FSPLIT_LOG_FORMAT`             | `text`                                            | Log-Ausgabeformat (`text` oder `json`, case-insensitive)                                                         |
+| `FSPLIT_PRIVACY_URL`            | *(leer / deaktiviert)*                            | Optionale externe URL zur Datenschutzerklärung des Instanz-Betreibers.                                           |
+| `FSPLIT_IMPRINT_URL`            | *(leer / deaktiviert)*                            | Optionale externe URL zum Impressum bzw. rechtlichen Hinweis des Instanz-Betreibers.                             |
 
 **Validierungs- & Secret-Regeln für die Datenbank-Konfiguration (Fail-Fast beim Start):**
 
@@ -705,6 +815,11 @@ Alle Konfigurationswerte werden über Umgebungsvariablen gesteuert.
 * **Datei-Einleseregel (`*_PASSWORD_FILE`):** Beim Lesen werden ausschließlich abschließende Zeilenumbrüche
   (`\r\n`/`\n`) entfernt (keine Leerzeichen trimmen). Eine nicht lesbare oder danach leere Datei führt zum Startfehler.
   Das Passwort wird im Code direkt in `pgxpool.Config.ConnConfig.Password` gesetzt (kein URL-Escaping nötig).
+
+**Validierungsregeln (`FSPLIT_PRIVACY_URL`, `FSPLIT_IMPRINT_URL`):**
+  * Führender und nachfolgender Whitespace wird entfernt; ein leerer Wert deaktiviert den jeweiligen Link (`null` in `/api/v1/meta`).
+  * Nicht-leere Werte müssen eine gültige absolute URL mit Schema `http` oder `https`, nicht-leerem Host, ohne eingebetteten Whitespace oder Steuerzeichen und mit maximal 2048 Zeichen sein. Ungültige Werte brechen den Serverstart sofort mit einer Fehlermeldung ab (*Fail-Fast*).
+  * Für öffentliche Instanzen wird empfohlen, Datenschutz- und Impressumsseiten auf einer separaten Domain oder Subdomain (z. B. `https://legal.example.com/...`) zu hosten, damit sie außerhalb des PWA-Service-Worker-Scopes liegen.
 
 ## 10. Backend-Logging & Datensparsamkeit
 
@@ -740,7 +855,8 @@ Zugriffslogs gehören bei Bedarf in den vorgeschalteten Reverse Proxy. Einzelne 
   Platzhalter (`<unmatched>`) statt `r.URL.Path` geloggt, sodass auch bei fehlerhaften Requests keine Pfadsegmente
   leaken.
 * **Ephemeres Gruppen-Tag per Prozess-HMAC (nur `DEBUG`):** Beim Serverstart erzeugt das Backend einmalig einen
-  zufälligen 32-Byte-Schlüssel im Arbeitsspeicher (`crypto/rand`, niemals persistiert oder geloggt). Für Gruppen-Requests
+  zufälligen 32-Byte-Schlüssel im Arbeitsspeicher (`crypto/rand`, niemals persistiert oder geloggt). Für
+  Gruppen-Requests
   wird daraus ausschließlich auf `DEBUG` ein kurzes Korrelations-Tag berechnet – die ersten **8 Hex-Zeichen** (32 Bit)
   von `HMAC-SHA256(processKey, groupId)` im Feld `groupTag`. Auf `INFO`, `WARN` und `ERROR` wird dieses Tag niemals
   geloggt. So bleiben zusammengehörige Sync-Vorgänge in Dev-Sessions verfolgbar, ohne Rückrechenbarkeit auf `groupId`,

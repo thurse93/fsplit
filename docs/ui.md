@@ -10,6 +10,7 @@ Dieses Dokument spezifiziert die Benutzeroberfläche, Screen-Architektur, Intera
 * **Flache Hierarchie:** Keine App-weite Bottom-Tabbar. Es existieren lediglich zwei Navigationsebenen (Startseite ↔ geöffnete Gruppe) sowie modale Bottom-Sheets für Formulare und Einstellungen.
 * **Daumen-Zone:** Navigation, Titel und Status liegen oben im kompakten Sticky-Header. Die primäre Schreibaktion (`+ Neue Gruppe` auf der Startseite, `+` in der Gruppenansicht) liegt unten auf der `end`-Seite in der Daumen-Zone (oberhalb der Safe-Area).
 * **Announcement-Banner:** Falls vom Server geliefert, erscheint es ganz oben im `512 px`-Container oberhalb des Headers und **scrollt mit dem Seiteninhalt weg** (nicht sticky).
+* **Optionaler Betreiber-Footer:** Sind über `GET /api/v1/meta` Betreiber-Links (`legal.privacyUrl` oder `legal.imprintUrl`) konfiguriert, erscheint ganz unten auf der Startseite unterhalb von `<main>` ein schmaler, **nicht-stickyer Footer** (mit ausreichend Abstand zum FAB bzw. zur Safe-Area). Ohne konfigurierte Links wird kein Footer gerendert.
 
 ---
 
@@ -17,7 +18,7 @@ Dieses Dokument spezifiziert die Benutzeroberfläche, Screen-Architektur, Intera
 
 | Typ              | Ansicht / Overlay | Aufgabe |
 |:-----------------| :--- | :--- |
-| **Screen**       | **Startseite („Deine Gruppen“)** | Liste lokal gespeicherter Gruppen, „Neue Gruppe“, „Gruppe per Link öffnen“, Zugang zu App-Einstellungen |
+| **Screen**       | **Startseite („Deine Gruppen“)** | Liste lokal gespeicherter Gruppen, „Neue Gruppe“, „Gruppe per Link öffnen“, Zugang zu App-Einstellungen, optionaler Betreiber-Footer |
 | **Screen**       | **Gruppenansicht** | Hauptarbeitsbereich mit 2 Tabs (*Ausgaben* & *Salden*) |
 | **Screen**       | **Link-Status-Screen** | Dedizierte Ansicht bei Erstaufruf für `not_found`, Offline-Erstaufruf oder ungültige/unbekannte Links |
 | **Bottom-Sheet** | **Neue Gruppe** | Gruppenname, Währung, eigenen Namen und weitere Teilnehmer (insgesamt mind. 2) anlegen |
@@ -26,7 +27,7 @@ Dieses Dokument spezifiziert die Benutzeroberfläche, Screen-Architektur, Intera
 | **Bottom-Sheet** | **Ausgleichszahlung erfassen / bearbeiten** | Ausgleichszahlung (`settlement`) vorausgefüllt oder frei erfassen, bearbeiten oder löschen |
 | **Bottom-Sheet** | **Teilen-Dialog** | Gruppenlink kopieren, System-Share, QR-Code + Offline-/Sync-Hinweise |
 | **Bottom-Sheet** | **Gruppen-Einstellungen** | Gruppe umbenennen, eigene Identität & Teilnehmer verwalten, Gruppe lokal entfernen |
-| **Bottom-Sheet** | **App-Einstellungen & Gerätewechsel** | Sprache wählen, Link-Export/-Import (Datei & Zwischenablage) |
+| **Bottom-Sheet** | **App-Einstellungen & Gerätewechsel** | Sprache wählen, Link-Export/-Import (Datei & Zwischenablage), „Über fsplit“ (Version, Quellcode, Open-Source-Lizenzen, optionale Betreiber-Links) |
 | **Dialog**       | **Identitäts-Auswahl („Wer bist du?“)** | Verbindliche Zuordnung der eigenen Person beim Öffnen einer aktiven Gruppe ohne gültige lokale Identität |
 | **Dialog**       | **Entfernen bestätigen** | Expliziter Bestätigungsdialog vor dem lokalen Entfernen einer Gruppe |
 
@@ -47,6 +48,9 @@ Dieses Dokument spezifiziert die Benutzeroberfläche, Screen-Architektur, Intera
 * **Primäraktion:** Prominenter **`+ Neue Gruppe`**-Button unten auf der `end`-Seite.
 * **Dezente Sekundäraktion unter der Liste:** Schlichter Ghost-Button **„Gruppe per Link öffnen“** (ohne Rahmen, mind. `44 px` Höhe) direkt unter dem letzten Listeneintrag – plattformneutral auf allen Geräten.
 * **Empty State (keine lokalen Gruppen):** Kurzer Erklärtext (*„Ausgaben teilen ohne Account – der Gruppenlink ist dein Schlüssel.“*), primärer Button **„Neue Gruppe erstellen“**, sekundärer Outline-Button **„Gruppe per Link öffnen“** und tertiärer Text-Button **„Gruppen von anderem Gerät importieren“**.
+* **Optionaler Betreiber-Footer (Datenschutz & Impressum):** Wird ausschließlich gerendert, wenn `GET /api/v1/meta` mindestens eine gültige `http:`/`https:`-URL für `legal.privacyUrl` oder `legal.imprintUrl` liefert (private Instanzen ohne Konfiguration bleiben unverändert ohne Footer).
+    * Zeigt eindeutig beschriftete Links (**Datenschutz** / **Impressum**; EN: **Privacy** / **Legal notice**) als reguläre `<a href="…" referrerPolicy="no-referrer">`-Links **ohne** `target="_blank"` (in installierten mobilen PWAs öffnen externe Domains/Subdomains automatisch im nativen In-App-Browser-Overlay bzw. Custom Tab mit eigenem Schließen-Button).
+    * Ist der schwebende **`+ Neue Gruppe`**-FAB sichtbar, hält zusätzlicher unterer Abstand den Footer am Seitenende zuverlässig frei.
 
 ### 3.2 Bottom-Sheet „Neue Gruppe“
 * **Felder:**
@@ -77,6 +81,11 @@ Erreichbar über `⚙` im Header der Startseite, gegliedert in zwei Abschnitte:
       Bei Erfolg klare Zusammenfassung (*„3 Gruppen importiert, 1 bereits vorhanden“*), sofortige lokale Aktualisierung der Gruppenliste
       und regulärer Sync der neu ergänzten Gruppen im Lifecycle der Startseite (siehe Abschnitt 6.6);
       bei Abweichung oder defekter Datei vollständige Ablehnung mit konkreter Inline-Fehlermeldung.
+3. **Über fsplit:**
+    * **App-Info:** Name (`fsplit`), Build-Version (zur Build-Zeit eingebettet, daher auch offline sichtbar; Standard `dev`) und dezentes Lizenz-Badge (`MIT`).
+    * **Quellcode:** Regulärer Link auf das Projekt-Repository (`https://github.com/thurse93/fsplit`, mit `referrerPolicy="no-referrer"`).
+    * **Open-Source-Lizenzen:** Aktionszeile mit Vorwärts-Chevron (`ChevronForward`), die innerhalb desselben Bottom-Sheets per **Drill-In** (analog zur Währungsauswahl: `← Open-Source-Lizenzen`, `fullHeight`, `Escape` kehrt zuerst zu den Einstellungen zurück) den Inhalt von `/THIRD_PARTY_NOTICES.txt` per Lazy-Fetch lädt und als umbrochenen Monospace-Block (`<pre>`) im aktiven Light-/Dark-Theme darstellt. Die Datei wird vom Service Worker precached (offline lesbar); im lokalen Dev-Modus ohne Build-Asset erscheint statt HTML-Fallback ein kurzer Hinweis.
+    * **Optionale Betreiber-Links:** Falls `legal.privacyUrl` oder `legal.imprintUrl` konfiguriert sind, werden **Datenschutz** und **Impressum** hier zusätzlich gespiegelt (gleiche Link-Semantik wie im Startseiten-Footer: kein `target="_blank"`, `referrerPolicy="no-referrer"`).
 
 ### 3.4 Bottom-Sheet „Gruppe per Link öffnen“
 Erreichbar über den dezenten Button **„Gruppe per Link öffnen“** unter der Gruppenliste bzw. im Empty State der Startseite:
@@ -203,6 +212,10 @@ Erreichbar über `⚙` im Gruppen-Header, gegliedert in drei Abschnitte:
 * **Sicheres Rendering:** Strikter Token-Parser ohne HTML-Interpretation ausschließlich für `**fett**`, `*kursiv*` und `[Label](url)` mit Schema-Whitelist (`https://`, `http://`; `target="_blank" rel="noopener noreferrer"`). Text bricht mehrzeilig um.
 * **Ausblenden:** `×`-Button auf der `end`-Seite speichert `announcement.id` in `appState.dismissedAnnouncementId`. Ändert der Betreiber den Text (neuer Hash), erscheint das Banner automatisch wieder.
 
+### 5.5 Instanz-Metadaten: Betreiber-Links (`legal`)
+* **Bezug:** Gemeinsam mit Announcement und häufigen Währungen über `GET /api/v1/meta` (`Cache-Control: no-store`) beim App-Start, bei `visibilitychange` und bei `online`-Reconnect.
+* **Kein IndexedDB-Caching:** Im Gegensatz zu den häufigen Währungen werden Betreiber-URLs nicht in `appState` persistiert (externe Seiten sind offline ohnehin nicht aufrufbar). Einmal in der laufenden Sitzung geladene Links bleiben bei einem späteren Offline-Refresh im Arbeitsspeicher erhalten.
+* **Defensive Validierung:** Client-seitig werden ausschließlich gültige `http:`/`https:`-URLs akzeptiert (dieselbe Schema-Whitelist wie beim Announcement-Parser); ungültige oder fehlende Werte werden als `null` ignoriert.
 ---
 
 ## 6. UI-Leitplanken (Theme, Eingaben, Validierung, i18n, Barrierefreiheit & Sync-Lifecycle)
@@ -233,7 +246,7 @@ Prinzip **„Spät warnen, früh entwarnen“**:
 ### 6.5 Mobile- & PWA-Ergonomie
 * **Touch-Ziele:** Mindestens `44 × 44 px` für alle interaktiven Elemente.
 * **Safe-Areas & Tastatur:** Berücksichtigung von `env(safe-area-inset-top/bottom)`. Bottom-Sheets nutzen dynamische Viewport-Höhen (`dvh`) mit fixierter Kopf-/Aktionsleiste und scrollbarem Formularbereich, sodass mobile Bildschirmtastaturen den Speichern-Button nicht verdecken.
-* **Tastatur & Screenreader:** Semantische Landmarken (`header`, `main`), Fokus-Trap und `Escape`-Schließen in allen Sheets/Dialogen (`role="dialog"`, `aria-modal="true"`), Kontrast mindestens WCAG AA.
+* **Tastatur & Screenreader:** Semantische Landmarken (`header`, `main`, optional `footer` auf der Startseite), Fokus-Trap und `Escape`-Schließen in allen Sheets/Dialogen (`role="dialog"`, `aria-modal="true"`), Kontrast mindestens WCAG AA.
 * **Stille PWA-Updates:** Kein Update-Banner und kein manueller Reload-Dialog; neue Versionen werden beim App-Start sowie bei Rückkehr aus dem Hintergrund (`visibilitychange`) still geprüft, im Hintergrund geladen und spätestens beim nächsten App-Start aktiv.
 * **Plattformneutrale PWA & Speicherpersistenz:** Kein aktiver Install-Nudge und kein iOS-Install-Banner (auf iOS sind Safari- und Homescreen-Speicher getrennt und Link-Capturing fehlt; Browser-Nutzung über geteilte Chat-Links bleibt dort gleichwertig).
     Beim App-Start fragt die App still `navigator.storage.persist()` an (Best-Effort ohne UI-Hinweis).

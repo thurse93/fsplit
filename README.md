@@ -94,7 +94,8 @@ docker compose up -d
 
 > [!IMPORTANT]
 > **HTTPS is required in production.** Browsers only expose the WebCrypto API (`crypto.subtle`) and Service Workers in a
-> Secure Context (`https://` or `localhost`). Accessing `fsplit` over plain HTTP on a non-localhost domain will not work.
+> Secure Context (`https://` or `localhost`). Accessing `fsplit` over plain HTTP on a non-localhost domain will not
+> work.
 
 Building on the Quick Start above, remove the `ports` mapping, attach the container to your Traefik network, and add
 Docker labels for TLS, HSTS, API rate limiting, and request body size limits:
@@ -157,6 +158,15 @@ networks:
 - **Access logs & privacy:** URL fragments (`#v1.<secret>`) never reach Traefik. However, API requests carry
   `Authorization: Bearer <accessToken>`—ensure your proxy access logs do not log the `Authorization` header (Traefik
   drops it by default).
+
+#### Legal Pages (Public Instances)
+
+`fsplit` intentionally does not bundle privacy policy or legal notice templates, as those depend on your hosting setup, reverse proxy, and access log configuration.
+For public instances, set `FSPLIT_PRIVACY_URL` and/or `FSPLIT_IMPRINT_URL`.
+
+Hosting these pages on a **separate domain or subdomain** (e.g., `https://legal.example.com/privacy`)
+is recommended over sharing the app's origin: it avoids any interaction with the PWA Service Worker's `navigateFallback`
+and ensures installed mobile PWAs open the links in a native in-app browser overlay with a built-in close button.
 
 ### 3. Optional: PostgreSQL Backend
 
@@ -231,18 +241,20 @@ FSPLIT_LISTEN_ADDR=127.0.0.1:8080 ./build/fsplit
 
 All runtime settings are configured via environment variables. Configuration is validated fail-fast at startup.
 
-| Variable                        | Default                                           | Description                                                                                                  |
-|:--------------------------------|:--------------------------------------------------|:-------------------------------------------------------------------------------------------------------------|
-| `FSPLIT_LISTEN_ADDR`            | `:8080`                                           | HTTP listen address (`host:port` or `:port`).                                                                |
-| `FSPLIT_SQLITE_PATH`            | `./data/fsplit.db`                                | Path to the SQLite database file (used when no `FSPLIT_POSTGRES_*` variable is set).                         |
-| `FSPLIT_POSTGRES_DSN`           | *(unset)*                                         | PostgreSQL URI (`postgres://...`) or libpq `key=value` string. Enables PostgreSQL mode.                      |
-| `FSPLIT_POSTGRES_PASSWORD`      | *(unset)*                                         | PostgreSQL password passed separately from the DSN (preserves spaces).                                       |
-| `FSPLIT_POSTGRES_PASSWORD_FILE` | *(unset)*                                         | Path to a file containing the PostgreSQL password (trailing `\r\n`/`\n` stripped; spaces preserved).         |
-| `FSPLIT_GROUP_TTL_DAYS`         | `365`                                             | Days of write inactivity before groups expire and are deleted (`0`–`36500`; `0` disables expiration).        |
-| `FSPLIT_ANNOUNCEMENT`           | *(unset)*                                         | Optional dismissible operator banner shown at the top of the app.                                            |
-| `FSPLIT_POPULAR_CURRENCIES`     | `USD,EUR,GBP,CHF,JPY,CAD,AUD,PLN,CZK,SEK,NOK,DKK` | Comma-separated list of up to 50 unique 3-letter ISO-4217 currency codes prioritized in the currency picker. |
-| `FSPLIT_LOG_LEVEL`              | `info`                                            | Structured log level: `debug`, `info`, `warn`, or `error`.                                                   |
-| `FSPLIT_LOG_FORMAT`             | `text`                                            | Structured log format on `stdout`: `text` or `json`.                                                         |
+| Variable                        | Default                                           | Description                                                                                                                   |
+|:--------------------------------|:--------------------------------------------------|:------------------------------------------------------------------------------------------------------------------------------|
+| `FSPLIT_LISTEN_ADDR`            | `:8080`                                           | HTTP listen address (`host:port` or `:port`).                                                                                 |
+| `FSPLIT_SQLITE_PATH`            | `./data/fsplit.db`                                | Path to the SQLite database file (used when no `FSPLIT_POSTGRES_*` variable is set).                                          |
+| `FSPLIT_POSTGRES_DSN`           | *(unset)*                                         | PostgreSQL URI (`postgres://...`) or libpq `key=value` string. Enables PostgreSQL mode.                                       |
+| `FSPLIT_POSTGRES_PASSWORD`      | *(unset)*                                         | PostgreSQL password passed separately from the DSN (preserves spaces).                                                        |
+| `FSPLIT_POSTGRES_PASSWORD_FILE` | *(unset)*                                         | Path to a file containing the PostgreSQL password (trailing `\r\n`/`\n` stripped; spaces preserved).                          |
+| `FSPLIT_GROUP_TTL_DAYS`         | `365`                                             | Days of write inactivity before groups expire and are deleted (`0`–`36500`; `0` disables expiration).                         |
+| `FSPLIT_ANNOUNCEMENT`           | *(unset)*                                         | Optional dismissible operator banner shown at the top of the app.                                                             |
+| `FSPLIT_POPULAR_CURRENCIES`     | `USD,EUR,GBP,CHF,JPY,CAD,AUD,PLN,CZK,SEK,NOK,DKK` | Comma-separated list of up to 50 unique 3-letter ISO-4217 currency codes prioritized in the currency picker.                  |
+| `FSPLIT_LOG_LEVEL`              | `info`                                            | Structured log level: `debug`, `info`, `warn`, or `error`.                                                                    |
+| `FSPLIT_LOG_FORMAT`             | `text`                                            | Structured log format on `stdout`: `text` or `json`.                                                                          |
+| `FSPLIT_PRIVACY_URL`            | *(empty)*                                         | Optional external URL to the instance operator's privacy policy (shown in the home footer and app settings when set).         |
+| `FSPLIT_IMPRINT_URL`            | *(empty)*                                         | Optional external URL to the instance operator's legal notice / imprint (shown in the home footer and app settings when set). |
 
 ### Database Validation Rules
 
@@ -418,3 +430,5 @@ docker run --rm -p 127.0.0.1:8080:8080 fsplit:local
 ## License
 
 MIT — see [`LICENSE`](LICENSE).
+
+Frontend third-party notices (`THIRD_PARTY_NOTICES.txt`) are viewable offline directly in the app under *App settings → About fsplit → Open-source licenses*.
