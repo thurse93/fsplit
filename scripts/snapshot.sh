@@ -16,9 +16,11 @@ TEST_IGNORE="**/*_test.go,**/*.test.ts,**/*.test.tsx,**/*.spec.ts"
 
 # Active UI focus files for the current work package (update per task in docs/roadmap.md)
 UI_FOCUS_INCLUDE="\
-web/src/components/GroupSettingsSheet.tsx,\
-web/src/components/IdentityModal.tsx,\
-web/src/screens/GroupScreen.tsx,\
+web/src/context/appContext.tsx,\
+web/src/components/BottomSheet.tsx,\
+web/src/components/AppSettingsSheet.tsx,\
+web/src/storage/linkTransfer.ts,\
+web/src/storage/types.ts,\
 "
 
 # Default profiles generated when no arguments are passed.
