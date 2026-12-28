@@ -1,8 +1,8 @@
 ## Aktueller Fokus & Exakter nächster Schritt
 
-* **Aktuelle Phase:** Phase 5 – Betrieb & Release v1
-* **Aktive Notebook-Quellen:** `snapshots/meta.md` + `snapshots/specs.md` + `snapshots/e2e.md` + `snapshots/web_ui_shared.md`
-* **Exakter nächster Schritt:** End-to-End-Abnahme aller Kern- und Randfälle über die E2E-Suite (Offline-Erstellung, Ablauf/Read-Only, Konflikt-Auflösung, Undo, Link-Transfer)
+* **Aktuelle Phase:** Release v1 abgeschlossen (bereit für Tagging / CI / Backlog)
+* **Aktive Notebook-Quellen:** `snapshots/meta.md` + `snapshots/specs.md`
+* **Exakter nächster Schritt:** Optional GitHub-Actions-CI (Go-Tests, Web-Tests, E2E, Container-Build) & Release `v1.0.0` vorbereiten oder erstes Backlog-Feature auswählen
 
 ---
 
@@ -49,7 +49,7 @@
 * [x] Zusätzliche Datenbank-Backends (PostgreSQL über `pgx/v5` / `pgxpool`, `FSPLIT_SQLITE_PATH` & `FSPLIT_POSTGRES_*`, gemeinsame `Store`-Contract-Tests)
 * [x] Multi-Stage-Container-Build (`Dockerfile`, `.dockerignore`, Distroless-Runtime, `-healthcheck`-Flag, OCI-Labels für `ghcr.io`)
 * [x] Konfigurations-, Betriebs- & Reverse-Proxy-Dokumentation (`README.md`) inkl. LICENSE & Third-Party-Notices
-* [ ] End-to-End-Abnahme aller Kern- und Randfälle über die E2E-Suite (Offline-Erstellung, Ablauf/Read-Only, Konflikt-Auflösung, Undo, Link-Transfer)
+* [x] End-to-End-Abnahme aller Kern- und Randfälle über die E2E-Suite (Offline-Erstellung, Ablauf/Read-Only, Konflikt-Auflösung, Undo, Link-Transfer)
 
 ---
 

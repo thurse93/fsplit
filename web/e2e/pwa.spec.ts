@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { waitForControllingServiceWorker } from './helpers';
 
 interface WebAppManifestIcon {
   readonly src: string;
@@ -13,17 +14,6 @@ interface WebAppManifest {
   readonly display?: string;
   readonly start_url?: string;
   readonly icons?: readonly WebAppManifestIcon[];
-}
-
-test.use({ locale: 'en-US' });
-
-async function waitForControllingServiceWorker(page: Page): Promise<void> {
-  await page.evaluate(async () => {
-    await navigator.serviceWorker.ready;
-  });
-  await expect
-    .poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller)))
-    .toBe(true);
 }
 
 async function getAllCachedPaths(page: Page): Promise<string[]> {
