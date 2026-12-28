@@ -1,0 +1,51 @@
+# Version control & CI metadata
+.git
+.gitignore
+.gitattributes
+.github
+
+# Container definitions & local orchestration
+.dockerignore
+Dockerfile
+Dockerfile.*
+compose*.yml
+compose*.yaml
+docker-compose*.yml
+docker-compose*.yaml
+
+# Documentation, snapshots, helper scripts & local tooling
+docs/
+snapshots/
+scripts/
+README.md
+LICENSE*
+Makefile
+lefthook.yml
+
+# Local build outputs, runtime data, coverage & secrets
+build/
+data/
+coverage/
+.env
+.env.*
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Go test files (not required for production binary)
+**/*_test.go
+
+# Frontend dependencies, build output, tests & lint/format configs
+web/node_modules
+web/dist
+web/e2e
+web/playwright-report
+web/test-results
+web/playwright.config.ts
+web/eslint.config.js
+web/.prettierrc
+web/.prettierignore
+web/src/**/*.test.ts
+web/src/**/*.test.tsx

@@ -2,7 +2,7 @@
 
 * **Aktuelle Phase:** Phase 5 – Betrieb & Release v1 (Container-Build & Dokumentation)
 * **Aktive Notebook-Quellen:** `snapshots/meta.md` + `snapshots/specs.md` + `snapshots/backend.md`
-* **Exakter nächster Schritt:** Multi-Stage-Container-Build (`Dockerfile` / `.dockerignore`) sowie Betriebs-, Konfigurations-, PostgreSQL- und Reverse-Proxy-Dokumentation in `README.md` umsetzen
+* **Exakter nächster Schritt:** Konfigurations-, Betriebs- & Reverse-Proxy-Dokumentation (`README.md`)
 
 ---
 
@@ -47,7 +47,8 @@
 ### Phase 5: Betrieb & Release v1
 * [x] Backend-Logging & Datensparsamkeit (`FSPLIT_LOG_FORMAT`, stilles `INFO`, `WARN` für auffällige API-Fehler/Slow-Requests, `DEBUG`-Request-/Sync-Logs inkl. ephemerem Prozess-HMAC-Gruppen-Tag, Panic-Recovery, `/healthz`-`ERROR`, `http.Server.ErrorLog`)
 * [x] Zusätzliche Datenbank-Backends (PostgreSQL über `pgx/v5` / `pgxpool`, `FSPLIT_SQLITE_PATH` & `FSPLIT_POSTGRES_*`, gemeinsame `Store`-Contract-Tests)
-* [ ] Container-Build (einzelnes leichtgewichtiges Image) & Konfigurations-/Reverse-Proxy-Dokumentation (`README.md`)
+* [x] Multi-Stage-Container-Build (`Dockerfile`, `.dockerignore`, Distroless-Runtime, `-healthcheck`-Flag, OCI-Labels für `ghcr.io`)
+* [ ] Konfigurations-, Betriebs- & Reverse-Proxy-Dokumentation (`README.md`)
 * [ ] End-to-End-Abnahme aller Kern- und Randfälle über die E2E-Suite (Offline-Erstellung, Ablauf/Read-Only, Konflikt-Auflösung, Undo, Link-Transfer)
 
 ---
