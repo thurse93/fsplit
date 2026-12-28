@@ -3,6 +3,8 @@ package config_test
 import (
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -32,11 +34,14 @@ func TestLoadDefaults(t *testing.T) {
 		{
 			name: "empty and whitespace variables",
 			env: map[string]string{
-				"FSPLIT_LISTEN_ADDR":    "   ",
-				"FSPLIT_DB_PATH":        "\t",
-				"FSPLIT_GROUP_TTL_DAYS": "",
-				"FSPLIT_ANNOUNCEMENT":   "  \n ",
-				"FSPLIT_LOG_LEVEL":      " ",
+				"FSPLIT_LISTEN_ADDR":            "   ",
+				"FSPLIT_SQLITE_PATH":            "\t",
+				"FSPLIT_POSTGRES_DSN":           "  ",
+				"FSPLIT_POSTGRES_PASSWORD":      "",
+				"FSPLIT_POSTGRES_PASSWORD_FILE": " \t ",
+				"FSPLIT_GROUP_TTL_DAYS":         "",
+				"FSPLIT_ANNOUNCEMENT":           "  \n ",
+				"FSPLIT_LOG_LEVEL":              " ",
 			},
 		},
 	}
@@ -53,8 +58,14 @@ func TestLoadDefaults(t *testing.T) {
 			if cfg.ListenAddr != config.DefaultListenAddr {
 				t.Errorf("ListenAddr = %q, want %q", cfg.ListenAddr, config.DefaultListenAddr)
 			}
-			if cfg.DBPath != config.DefaultDBPath {
-				t.Errorf("DBPath = %q, want %q", cfg.DBPath, config.DefaultDBPath)
+			if cfg.DBBackend != config.DBBackendSQLite {
+				t.Errorf("DBBackend = %q, want %q", cfg.DBBackend, config.DBBackendSQLite)
+			}
+			if cfg.SQLitePath != config.DefaultSQLitePath {
+				t.Errorf("SQLitePath = %q, want %q", cfg.SQLitePath, config.DefaultSQLitePath)
+			}
+			if cfg.PostgresDSN != "" || cfg.PostgresPassword != "" {
+				t.Errorf("Postgres config = (%q, %q), want empty", cfg.PostgresDSN, cfg.PostgresPassword)
 			}
 			if cfg.GroupTTLDays != config.DefaultGroupTTLDays {
 				t.Errorf("GroupTTLDays = %d, want %d", cfg.GroupTTLDays, config.DefaultGroupTTLDays)
@@ -78,7 +89,7 @@ func TestLoadCustomValues(t *testing.T) {
 
 	cfg, err := config.Load(mapLookup(map[string]string{
 		"FSPLIT_LISTEN_ADDR":    " 127.0.0.1:9090 ",
-		"FSPLIT_DB_PATH":        " /var/lib/fsplit/app.db ",
+		"FSPLIT_SQLITE_PATH":    " /var/lib/fsplit/app.db ",
 		"FSPLIT_GROUP_TTL_DAYS": " 30 ",
 		"FSPLIT_ANNOUNCEMENT":   "  Maintenance at **03:00 UTC**.  \n",
 		"FSPLIT_LOG_LEVEL":      " DEBUG ",
@@ -90,8 +101,11 @@ func TestLoadCustomValues(t *testing.T) {
 	if cfg.ListenAddr != "127.0.0.1:9090" {
 		t.Errorf("ListenAddr = %q, want 127.0.0.1:9090", cfg.ListenAddr)
 	}
-	if cfg.DBPath != "/var/lib/fsplit/app.db" {
-		t.Errorf("DBPath = %q, want /var/lib/fsplit/app.db", cfg.DBPath)
+	if cfg.DBBackend != config.DBBackendSQLite {
+		t.Errorf("DBBackend = %q, want %q", cfg.DBBackend, config.DBBackendSQLite)
+	}
+	if cfg.SQLitePath != "/var/lib/fsplit/app.db" {
+		t.Errorf("SQLitePath = %q, want /var/lib/fsplit/app.db", cfg.SQLitePath)
 	}
 	if cfg.GroupTTLDays != 30 {
 		t.Errorf("GroupTTLDays = %d, want 30", cfg.GroupTTLDays)
@@ -104,6 +118,301 @@ func TestLoadCustomValues(t *testing.T) {
 	}
 	if cfg.LogLevel != slog.LevelDebug {
 		t.Errorf("LogLevel = %v, want %v", cfg.LogLevel, slog.LevelDebug)
+	}
+}
+
+func TestLoadPostgresConfig(t *testing.T) {
+	t.Parallel()
+
+	t.Run("uri with embedded password", func(t *testing.T) {
+		t.Parallel()
+
+		dsn := "postgres://fsplit:secret123@localhost:5432/fsplit?sslmode=disable"
+		cfg, err := config.Load(mapLookup(map[string]string{
+			"FSPLIT_POSTGRES_DSN": "  " + dsn + "  ",
+		}))
+		if err != nil {
+			t.Fatalf("Load() error = %v", err)
+		}
+		if cfg.DBBackend != config.DBBackendPostgres {
+			t.Fatalf("DBBackend = %q, want %q", cfg.DBBackend, config.DBBackendPostgres)
+		}
+		if cfg.SQLitePath != "" {
+			t.Fatalf("SQLitePath = %q, want empty", cfg.SQLitePath)
+		}
+		if cfg.PostgresDSN != dsn {
+			t.Fatalf("PostgresDSN = %q, want %q", cfg.PostgresDSN, dsn)
+		}
+		if cfg.PostgresPassword != "" {
+			t.Fatalf("PostgresPassword = %q, want empty", cfg.PostgresPassword)
+		}
+	})
+
+	t.Run("uri with separate password preserves spaces", func(t *testing.T) {
+		t.Parallel()
+
+		cfg, err := config.Load(mapLookup(map[string]string{
+			"FSPLIT_POSTGRES_DSN":      "postgresql://fsplit@localhost:5432/fsplit?sslmode=disable",
+			"FSPLIT_POSTGRES_PASSWORD": "  p@ss word!  ",
+		}))
+		if err != nil {
+			t.Fatalf("Load() error = %v", err)
+		}
+		if cfg.DBBackend != config.DBBackendPostgres {
+			t.Fatalf("DBBackend = %q, want %q", cfg.DBBackend, config.DBBackendPostgres)
+		}
+		if cfg.PostgresPassword != "  p@ss word!  " {
+			t.Fatalf("PostgresPassword = %q, want exact spaces preserved", cfg.PostgresPassword)
+		}
+	})
+
+	t.Run("libpq keyword/value dsn with password file trims only trailing newlines", func(t *testing.T) {
+		t.Parallel()
+
+		secretFile := filepath.Join(t.TempDir(), "pg_password")
+		if err := os.WriteFile(secretFile, []byte("  s3cr3t pass  \r\n\n"), 0o600); err != nil {
+			t.Fatalf("WriteFile() error = %v", err)
+		}
+
+		cfg, err := config.Load(mapLookup(map[string]string{
+			"FSPLIT_POSTGRES_DSN":           "host=localhost port=5432 user=fsplit dbname=fsplit sslmode=disable",
+			"FSPLIT_POSTGRES_PASSWORD_FILE": " " + secretFile + " ",
+		}))
+		if err != nil {
+			t.Fatalf("Load() error = %v", err)
+		}
+		if cfg.DBBackend != config.DBBackendPostgres {
+			t.Fatalf("DBBackend = %q, want %q", cfg.DBBackend, config.DBBackendPostgres)
+		}
+		if cfg.PostgresPassword != "  s3cr3t pass  " {
+			t.Fatalf("PostgresPassword = %q, want %q", cfg.PostgresPassword, "  s3cr3t pass  ")
+		}
+	})
+
+	t.Run("password file containing only spaces is preserved as non-empty", func(t *testing.T) {
+		t.Parallel()
+
+		secretFile := filepath.Join(t.TempDir(), "pg_spaces")
+		if err := os.WriteFile(secretFile, []byte("   \n"), 0o600); err != nil {
+			t.Fatalf("WriteFile() error = %v", err)
+		}
+
+		cfg, err := config.Load(mapLookup(map[string]string{
+			"FSPLIT_POSTGRES_DSN":           "postgres://fsplit@localhost:5432/fsplit",
+			"FSPLIT_POSTGRES_PASSWORD_FILE": secretFile,
+		}))
+		if err != nil {
+			t.Fatalf("Load() error = %v", err)
+		}
+		if cfg.PostgresPassword != "   " {
+			t.Fatalf("PostgresPassword = %q, want %q", cfg.PostgresPassword, "   ")
+		}
+	})
+
+	t.Run("libpq dsn with embedded quoted password", func(t *testing.T) {
+		t.Parallel()
+
+		dsn := `host=localhost dbname=fsplit user=fsplit password='my\'secret'`
+		cfg, err := config.Load(mapLookup(map[string]string{
+			"FSPLIT_POSTGRES_DSN": dsn,
+		}))
+		if err != nil {
+			t.Fatalf("Load() error = %v", err)
+		}
+		if cfg.DBBackend != config.DBBackendPostgres || cfg.PostgresDSN != dsn {
+			t.Fatalf("unexpected postgres config: %+v", cfg)
+		}
+	})
+}
+
+func TestLoadPostgresIgnoresAmbientPGPassword(t *testing.T) {
+	t.Setenv("PGPASSWORD", "ambient-pg-password")
+
+	cfg, err := config.Load(mapLookup(map[string]string{
+		"FSPLIT_POSTGRES_DSN":      "postgres://fsplit@localhost:5432/fsplit?sslmode=disable",
+		"FSPLIT_POSTGRES_PASSWORD": "explicit-fsplit-password",
+	}))
+	if err != nil {
+		t.Fatalf("Load() error = %v, want nil despite ambient PGPASSWORD", err)
+	}
+	if cfg.DBBackend != config.DBBackendPostgres || cfg.PostgresPassword != "explicit-fsplit-password" {
+		t.Fatalf("unexpected config: %+v", cfg)
+	}
+}
+
+func TestLoadPostgresValidationAndRedaction(t *testing.T) {
+	t.Parallel()
+
+	emptyFile := filepath.Join(t.TempDir(), "empty_secret.txt")
+	if err := os.WriteFile(emptyFile, []byte("\r\n\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	validFile := filepath.Join(t.TempDir(), "valid_secret.txt")
+	if err := os.WriteFile(validFile, []byte("file-secret\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	missingFile := filepath.Join(t.TempDir(), "does-not-exist-secret.txt")
+
+	tests := []struct {
+		name           string
+		env            map[string]string
+		wantErrPart    string
+		forbidInErrMsg []string
+	}{
+		{
+			name: "sqlite path combined with postgres dsn",
+			env: map[string]string{
+				"FSPLIT_SQLITE_PATH":  config.DefaultSQLitePath,
+				"FSPLIT_POSTGRES_DSN": "postgres://fsplit:topsecret@localhost:5432/fsplit",
+			},
+			wantErrPart:    "FSPLIT_SQLITE_PATH",
+			forbidInErrMsg: []string{"topsecret"},
+		},
+		{
+			name: "sqlite path combined with postgres password",
+			env: map[string]string{
+				"FSPLIT_SQLITE_PATH":       "/tmp/fsplit.db",
+				"FSPLIT_POSTGRES_PASSWORD": "topsecret",
+			},
+			wantErrPart:    "FSPLIT_SQLITE_PATH",
+			forbidInErrMsg: []string{"topsecret"},
+		},
+		{
+			name: "sqlite path combined with postgres password file",
+			env: map[string]string{
+				"FSPLIT_SQLITE_PATH":            "/tmp/fsplit.db",
+				"FSPLIT_POSTGRES_PASSWORD_FILE": validFile,
+			},
+			wantErrPart:    "FSPLIT_SQLITE_PATH",
+			forbidInErrMsg: []string{validFile, "file-secret"},
+		},
+		{
+			name: "postgres password without dsn",
+			env: map[string]string{
+				"FSPLIT_POSTGRES_PASSWORD": "topsecret",
+			},
+			wantErrPart:    "FSPLIT_POSTGRES_DSN is required",
+			forbidInErrMsg: []string{"topsecret"},
+		},
+		{
+			name: "postgres password file without dsn",
+			env: map[string]string{
+				"FSPLIT_POSTGRES_PASSWORD_FILE": validFile,
+			},
+			wantErrPart:    "FSPLIT_POSTGRES_DSN is required",
+			forbidInErrMsg: []string{validFile, "file-secret"},
+		},
+		{
+			name: "both postgres password and password file set",
+			env: map[string]string{
+				"FSPLIT_POSTGRES_DSN":           "postgres://fsplit@localhost:5432/fsplit",
+				"FSPLIT_POSTGRES_PASSWORD":      "topsecret",
+				"FSPLIT_POSTGRES_PASSWORD_FILE": validFile,
+			},
+			wantErrPart:    "cannot both be set",
+			forbidInErrMsg: []string{"topsecret", validFile, "file-secret"},
+		},
+		{
+			name: "uri userinfo password combined with postgres password",
+			env: map[string]string{
+				"FSPLIT_POSTGRES_DSN":      "postgres://fsplit:dsnsecret@localhost:5432/fsplit",
+				"FSPLIT_POSTGRES_PASSWORD": "envsecret",
+			},
+			wantErrPart:    "already contains a password",
+			forbidInErrMsg: []string{"dsnsecret", "envsecret"},
+		},
+		{
+			name: "uri userinfo password combined with password file",
+			env: map[string]string{
+				"FSPLIT_POSTGRES_DSN":           "postgresql://fsplit:dsnsecret@localhost:5432/fsplit",
+				"FSPLIT_POSTGRES_PASSWORD_FILE": validFile,
+			},
+			wantErrPart:    "already contains a password",
+			forbidInErrMsg: []string{"dsnsecret", validFile, "file-secret"},
+		},
+		{
+			name: "uri query password combined with postgres password",
+			env: map[string]string{
+				"FSPLIT_POSTGRES_DSN":      "postgres://fsplit@localhost:5432/fsplit?password=querysecret",
+				"FSPLIT_POSTGRES_PASSWORD": "envsecret",
+			},
+			wantErrPart:    "already contains a password",
+			forbidInErrMsg: []string{"querysecret", "envsecret"},
+		},
+		{
+			name: "libpq password combined with postgres password",
+			env: map[string]string{
+				"FSPLIT_POSTGRES_DSN":      "host=localhost dbname=fsplit password=libpqsecret",
+				"FSPLIT_POSTGRES_PASSWORD": "envsecret",
+			},
+			wantErrPart:    "already contains a password",
+			forbidInErrMsg: []string{"libpqsecret", "envsecret"},
+		},
+		{
+			name: "libpq password combined with password file",
+			env: map[string]string{
+				"FSPLIT_POSTGRES_DSN":           "host=localhost dbname=fsplit password='libpq secret'",
+				"FSPLIT_POSTGRES_PASSWORD_FILE": validFile,
+			},
+			wantErrPart:    "already contains a password",
+			forbidInErrMsg: []string{"libpq secret", validFile, "file-secret"},
+		},
+		{
+			name: "invalid postgres dsn does not leak raw dsn or password",
+			env: map[string]string{
+				"FSPLIT_POSTGRES_DSN": "postgres://fsplit:leakedsecret@localhost:notaport/fsplit",
+			},
+			wantErrPart:    "invalid FSPLIT_POSTGRES_DSN",
+			forbidInErrMsg: []string{"leakedsecret", "notaport"},
+		},
+		{
+			name: "malformed libpq dsn does not leak raw dsn or password",
+			env: map[string]string{
+				"FSPLIT_POSTGRES_DSN": "host=localhost password='unterminatedsecret",
+			},
+			wantErrPart:    "invalid FSPLIT_POSTGRES_DSN",
+			forbidInErrMsg: []string{"unterminatedsecret"},
+		},
+		{
+			name: "missing password file does not leak file path",
+			env: map[string]string{
+				"FSPLIT_POSTGRES_DSN":           "postgres://fsplit@localhost:5432/fsplit",
+				"FSPLIT_POSTGRES_PASSWORD_FILE": missingFile,
+			},
+			wantErrPart:    "FSPLIT_POSTGRES_PASSWORD_FILE",
+			forbidInErrMsg: []string{missingFile, "does-not-exist-secret.txt"},
+		},
+		{
+			name: "empty password file does not leak file path",
+			env: map[string]string{
+				"FSPLIT_POSTGRES_DSN":           "postgres://fsplit@localhost:5432/fsplit",
+				"FSPLIT_POSTGRES_PASSWORD_FILE": emptyFile,
+			},
+			wantErrPart:    "FSPLIT_POSTGRES_PASSWORD_FILE",
+			forbidInErrMsg: []string{emptyFile, "empty_secret.txt"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := config.Load(mapLookup(tc.env))
+			if err == nil {
+				t.Fatalf("Load() error = nil, want error containing %q", tc.wantErrPart)
+			}
+			errMsg := err.Error()
+			if !strings.Contains(errMsg, tc.wantErrPart) {
+				t.Fatalf("Load() error = %q, want substring %q", errMsg, tc.wantErrPart)
+			}
+			for _, forbidden := range tc.forbidInErrMsg {
+				if strings.Contains(errMsg, forbidden) {
+					t.Fatalf("Load() error = %q leaked sensitive substring %q", errMsg, forbidden)
+				}
+			}
+		})
 	}
 }
 
@@ -338,7 +647,10 @@ func TestLoadValidationErrors(t *testing.T) {
 
 func TestLoadFromEnv(t *testing.T) {
 	t.Setenv("FSPLIT_LISTEN_ADDR", "[::1]:18080")
-	t.Setenv("FSPLIT_DB_PATH", ":memory:")
+	t.Setenv("FSPLIT_SQLITE_PATH", ":memory:")
+	t.Setenv("FSPLIT_POSTGRES_DSN", "")
+	t.Setenv("FSPLIT_POSTGRES_PASSWORD", "")
+	t.Setenv("FSPLIT_POSTGRES_PASSWORD_FILE", "")
 	t.Setenv("FSPLIT_GROUP_TTL_DAYS", "14")
 	t.Setenv("FSPLIT_ANNOUNCEMENT", "Hello")
 	t.Setenv("FSPLIT_LOG_LEVEL", "warn")
@@ -347,7 +659,12 @@ func TestLoadFromEnv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFromEnv() error = %v", err)
 	}
-	if cfg.ListenAddr != "[::1]:18080" || cfg.DBPath != ":memory:" || cfg.GroupTTLDays != 14 || cfg.Announcement != "Hello" || cfg.LogLevel != slog.LevelWarn {
+	if cfg.ListenAddr != "[::1]:18080" ||
+		cfg.DBBackend != config.DBBackendSQLite ||
+		cfg.SQLitePath != ":memory:" ||
+		cfg.GroupTTLDays != 14 ||
+		cfg.Announcement != "Hello" ||
+		cfg.LogLevel != slog.LevelWarn {
 		t.Fatalf("unexpected config: %+v", cfg)
 	}
 }

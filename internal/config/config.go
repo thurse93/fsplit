@@ -1,14 +1,18 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // LogFormat defines the structured log output format.
@@ -19,9 +23,17 @@ const (
 	LogFormatJSON LogFormat = "json"
 )
 
+// DBBackend identifies the configured persistence backend.
+type DBBackend string
+
+const (
+	DBBackendSQLite   DBBackend = "sqlite"
+	DBBackendPostgres DBBackend = "postgres"
+)
+
 const (
 	DefaultListenAddr   = ":8080"
-	DefaultDBPath       = "./data/fsplit.db"
+	DefaultSQLitePath   = "./data/fsplit.db"
 	DefaultGroupTTLDays = 365
 	DefaultLogLevel     = slog.LevelInfo
 	DefaultLogFormat    = LogFormatText
@@ -54,7 +66,10 @@ func DefaultPopularCurrencies() []string {
 // Config holds the validated runtime configuration of the fsplit server.
 type Config struct {
 	ListenAddr        string
-	DBPath            string
+	DBBackend         DBBackend
+	SQLitePath        string
+	PostgresDSN       string
+	PostgresPassword  string
 	GroupTTLDays      int
 	GroupTTL          time.Duration
 	Announcement      string
@@ -97,9 +112,9 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, fmt.Errorf("invalid FSPLIT_LISTEN_ADDR %q: expected host:port or :port", listenAddr)
 	}
 
-	dbPath := lookupTrimmed(lookup, "FSPLIT_DB_PATH")
-	if dbPath == "" {
-		dbPath = DefaultDBPath
+	dbBackend, sqlitePath, postgresDSN, postgresPassword, err := loadDatabaseConfig(lookup)
+	if err != nil {
+		return Config{}, err
 	}
 
 	ttlDays := DefaultGroupTTLDays
@@ -148,7 +163,10 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 
 	return Config{
 		ListenAddr:        listenAddr,
-		DBPath:            dbPath,
+		DBBackend:         dbBackend,
+		SQLitePath:        sqlitePath,
+		PostgresDSN:       postgresDSN,
+		PostgresPassword:  postgresPassword,
 		GroupTTLDays:      ttlDays,
 		GroupTTL:          time.Duration(ttlDays) * 24 * time.Hour,
 		Announcement:      announcement,
@@ -156,6 +174,202 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		LogLevel:          logLevel,
 		LogFormat:         logFormat,
 	}, nil
+}
+
+func loadDatabaseConfig(lookup func(string) (string, bool)) (DBBackend, string, string, string, error) {
+	sqlitePath := lookupTrimmed(lookup, "FSPLIT_SQLITE_PATH")
+	postgresDSN := lookupTrimmed(lookup, "FSPLIT_POSTGRES_DSN")
+	// Preserve leading/trailing spaces in raw passwords.
+	postgresPassword, _ := lookup("FSPLIT_POSTGRES_PASSWORD")
+	postgresPasswordFile := lookupTrimmed(lookup, "FSPLIT_POSTGRES_PASSWORD_FILE")
+
+	hasSQLite := sqlitePath != ""
+	hasPostgresDSN := postgresDSN != ""
+	hasPostgresPassword := postgresPassword != ""
+	hasPostgresPasswordFile := postgresPasswordFile != ""
+	hasAnyPostgres := hasPostgresDSN || hasPostgresPassword || hasPostgresPasswordFile
+
+	if hasSQLite && hasAnyPostgres {
+		return "", "", "", "", errors.New("invalid database configuration: FSPLIT_SQLITE_PATH cannot be combined with FSPLIT_POSTGRES_* variables")
+	}
+
+	if !hasAnyPostgres {
+		if sqlitePath == "" {
+			sqlitePath = DefaultSQLitePath
+		}
+		return DBBackendSQLite, sqlitePath, "", "", nil
+	}
+
+	if !hasPostgresDSN {
+		return "", "", "", "", errors.New("invalid database configuration: FSPLIT_POSTGRES_DSN is required when FSPLIT_POSTGRES_PASSWORD or FSPLIT_POSTGRES_PASSWORD_FILE is set")
+	}
+
+	if hasPostgresPassword && hasPostgresPasswordFile {
+		return "", "", "", "", errors.New("invalid database configuration: FSPLIT_POSTGRES_PASSWORD and FSPLIT_POSTGRES_PASSWORD_FILE cannot both be set")
+	}
+
+	// Inspect the raw DSN string directly so ambient PG* environment variables (e.g. PGPASSWORD)
+	// cannot trigger false positives.
+	dsnHasPassword, err := postgresDSNContainsPassword(postgresDSN)
+	if err != nil {
+		return "", "", "", "", errors.New("invalid FSPLIT_POSTGRES_DSN: failed to parse PostgreSQL connection string")
+	}
+	if dsnHasPassword && (hasPostgresPassword || hasPostgresPasswordFile) {
+		return "", "", "", "", errors.New("invalid database configuration: FSPLIT_POSTGRES_DSN already contains a password and cannot be combined with FSPLIT_POSTGRES_PASSWORD or FSPLIT_POSTGRES_PASSWORD_FILE")
+	}
+
+	// Validate DSN syntax fail-fast without echoing the raw DSN or pgx parse error.
+	if _, err := pgxpool.ParseConfig(postgresDSN); err != nil {
+		return "", "", "", "", errors.New("invalid FSPLIT_POSTGRES_DSN: failed to parse PostgreSQL connection string")
+	}
+
+	resolvedPassword := postgresPassword
+	if hasPostgresPasswordFile {
+		filePassword, err := readPasswordFile(postgresPasswordFile)
+		if err != nil {
+			return "", "", "", "", err
+		}
+		resolvedPassword = filePassword
+	}
+
+	return DBBackendPostgres, "", postgresDSN, resolvedPassword, nil
+}
+
+func readPasswordFile(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		// Unwrap os.PathError so the file path is never included in error messages or logs.
+		var pathErr *os.PathError
+		if errors.As(err, &pathErr) && pathErr.Err != nil {
+			return "", fmt.Errorf("failed to read FSPLIT_POSTGRES_PASSWORD_FILE: %w", pathErr.Err)
+		}
+		return "", errors.New("failed to read FSPLIT_POSTGRES_PASSWORD_FILE")
+	}
+
+	password := trimTrailingNewlines(string(data))
+	if password == "" {
+		return "", errors.New("invalid FSPLIT_POSTGRES_PASSWORD_FILE: file is empty")
+	}
+	return password, nil
+}
+
+func trimTrailingNewlines(s string) string {
+	for {
+		if strings.HasSuffix(s, "\r\n") {
+			s = strings.TrimSuffix(s, "\r\n")
+		} else if strings.HasSuffix(s, "\n") {
+			s = strings.TrimSuffix(s, "\n")
+		} else {
+			break
+		}
+	}
+	return s
+}
+
+func postgresDSNContainsPassword(dsn string) (bool, error) {
+	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+		u, err := url.Parse(dsn)
+		if err != nil {
+			return false, errors.New("invalid postgres uri")
+		}
+		if u.User != nil {
+			if _, hasPassword := u.User.Password(); hasPassword {
+				return true, nil
+			}
+		}
+		if u.RawQuery != "" {
+			q, err := url.ParseQuery(u.RawQuery)
+			if err != nil {
+				return false, errors.New("invalid postgres uri query")
+			}
+			if q.Has("password") {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+
+	return libpqDSNContainsPassword(dsn)
+}
+
+func libpqDSNContainsPassword(dsn string) (bool, error) {
+	isSpace := func(b byte) bool {
+		return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f' || b == '\v'
+	}
+
+	foundPassword := false
+	i := 0
+	n := len(dsn)
+
+	for i < n {
+		for i < n && isSpace(dsn[i]) {
+			i++
+		}
+		if i >= n {
+			break
+		}
+
+		keyStart := i
+		for i < n && !isSpace(dsn[i]) && dsn[i] != '=' {
+			i++
+		}
+		key := dsn[keyStart:i]
+		if key == "" {
+			return false, errors.New("empty keyword")
+		}
+
+		for i < n && isSpace(dsn[i]) {
+			i++
+		}
+		if i >= n || dsn[i] != '=' {
+			return false, errors.New("expected '=' after keyword")
+		}
+		i++ // consume '='
+
+		for i < n && isSpace(dsn[i]) {
+			i++
+		}
+
+		if i < n && dsn[i] == '\'' {
+			i++ // consume opening single quote
+			closed := false
+			for i < n {
+				if dsn[i] == '\\' {
+					i += 2
+					if i > n {
+						return false, errors.New("dangling escape in quoted value")
+					}
+					continue
+				}
+				if dsn[i] == '\'' {
+					i++ // consume closing single quote
+					closed = true
+					break
+				}
+				i++
+			}
+			if !closed {
+				return false, errors.New("unterminated quoted value")
+			}
+		} else {
+			for i < n && !isSpace(dsn[i]) {
+				if dsn[i] == '\\' {
+					i += 2
+					if i > n {
+						return false, errors.New("dangling escape in value")
+					}
+					continue
+				}
+				i++
+			}
+		}
+
+		if key == "password" {
+			foundPassword = true
+		}
+	}
+
+	return foundPassword, nil
 }
 
 func lookupTrimmed(lookup func(string) (string, bool), key string) string {

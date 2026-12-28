@@ -1,0 +1,533 @@
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+type fakeClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func newFakeClock(start time.Time) *fakeClock {
+	return &fakeClock{now: start.UTC()}
+}
+
+func (c *fakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *fakeClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+}
+
+func testTokenHash(token string) []byte {
+	sum := sha256.Sum256([]byte(token))
+	return sum[:]
+}
+
+type storeTestEnv struct {
+	store             Store
+	queryLastActivity func(t *testing.T, groupID string) int64
+	countEvents       func(t *testing.T, groupID string) int
+}
+
+type storeFactory func(t *testing.T, ttl time.Duration, clk *fakeClock) storeTestEnv
+
+func runStoreContractTests(t *testing.T, open storeFactory) {
+	t.Run("Ping", func(t *testing.T) {
+		ctx := context.Background()
+		clk := newFakeClock(time.Unix(1_700_000_000, 0))
+		env := open(t, time.Hour, clk)
+
+		if err := env.store.Ping(ctx); err != nil {
+			t.Fatalf("Ping() error = %v", err)
+		}
+	})
+
+	t.Run("CreateGroupIdempotencyConflictAndExpiredRecreate", func(t *testing.T) {
+		ctx := context.Background()
+		start := time.Unix(1_700_000_000, 0)
+		clk := newFakeClock(start)
+		env := open(t, 60*time.Second, clk)
+		st := env.store
+
+		tokenA := testTokenHash("token-a")
+		tokenB := testTokenHash("token-b")
+
+		ev1 := NewEvent{EventID: "ev-1", ProtocolVersion: 1, IV: "iv-1", Payload: "payload-1"}
+		ev2 := NewEvent{EventID: "ev-2", ProtocolVersion: 1, IV: "iv-2", Payload: "payload-2"}
+		ev3 := NewEvent{EventID: "ev-3", ProtocolVersion: 1, IV: "iv-3", Payload: "payload-3"}
+
+		res, err := st.CreateGroup(ctx, "grp-1", tokenA, []NewEvent{ev1})
+		if err != nil {
+			t.Fatalf("CreateGroup() error = %v", err)
+		}
+		if !res.Created || res.LastSeq != 1 || len(res.Accepted) != 1 || res.Accepted[0].Seq != 1 {
+			t.Fatalf("CreateGroup() = %+v, want Created=true LastSeq=1", res)
+		}
+
+		// Pure duplicate idempotent retry must not bump last_activity_at.
+		clk.Advance(10 * time.Second)
+		dupRetry, err := st.CreateGroup(ctx, "grp-1", tokenA, []NewEvent{ev1})
+		if err != nil {
+			t.Fatalf("CreateGroup(dup retry) error = %v", err)
+		}
+		if dupRetry.Created || dupRetry.LastSeq != 1 || len(dupRetry.Accepted) != 1 || dupRetry.Accepted[0].Seq != 1 {
+			t.Fatalf("CreateGroup(dup retry) = %+v, want Created=false LastSeq=1", dupRetry)
+		}
+		if got := env.queryLastActivity(t, "grp-1"); got != start.Unix() {
+			t.Fatalf("last_activity_at after pure duplicate CreateGroup = %d, want %d", got, start.Unix())
+		}
+
+		// Idempotent retry with the same token and initial event plus a second event.
+		clk.Advance(5 * time.Second)
+		wantRetryActivity := clk.Now().Unix()
+		retryRes, err := st.CreateGroup(ctx, "grp-1", tokenA, []NewEvent{ev1, ev2})
+		if err != nil {
+			t.Fatalf("CreateGroup(retry) error = %v", err)
+		}
+		if retryRes.Created {
+			t.Fatalf("retry Created = true, want false")
+		}
+		if retryRes.LastSeq != 2 {
+			t.Fatalf("retry LastSeq = %d, want 2", retryRes.LastSeq)
+		}
+		if len(retryRes.Accepted) != 2 || retryRes.Accepted[0].Seq != 1 || retryRes.Accepted[1].Seq != 2 {
+			t.Fatalf("retry Accepted = %+v, want seq 1 and 2", retryRes.Accepted)
+		}
+		if got := env.queryLastActivity(t, "grp-1"); got != wantRetryActivity {
+			t.Fatalf("last_activity_at after retry with new event = %d, want %d", got, wantRetryActivity)
+		}
+
+		// Conflict with wrong token.
+		if _, err := st.CreateGroup(ctx, "grp-1", tokenB, []NewEvent{ev1}); !errors.Is(err, ErrGroupConflict) {
+			t.Fatalf("CreateGroup(wrong token) err = %v, want ErrGroupConflict", err)
+		}
+
+		// Conflict with wrong initial event ID.
+		if _, err := st.CreateGroup(ctx, "grp-1", tokenA, []NewEvent{ev2}); !errors.Is(err, ErrGroupConflict) {
+			t.Fatalf("CreateGroup(wrong initial event) err = %v, want ErrGroupConflict", err)
+		}
+
+		// Once expired, creating the same group ID again purges the stale group and succeeds cleanly.
+		clk.Advance(61 * time.Second)
+		recreated, err := st.CreateGroup(ctx, "grp-1", tokenB, []NewEvent{ev3})
+		if err != nil {
+			t.Fatalf("CreateGroup(recreate expired) error = %v", err)
+		}
+		if !recreated.Created || recreated.LastSeq != 1 || len(recreated.Accepted) != 1 || recreated.Accepted[0].EventID != ev3.EventID {
+			t.Fatalf("CreateGroup(recreate expired) = %+v, want Created=true LastSeq=1 with ev3", recreated)
+		}
+		if got := env.countEvents(t, "grp-1"); got != 1 {
+			t.Fatalf("event count after recreating expired group = %d, want 1", got)
+		}
+	})
+
+	t.Run("ListEventsPaginationAndAuth", func(t *testing.T) {
+		ctx := context.Background()
+		clk := newFakeClock(time.Unix(1_700_000_000, 0))
+		env := open(t, 24*time.Hour, clk)
+		st := env.store
+
+		token := testTokenHash("secret-token")
+		wrongToken := testTokenHash("wrong-token")
+
+		initial := []NewEvent{
+			{EventID: "e1", ProtocolVersion: 1, IV: "iv1", Payload: "p1"},
+			{EventID: "e2", ProtocolVersion: 1, IV: "iv2", Payload: "p2"},
+			{EventID: "e3", ProtocolVersion: 1, IV: "iv3", Payload: "p3"},
+		}
+		if _, err := st.CreateGroup(ctx, "grp-page", token, initial); err != nil {
+			t.Fatalf("CreateGroup() error = %v", err)
+		}
+
+		// Anti-enumeration: unknown group and wrong token both return ErrGroupNotFound.
+		if _, err := st.ListEvents(ctx, "missing", token, 0, 10); !errors.Is(err, ErrGroupNotFound) {
+			t.Fatalf("ListEvents(missing) err = %v, want ErrGroupNotFound", err)
+		}
+		if _, err := st.ListEvents(ctx, "grp-page", wrongToken, 0, 10); !errors.Is(err, ErrGroupNotFound) {
+			t.Fatalf("ListEvents(wrong token) err = %v, want ErrGroupNotFound", err)
+		}
+
+		// First page of size 2.
+		p1, err := st.ListEvents(ctx, "grp-page", token, 0, 2)
+		if err != nil {
+			t.Fatalf("ListEvents(page 1) error = %v", err)
+		}
+		if len(p1.Events) != 2 || !p1.HasMore || p1.LastSeq != 3 {
+			t.Fatalf("page 1 = %+v, want 2 events, HasMore=true, LastSeq=3", p1)
+		}
+		if p1.Events[0] != (Event{Seq: 1, EventID: "e1", ProtocolVersion: 1, IV: "iv1", Payload: "p1"}) ||
+			p1.Events[1] != (Event{Seq: 2, EventID: "e2", ProtocolVersion: 1, IV: "iv2", Payload: "p2"}) {
+			t.Fatalf("page 1 events = %+v, want e1 and e2 with full fields", p1.Events)
+		}
+
+		// Second page starting after seq 2.
+		p2, err := st.ListEvents(ctx, "grp-page", token, 2, 2)
+		if err != nil {
+			t.Fatalf("ListEvents(page 2) error = %v", err)
+		}
+		if len(p2.Events) != 1 || p2.HasMore || p2.LastSeq != 3 || p2.Events[0].Seq != 3 {
+			t.Fatalf("page 2 = %+v, want 1 event (seq=3), HasMore=false, LastSeq=3", p2)
+		}
+
+		// Empty page after lastSeq returns a non-nil empty slice.
+		p3, err := st.ListEvents(ctx, "grp-page", token, 3, 2)
+		if err != nil {
+			t.Fatalf("ListEvents(page 3) error = %v", err)
+		}
+		if p3.Events == nil || len(p3.Events) != 0 || p3.HasMore || p3.LastSeq != 3 {
+			t.Fatalf("page 3 = %+v, want empty non-nil slice, HasMore=false, LastSeq=3", p3)
+		}
+	})
+
+	t.Run("AppendEventsIdempotencyActivityAndZombieProtection", func(t *testing.T) {
+		ctx := context.Background()
+		start := time.Unix(1_700_000_000, 0)
+		clk := newFakeClock(start)
+		env := open(t, 100*time.Second, clk)
+		st := env.store
+
+		token := testTokenHash("token")
+		wrongToken := testTokenHash("wrong-token")
+
+		// Zombie-group protection: appending to a non-existent group must fail with ErrGroupNotFound.
+		_, err := st.AppendEvents(ctx, "ghost", token, []NewEvent{
+			{EventID: "e1", ProtocolVersion: 1, IV: "iv1", Payload: "p1"},
+		})
+		if !errors.Is(err, ErrGroupNotFound) {
+			t.Fatalf("AppendEvents(missing) err = %v, want ErrGroupNotFound", err)
+		}
+
+		if _, err := st.CreateGroup(ctx, "grp-1", token, []NewEvent{
+			{EventID: "e1", ProtocolVersion: 1, IV: "iv1", Payload: "p1"},
+		}); err != nil {
+			t.Fatalf("CreateGroup() error = %v", err)
+		}
+
+		// Anti-enumeration: wrong token on AppendEvents must fail with ErrGroupNotFound.
+		if _, err := st.AppendEvents(ctx, "grp-1", wrongToken, []NewEvent{
+			{EventID: "e2", ProtocolVersion: 1, IV: "iv2", Payload: "p2"},
+		}); !errors.Is(err, ErrGroupNotFound) {
+			t.Fatalf("AppendEvents(wrong token) err = %v, want ErrGroupNotFound", err)
+		}
+
+		// Read access must NOT bump last_activity_at.
+		clk.Advance(50 * time.Second)
+		if _, err := st.ListEvents(ctx, "grp-1", token, 0, 10); err != nil {
+			t.Fatalf("ListEvents() error = %v", err)
+		}
+		if got := env.queryLastActivity(t, "grp-1"); got != start.Unix() {
+			t.Fatalf("last_activity_at after ListEvents = %d, want %d", got, start.Unix())
+		}
+
+		// Pure duplicate retry must NOT bump last_activity_at.
+		dupRes, err := st.AppendEvents(ctx, "grp-1", token, []NewEvent{
+			{EventID: "e1", ProtocolVersion: 1, IV: "iv1", Payload: "p1"},
+		})
+		if err != nil {
+			t.Fatalf("AppendEvents(duplicate) error = %v", err)
+		}
+		if dupRes.LastSeq != 1 || len(dupRes.Accepted) != 1 || dupRes.Accepted[0].Seq != 1 {
+			t.Fatalf("AppendEvents(duplicate) = %+v, want seq=1", dupRes)
+		}
+		if got := env.queryLastActivity(t, "grp-1"); got != start.Unix() {
+			t.Fatalf("last_activity_at after duplicate AppendEvents = %d, want %d", got, start.Unix())
+		}
+
+		// Appending a new event (including an in-batch duplicate) bumps last_activity_at.
+		clk.Advance(10 * time.Second)
+		wantActivity := clk.Now().Unix()
+		appRes, err := st.AppendEvents(ctx, "grp-1", token, []NewEvent{
+			{EventID: "e1", ProtocolVersion: 1, IV: "iv1", Payload: "p1"},
+			{EventID: "e2", ProtocolVersion: 1, IV: "iv2", Payload: "p2"},
+			{EventID: "e2", ProtocolVersion: 1, IV: "iv2", Payload: "p2"},
+		})
+		if err != nil {
+			t.Fatalf("AppendEvents(new) error = %v", err)
+		}
+		if appRes.LastSeq != 2 || len(appRes.Accepted) != 3 {
+			t.Fatalf("AppendEvents(new) = %+v, want LastSeq=2 and 3 accepted items", appRes)
+		}
+		if appRes.Accepted[0].Seq != 1 || appRes.Accepted[1].Seq != 2 || appRes.Accepted[2].Seq != 2 {
+			t.Fatalf("AppendEvents(new) accepted seqs = %+v, want [1, 2, 2]", appRes.Accepted)
+		}
+		if got := env.queryLastActivity(t, "grp-1"); got != wantActivity {
+			t.Fatalf("last_activity_at after new event = %d, want %d", got, wantActivity)
+		}
+		if got := env.countEvents(t, "grp-1"); got != 2 {
+			t.Fatalf("persisted event count = %d, want 2", got)
+		}
+	})
+
+	t.Run("TTLExpirationOnAccessAndCascadeCleanup", func(t *testing.T) {
+		ctx := context.Background()
+		start := time.Unix(1_700_000_000, 0)
+		clk := newFakeClock(start)
+		env := open(t, 60*time.Second, clk)
+		st := env.store
+
+		token := testTokenHash("token")
+
+		if _, err := st.CreateGroup(ctx, "grp-expiring", token, []NewEvent{
+			{EventID: "e1", ProtocolVersion: 1, IV: "iv1", Payload: "p1"},
+			{EventID: "e2", ProtocolVersion: 1, IV: "iv2", Payload: "p2"},
+		}); err != nil {
+			t.Fatalf("CreateGroup(expiring) error = %v", err)
+		}
+
+		// Advance 30s and create a fresher group.
+		clk.Advance(30 * time.Second)
+		if _, err := st.CreateGroup(ctx, "grp-fresh", token, []NewEvent{
+			{EventID: "f1", ProtocolVersion: 1, IV: "iv1", Payload: "p1"},
+		}); err != nil {
+			t.Fatalf("CreateGroup(fresh) error = %v", err)
+		}
+
+		// At exactly +60s (now - last_activity == ttl), grp-expiring is still valid (not strictly > ttl).
+		clk.Advance(30 * time.Second)
+		if _, err := st.ListEvents(ctx, "grp-expiring", token, 0, 10); err != nil {
+			t.Fatalf("ListEvents at exact TTL boundary error = %v, want nil", err)
+		}
+		if deleted, err := st.DeleteExpiredGroups(ctx); err != nil || deleted != 0 {
+			t.Fatalf("DeleteExpiredGroups at boundary = (%d, %v), want (0, nil)", deleted, err)
+		}
+
+		// At +61s, grp-expiring is expired on access (both read and write) even before cleanup runs.
+		clk.Advance(1 * time.Second)
+		if _, err := st.ListEvents(ctx, "grp-expiring", token, 0, 10); !errors.Is(err, ErrGroupNotFound) {
+			t.Fatalf("ListEvents(expired) err = %v, want ErrGroupNotFound", err)
+		}
+		if _, err := st.AppendEvents(ctx, "grp-expiring", token, []NewEvent{
+			{EventID: "e3", ProtocolVersion: 1, IV: "iv3", Payload: "p3"},
+		}); !errors.Is(err, ErrGroupNotFound) {
+			t.Fatalf("AppendEvents(expired) err = %v, want ErrGroupNotFound", err)
+		}
+
+		// Cleanup deletes grp-expiring and cascades to its events, leaving grp-fresh intact.
+		deleted, err := st.DeleteExpiredGroups(ctx)
+		if err != nil {
+			t.Fatalf("DeleteExpiredGroups() error = %v", err)
+		}
+		if deleted != 1 {
+			t.Fatalf("DeleteExpiredGroups() = %d, want 1", deleted)
+		}
+
+		if orphanedEvents := env.countEvents(t, "grp-expiring"); orphanedEvents != 0 {
+			t.Fatalf("orphaned events after cascade delete = %d, want 0", orphanedEvents)
+		}
+
+		fresh, err := st.ListEvents(ctx, "grp-fresh", token, 0, 10)
+		if err != nil || len(fresh.Events) != 1 {
+			t.Fatalf("ListEvents(grp-fresh) = (%+v, %v), want 1 event", fresh, err)
+		}
+	})
+
+	t.Run("TTLDisabledWhenZero", func(t *testing.T) {
+		ctx := context.Background()
+		clk := newFakeClock(time.Unix(1_700_000_000, 0))
+		env := open(t, 0, clk)
+		st := env.store
+
+		token := testTokenHash("token")
+		if _, err := st.CreateGroup(ctx, "grp-forever", token, []NewEvent{
+			{EventID: "e1", ProtocolVersion: 1, IV: "iv1", Payload: "p1"},
+		}); err != nil {
+			t.Fatalf("CreateGroup() error = %v", err)
+		}
+
+		clk.Advance(10 * 365 * 24 * time.Hour)
+
+		deleted, err := st.DeleteExpiredGroups(ctx)
+		if err != nil || deleted != 0 {
+			t.Fatalf("DeleteExpiredGroups(ttl=0) = (%d, %v), want (0, nil)", deleted, err)
+		}
+		res, err := st.ListEvents(ctx, "grp-forever", token, 0, 10)
+		if err != nil || len(res.Events) != 1 {
+			t.Fatalf("ListEvents(ttl=0) = (%+v, %v), want 1 event", res, err)
+		}
+	})
+
+	t.Run("ConcurrentReadsAndWrites", func(t *testing.T) {
+		ctx := context.Background()
+		clk := newFakeClock(time.Unix(1_700_000_000, 0))
+		env := open(t, time.Hour, clk)
+		st := env.store
+
+		token := testTokenHash("token")
+		if _, err := st.CreateGroup(ctx, "grp-concurrent", token, []NewEvent{
+			{EventID: "init", ProtocolVersion: 1, IV: "iv0", Payload: "p0"},
+		}); err != nil {
+			t.Fatalf("CreateGroup() error = %v", err)
+		}
+
+		const writers = 8
+		const eventsPerWriter = 5
+
+		var wg sync.WaitGroup
+		errCh := make(chan error, writers*2)
+
+		for w := range writers {
+			wg.Add(2)
+
+			go func(writerID int) {
+				defer wg.Done()
+				for i := range eventsPerWriter {
+					_, err := st.AppendEvents(ctx, "grp-concurrent", token, []NewEvent{
+						{
+							EventID:         fmt.Sprintf("w%d-e%d", writerID, i),
+							ProtocolVersion: 1,
+							IV:              "iv",
+							Payload:         "payload",
+						},
+					})
+					if err != nil {
+						errCh <- fmt.Errorf("writer %d iter %d: %w", writerID, i, err)
+						return
+					}
+				}
+			}(w)
+
+			go func(readerID int) {
+				defer wg.Done()
+				for range eventsPerWriter {
+					if _, err := st.ListEvents(ctx, "grp-concurrent", token, 0, 50); err != nil {
+						errCh <- fmt.Errorf("reader %d: %w", readerID, err)
+						return
+					}
+				}
+			}(w)
+		}
+
+		wg.Wait()
+		close(errCh)
+
+		for err := range errCh {
+			t.Fatalf("concurrent access failed: %v", err)
+		}
+
+		res, err := st.ListEvents(ctx, "grp-concurrent", token, 0, 100)
+		if err != nil {
+			t.Fatalf("final ListEvents() error = %v", err)
+		}
+		wantTotal := 1 + writers*eventsPerWriter
+		if len(res.Events) != wantTotal || res.LastSeq != int64(wantTotal) {
+			t.Fatalf("got %d events (LastSeq=%d), want %d", len(res.Events), res.LastSeq, wantTotal)
+		}
+		for i, ev := range res.Events {
+			if ev.Seq != int64(i+1) {
+				t.Fatalf("event[%d].Seq = %d, want %d", i, ev.Seq, i+1)
+			}
+		}
+	})
+
+	t.Run("ConcurrentCreateGroupRace", func(t *testing.T) {
+		ctx := context.Background()
+		clk := newFakeClock(time.Unix(1_700_000_000, 0))
+		env := open(t, time.Hour, clk)
+		st := env.store
+
+		const workers = 8
+
+		// Case 1: identical retries race -> exactly 1 Created=true, workers-1 Created=false.
+		token := testTokenHash("race-token")
+		initEvent := NewEvent{EventID: "race-init", ProtocolVersion: 1, IV: "iv-race", Payload: "p-race"}
+
+		startCh := make(chan struct{})
+		var (
+			wg           sync.WaitGroup
+			createdCount atomic.Int32
+			retryCount   atomic.Int32
+		)
+		errCh := make(chan error, workers)
+
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-startCh
+				res, err := st.CreateGroup(ctx, "grp-race-idempotent", token, []NewEvent{initEvent})
+				if err != nil {
+					errCh <- err
+					return
+				}
+				if res.LastSeq != 1 || len(res.Accepted) != 1 || res.Accepted[0].Seq != 1 {
+					errCh <- fmt.Errorf("unexpected create result: %+v", res)
+					return
+				}
+				if res.Created {
+					createdCount.Add(1)
+				} else {
+					retryCount.Add(1)
+				}
+			}()
+		}
+
+		close(startCh)
+		wg.Wait()
+		close(errCh)
+
+		for err := range errCh {
+			t.Fatalf("concurrent idempotent CreateGroup failed: %v", err)
+		}
+		if createdCount.Load() != 1 || retryCount.Load() != workers-1 {
+			t.Fatalf("created=%d retry=%d, want created=1 retry=%d", createdCount.Load(), retryCount.Load(), workers-1)
+		}
+
+		// Case 2: conflicting tokens race -> exactly 1 Created=true, workers-1 ErrGroupConflict.
+		startConflictCh := make(chan struct{})
+		var (
+			conflictCreated atomic.Int32
+			conflictErrs    atomic.Int32
+		)
+		conflictErrCh := make(chan error, workers)
+
+		for i := range workers {
+			wg.Add(1)
+			go func(workerID int) {
+				defer wg.Done()
+				<-startConflictCh
+				workerToken := testTokenHash(fmt.Sprintf("conflict-token-%d", workerID))
+				res, err := st.CreateGroup(ctx, "grp-race-conflict", workerToken, []NewEvent{
+					{EventID: fmt.Sprintf("init-%d", workerID), ProtocolVersion: 1, IV: "iv", Payload: "p"},
+				})
+				if errors.Is(err, ErrGroupConflict) {
+					conflictErrs.Add(1)
+					return
+				}
+				if err != nil {
+					conflictErrCh <- err
+					return
+				}
+				if !res.Created {
+					conflictErrCh <- fmt.Errorf("expected Created=true for winning worker, got %+v", res)
+					return
+				}
+				conflictCreated.Add(1)
+			}(i)
+		}
+
+		close(startConflictCh)
+		wg.Wait()
+		close(conflictErrCh)
+
+		for err := range conflictErrCh {
+			t.Fatalf("concurrent conflicting CreateGroup failed: %v", err)
+		}
+		if conflictCreated.Load() != 1 || conflictErrs.Load() != workers-1 {
+			t.Fatalf("created=%d conflicts=%d, want created=1 conflicts=%d", conflictCreated.Load(), conflictErrs.Load(), workers-1)
+		}
+	})
+}

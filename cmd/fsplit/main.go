@@ -26,6 +26,24 @@ func newLogHandler(format config.LogFormat, level slog.Level) slog.Handler {
 	return slog.NewTextHandler(os.Stdout, opts)
 }
 
+func openStore(ctx context.Context, cfg config.Config) (store.Store, error) {
+	switch cfg.DBBackend {
+	case config.DBBackendSQLite:
+		return store.OpenSQLite(ctx, store.SQLiteOptions{
+			Path: cfg.SQLitePath,
+			TTL:  cfg.GroupTTL,
+		})
+	case config.DBBackendPostgres:
+		return store.OpenPostgres(ctx, store.PostgresOptions{
+			DSN:      cfg.PostgresDSN,
+			Password: cfg.PostgresPassword,
+			TTL:      cfg.GroupTTL,
+		})
+	default:
+		return nil, errors.New("unsupported database backend")
+	}
+}
+
 func main() {
 	bootstrapLogger := slog.New(newLogHandler(config.ResolveLogFormatFromEnv(), config.DefaultLogLevel))
 
@@ -48,12 +66,20 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	st, err := store.OpenSQLite(ctx, store.SQLiteOptions{
-		Path: cfg.DBPath,
-		TTL:  cfg.GroupTTL,
-	})
+	st, err := openStore(ctx, cfg)
 	if err != nil {
-		logger.Error("failed to initialize sqlite store", "path", cfg.DBPath, "error", err)
+		if cfg.DBBackend == config.DBBackendSQLite {
+			logger.Error("failed to initialize store",
+				"dbBackend", string(cfg.DBBackend),
+				"sqlitePath", cfg.SQLitePath,
+				"error", err,
+			)
+		} else {
+			logger.Error("failed to initialize store",
+				"dbBackend", string(cfg.DBBackend),
+				"error", err,
+			)
+		}
 		os.Exit(1)
 	}
 
@@ -87,15 +113,22 @@ func main() {
 
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("starting fsplit server",
+		startAttrs := []any{
 			"addr", cfg.ListenAddr,
-			"dbPath", cfg.DBPath,
+			"dbBackend", string(cfg.DBBackend),
+		}
+		if cfg.DBBackend == config.DBBackendSQLite {
+			startAttrs = append(startAttrs, "sqlitePath", cfg.SQLitePath)
+		}
+		startAttrs = append(startAttrs,
 			"groupTTLDays", cfg.GroupTTLDays,
 			"logLevel", cfg.LogLevel.String(),
 			"logFormat", string(cfg.LogFormat),
 			"announcementConfigured", cfg.Announcement != "",
 			"popularCurrencies", cfg.PopularCurrencies,
 		)
+		logger.Info("starting fsplit server", startAttrs...)
+
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
@@ -122,7 +155,7 @@ func main() {
 	cancelWorker()
 	<-cleanupDone
 	if err := st.Close(); err != nil {
-		logger.Error("failed to close sqlite store", "error", err)
+		logger.Error("failed to close store", "dbBackend", string(cfg.DBBackend), "error", err)
 		exitCode = 1
 	}
 
