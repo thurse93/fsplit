@@ -128,13 +128,13 @@ export function HomeScreen({ banner, popularCurrencyCodes, legal, onOpenGroup }:
   const legalFooter = hasLegalLinks ? (
     <nav
       aria-label={t('legal.footerAriaLabel')}
-      class="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 border-t border-zinc-200/80 pt-3 text-xs text-zinc-500 dark:border-zinc-800 dark:text-zinc-400"
+      class="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 border-t border-zinc-200/80 pt-2 text-xs leading-tight text-zinc-500 dark:border-zinc-800 dark:text-zinc-400"
     >
       {legal.privacyUrl ? (
         <a
           href={legal.privacyUrl}
           referrerPolicy="no-referrer"
-          class="inline-flex min-h-9 items-center rounded-lg px-2 py-1 transition-colors hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:hover:text-zinc-100"
+          class="inline-flex min-h-3 items-center rounded px-1 py-0.5 transition-colors hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:hover:text-zinc-100"
         >
           {t('legal.privacy')}
         </a>
@@ -143,7 +143,7 @@ export function HomeScreen({ banner, popularCurrencyCodes, legal, onOpenGroup }:
         <a
           href={legal.imprintUrl}
           referrerPolicy="no-referrer"
-          class="inline-flex min-h-9 items-center rounded-lg px-2 py-1 transition-colors hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:hover:text-zinc-100"
+          class="inline-flex min-h-3 items-center rounded px-1 py-0.5 transition-colors hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:hover:text-zinc-100"
         >
           {t('legal.imprint')}
         </a>

@@ -1,5 +1,5 @@
-* **Aktuelle Phase:** Phase 5 – Betrieb & Release v1 (Nachtrag vor Release: Betreiber-Links, „Über fsplit“ & In-App-Lizenzen)
-* **Aktive Notebook-Quellen:** `snapshots/meta.md`, `snapshots/spec_ui.md`, `snapshots/web_core_api.md`, `snapshots/web_ui_shared.md`, `snapshots/web_ui_focus.md`, `snapshots/e2e.md`
+* **Aktuelle Phase:** Abschluss v1
+* **Aktive Notebook-Quellen:** 
 * **Exakter nächster Schritt:**
 
 ---

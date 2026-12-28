@@ -28,10 +28,6 @@ export function AppShell({
   fab,
   children,
 }: AppShellProps) {
-  const bottomSpacing = fab
-    ? 'pb-[calc(6rem+env(safe-area-inset-bottom,0px))]'
-    : 'pb-[calc(2rem+env(safe-area-inset-bottom,0px))]';
-
   return (
     <div class="mx-auto flex min-h-dvh w-full max-w-lg flex-col bg-white sm:border-x sm:border-zinc-200 dark:bg-zinc-900 dark:sm:border-zinc-800">
       {banner ? <div class="pt-safe">{banner}</div> : null}
@@ -55,16 +51,28 @@ export function AppShell({
         </div>
       </header>
 
-      <main class={`flex-1 px-4 pt-4 ${footer ? 'pb-6' : bottomSpacing}`}>{children}</main>
+      <div
+        class={`flex flex-1 flex-col ${
+          footer
+            ? fab
+              ? 'pb-3'
+              : 'pb-4'
+            : fab
+              ? 'pb-[calc(1rem+env(safe-area-inset-bottom,0px))]'
+              : 'pb-[calc(2rem+env(safe-area-inset-bottom,0px))]'
+        }`}
+      >
+        <main class={`flex-1 px-4 pt-4 ${fab ? 'pb-4' : ''}`}>{children}</main>
 
-      {footer ? <footer class={`px-4 pt-2 ${bottomSpacing}`}>{footer}</footer> : null}
-
-      {fab ? (
-        <div class="pointer-events-none fixed inset-x-0 bottom-0 z-30">
-          <div class="mx-auto flex max-w-lg justify-end px-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]">
+        {fab ? (
+          <div class="pointer-events-none sticky bottom-[calc(1rem+env(safe-area-inset-bottom,0px))] z-30 flex shrink-0 justify-end px-4">
             <div class="pointer-events-auto">{fab}</div>
           </div>
-        </div>
+        ) : null}
+      </div>
+
+      {footer ? (
+        <footer class="px-4 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))]">{footer}</footer>
       ) : null}
     </div>
   );

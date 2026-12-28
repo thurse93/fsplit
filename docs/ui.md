@@ -45,7 +45,7 @@ Dieses Dokument spezifiziert die Benutzeroberfläche, Screen-Architektur, Intera
         * `X ausstehend` bei ungesendeten Offline-Änderungen einer `active`-Gruppe
         * `Abgelaufen · Nur Lesen` bei `expired`
     * **Kein Löschen auf der Startseite:** Kein Swipe-to-Delete und kein Lösch-Icon in der Liste, um versehentlichen Schlüsselverlust zu verhindern. Das Entfernen aus der lokalen Liste liegt geschützt in den Gruppen-Einstellungen.
-* **Primäraktion:** Prominenter **`+ Neue Gruppe`**-Button unten auf der `end`-Seite.
+* **Primäraktion:** Prominenter **`+ Neue Gruppe`**-Button (dynamisch sticky) unten auf der `end`-Seite.
 * **Dezente Sekundäraktion unter der Liste:** Schlichter Ghost-Button **„Gruppe per Link öffnen“** (ohne Rahmen, mind. `44 px` Höhe) direkt unter dem letzten Listeneintrag – plattformneutral auf allen Geräten.
 * **Empty State (keine lokalen Gruppen):** Kurzer Erklärtext (*„Ausgaben teilen ohne Account – der Gruppenlink ist dein Schlüssel.“*), primärer Button **„Neue Gruppe erstellen“**, sekundärer Outline-Button **„Gruppe per Link öffnen“** und tertiärer Text-Button **„Gruppen von anderem Gerät importieren“**.
 * **Optionaler Betreiber-Footer (Datenschutz & Impressum):** Wird ausschließlich gerendert, wenn `GET /api/v1/meta` mindestens eine gültige `http:`/`https:`-URL für `legal.privacyUrl` oder `legal.imprintUrl` liefert (private Instanzen ohne Konfiguration bleiben unverändert ohne Footer).
