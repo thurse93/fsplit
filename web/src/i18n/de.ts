@@ -235,6 +235,20 @@ export const de: Messages = {
     '1 Gruppe importiert, {{skipped}} bereits vorhanden.',
   'settings.importSuccessImportedAndSkippedMany':
     '{{imported}} Gruppen importiert, {{skipped}} bereits vorhanden.',
+  'settings.aboutSection': 'Über fsplit',
+  'settings.aboutVersionLabel': 'Version {{version}}',
+  'settings.aboutLicenseBadge': 'MIT',
+  'settings.aboutSourceCode': 'Quellcode',
+  'settings.aboutLicensesButton': 'Open-Source-Lizenzen',
+  'settings.licensesTitle': 'Open-Source-Lizenzen',
+  'settings.licensesLoading': 'Lizenzhinweise werden geladen…',
+  'settings.licensesDevUnavailable':
+    'Lizenzhinweise von Drittanbietern werden erst im Produktions-Build erzeugt und stehen im Entwicklungsserver nicht zur Verfügung.',
+  'settings.licensesLoadError': 'Lizenzhinweise konnten nicht geladen werden.',
+
+  'legal.footerAriaLabel': 'Rechtliche Hinweise',
+  'legal.privacy': 'Datenschutz',
+  'legal.imprint': 'Impressum',
 
   'linkStatus.loadingTitle': 'Gruppe wird geöffnet…',
   'linkStatus.loadingBody': 'Verschlüsselte Gruppendaten werden vom Server abgerufen.',

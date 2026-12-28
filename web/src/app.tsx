@@ -152,7 +152,7 @@ function BootErrorScreen() {
 
 function RoutedApp() {
   const { route, goHome, goToGroup } = useHashRoute();
-  const { announcement, popularCurrencies, dismissAnnouncement } = useInstanceMeta();
+  const { announcement, popularCurrencies, legal, dismissAnnouncement } = useInstanceMeta();
 
   const announcementBanner = announcement ? (
     <AnnouncementBanner announcement={announcement} onDismiss={dismissAnnouncement} />
@@ -164,6 +164,7 @@ function RoutedApp() {
         <HomeScreen
           banner={announcementBanner}
           popularCurrencyCodes={popularCurrencies}
+          legal={legal}
           onOpenGroup={goToGroup}
         />
       );

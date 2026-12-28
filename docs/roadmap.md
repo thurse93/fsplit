@@ -1,6 +1,6 @@
 * **Aktuelle Phase:** Phase 5 – Betrieb & Release v1 (Nachtrag vor Release: Betreiber-Links, „Über fsplit“ & In-App-Lizenzen)
 * **Aktive Notebook-Quellen:** `snapshots/meta.md`, `snapshots/spec_ui.md`, `snapshots/web_core_api.md`, `snapshots/web_ui_shared.md`, `snapshots/web_ui_focus.md`, `snapshots/e2e.md`
-* **Exakter nächster Schritt:** Teil B umsetzen – Optionaler Betreiber-Footer (`AppShell`, `HomeScreen`), Abschnitt „Über fsplit“ & In-Sheet-Drill-In für `/THIRD_PARTY_NOTICES.txt` (`AppSettingsSheet`), i18n (`en.ts`, `de.ts`) sowie Playwright-E2E-Verifikation
+* **Exakter nächster Schritt:**
 
 ---
 
@@ -47,9 +47,9 @@
 * [x] Multi-Stage-Container-Build (`Dockerfile`, `.dockerignore`, Distroless-Runtime, `-healthcheck`-Flag, OCI-Labels für `ghcr.io`)
 * [x] Konfigurations-, Betriebs- & Reverse-Proxy-Dokumentation (`README.md`) inkl. LICENSE & Third-Party-Notices
 * [x] End-to-End-Abnahme aller Kern- und Randfälle über die E2E-Suite (Offline-Erstellung, Ablauf/Read-Only, Konflikt-Auflösung, Undo, Link-Transfer)
-* [ ] **Betreiber-Links, „Über fsplit“ & In-App-Lizenzen** *(Specs in `protocol.md`, `ui.md` & `README.md` aktualisiert)*
-  * [ ] **Teil A (Backend, Build/PWA & Client-Sync):** `FSPLIT_PRIVACY_URL` & `FSPLIT_IMPRINT_URL` (Fail-Fast-Validierung + `legal` in `GET /api/v1/meta`), `THIRD_PARTY_NOTICES.txt` in Service-Worker-Precache & `navigateFallbackDenylist`, `__APP_VERSION__` im Frontend-Build (`web/vite.config.ts` & `Dockerfile`), Client-Validierung & `InstanceMetaController`/`useInstanceMeta` inkl. Go- & Vitest-Tests
-  * [ ] **Teil B (UI, i18n & E2E):** Optionaler Betreiber-Footer (`AppShell`, `HomeScreen`), Abschnitt „Über fsplit“ & In-Sheet-Drill-In für `/THIRD_PARTY_NOTICES.txt` (`AppSettingsSheet`), i18n (`en.ts`, `de.ts`) sowie Playwright-E2E-Verifikation
+* [x] **Betreiber-Links, „Über fsplit“ & In-App-Lizenzen** *(Specs in `protocol.md`, `ui.md` & `README.md` aktualisiert)*
+  * [x] **Teil A (Backend, Build/PWA & Client-Sync):** `FSPLIT_PRIVACY_URL` & `FSPLIT_IMPRINT_URL` (Fail-Fast-Validierung + `legal` in `GET /api/v1/meta`), `THIRD_PARTY_NOTICES.txt` in Service-Worker-Precache & `navigateFallbackDenylist`, `__APP_VERSION__` im Frontend-Build (`web/vite.config.ts` & `Dockerfile`), Client-Validierung & `InstanceMetaController`/`useInstanceMeta` inkl. Go- & Vitest-Tests
+  * [x] **Teil B (UI, i18n & E2E):** Optionaler Betreiber-Footer (`AppShell`, `HomeScreen`), Abschnitt „Über fsplit“ & In-Sheet-Drill-In für `/THIRD_PARTY_NOTICES.txt` (`AppSettingsSheet`), i18n (`en.ts`, `de.ts`) sowie Playwright-E2E-Verifikation
 
 ---
 

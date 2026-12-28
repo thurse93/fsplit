@@ -7,6 +7,8 @@ export interface AppShellProps {
   readonly headerTitle: ComponentChildren;
   readonly headerSubtitle?: ComponentChildren;
   readonly headerEnd?: ComponentChildren;
+  /** Optional non-sticky footer landmark rendered below main (e.g. operator legal links). */
+  readonly footer?: ComponentChildren;
   /** Optional floating primary action anchored in the thumb zone on the logical end side. */
   readonly fab?: ComponentChildren;
   readonly children: ComponentChildren;
@@ -22,9 +24,14 @@ export function AppShell({
   headerTitle,
   headerSubtitle,
   headerEnd,
+  footer,
   fab,
   children,
 }: AppShellProps) {
+  const bottomSpacing = fab
+    ? 'pb-[calc(6rem+env(safe-area-inset-bottom,0px))]'
+    : 'pb-[calc(2rem+env(safe-area-inset-bottom,0px))]';
+
   return (
     <div class="mx-auto flex min-h-dvh w-full max-w-lg flex-col bg-white sm:border-x sm:border-zinc-200 dark:bg-zinc-900 dark:sm:border-zinc-800">
       {banner ? <div class="pt-safe">{banner}</div> : null}
@@ -48,7 +55,9 @@ export function AppShell({
         </div>
       </header>
 
-      <main class={`flex-1 px-4 pt-4 ${fab ? 'pb-24' : 'pb-8'} pb-safe`}>{children}</main>
+      <main class={`flex-1 px-4 pt-4 ${footer ? 'pb-6' : bottomSpacing}`}>{children}</main>
+
+      {footer ? <footer class={`px-4 pt-2 ${bottomSpacing}`}>{footer}</footer> : null}
 
       {fab ? (
         <div class="pointer-events-none fixed inset-x-0 bottom-0 z-30">

@@ -16,12 +16,13 @@ import { OpenGroupLinkSheet } from '../components/OpenGroupLinkSheet';
 import { useAppServices } from '../context/appContext';
 import { useI18n } from '../i18n';
 import type { GroupSummary } from '../storage/types';
-import type { CreatedLocalGroup } from '../sync/engine';
+import type { CreatedLocalGroup, InstanceLegalLinks } from '../sync/engine';
 import { resolveHomeGroupStatus } from './homeGroupStatus';
 
 export interface HomeScreenProps {
   readonly banner?: ComponentChildren;
   readonly popularCurrencyCodes?: readonly string[];
+  readonly legal: InstanceLegalLinks;
   readonly onOpenGroup: (secret: string) => void;
 }
 
@@ -29,7 +30,7 @@ export interface HomeScreenProps {
  * Overview screen ("Your groups") listing locally stored groups sorted by lastOpenedAt
  * descending, with offline-capable group creation, direct link opening, and device transfer access.
  */
-export function HomeScreen({ banner, popularCurrencyCodes, onOpenGroup }: HomeScreenProps) {
+export function HomeScreen({ banner, popularCurrencyCodes, legal, onOpenGroup }: HomeScreenProps) {
   const { storage, engine } = useAppServices();
   const { t } = useI18n();
 
@@ -122,6 +123,34 @@ export function HomeScreen({ banner, popularCurrencyCodes, onOpenGroup }: HomeSc
 
   const hasGroups = groups !== null && groups.length > 0;
 
+  const hasLegalLinks = Boolean(legal.privacyUrl || legal.imprintUrl);
+
+  const legalFooter = hasLegalLinks ? (
+    <nav
+      aria-label={t('legal.footerAriaLabel')}
+      class="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 border-t border-zinc-200/80 pt-3 text-xs text-zinc-500 dark:border-zinc-800 dark:text-zinc-400"
+    >
+      {legal.privacyUrl ? (
+        <a
+          href={legal.privacyUrl}
+          referrerPolicy="no-referrer"
+          class="inline-flex min-h-9 items-center rounded-lg px-2 py-1 transition-colors hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:hover:text-zinc-100"
+        >
+          {t('legal.privacy')}
+        </a>
+      ) : null}
+      {legal.imprintUrl ? (
+        <a
+          href={legal.imprintUrl}
+          referrerPolicy="no-referrer"
+          class="inline-flex min-h-9 items-center rounded-lg px-2 py-1 transition-colors hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:hover:text-zinc-100"
+        >
+          {t('legal.imprint')}
+        </a>
+      ) : null}
+    </nav>
+  ) : undefined;
+
   return (
     <>
       <AppShell
@@ -149,6 +178,7 @@ export function HomeScreen({ banner, popularCurrencyCodes, onOpenGroup }: HomeSc
             </button>
           ) : undefined
         }
+        footer={legalFooter}
       >
         {groups === null ? null : groups.length === 0 ? (
           <section class="mx-auto mt-8 flex max-w-sm flex-col items-center rounded-2xl border border-zinc-200 bg-zinc-50 p-6 text-center dark:border-zinc-800 dark:bg-zinc-950/60">
@@ -280,6 +310,7 @@ export function HomeScreen({ banner, popularCurrencyCodes, onOpenGroup }: HomeSc
       <AppSettingsSheet
         open={settingsOpen}
         initialSection={settingsInitialSection}
+        legal={legal}
         onClose={() => setSettingsOpen(false)}
         onGroupsImported={handleGroupsImported}
       />

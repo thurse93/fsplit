@@ -226,6 +226,20 @@ export const en = {
   'settings.importSuccessImportedAndSkippedOne': '1 group imported, {{skipped}} already present.',
   'settings.importSuccessImportedAndSkippedMany':
     '{{imported}} groups imported, {{skipped}} already present.',
+  'settings.aboutSection': 'About fsplit',
+  'settings.aboutVersionLabel': 'Version {{version}}',
+  'settings.aboutLicenseBadge': 'MIT',
+  'settings.aboutSourceCode': 'Source code',
+  'settings.aboutLicensesButton': 'Open-source licenses',
+  'settings.licensesTitle': 'Open-source licenses',
+  'settings.licensesLoading': 'Loading license notices…',
+  'settings.licensesDevUnavailable':
+    'Third-party license notices are generated during production builds and are not available in the development server.',
+  'settings.licensesLoadError': 'Could not load license notices.',
+
+  'legal.footerAriaLabel': 'Legal information',
+  'legal.privacy': 'Privacy',
+  'legal.imprint': 'Imprint',
 
   'linkStatus.loadingTitle': 'Opening group…',
   'linkStatus.loadingBody': 'Checking encrypted group data from the server.',
