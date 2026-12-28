@@ -93,7 +93,9 @@ Ein geteilter Link dient gleichzeitig als Einladung und kryptografischer Schlüs
 
 * **Deployment:** Bereitstellung als einzelner, leichtgewichtiger Container zum Betrieb hinter einem bestehenden Reverse Proxy (der TLS/HTTPS und Rate-Limiting verantwortet).
 * **Konfiguration:** Alle Betriebsparameter (z. B. Inaktivitäts-Ablaufzeit, Ankündigungstext, bevorzugte Standardwährungen) sind über Umgebungsvariablen steuerbar. Für potenziell sensible Konfigurationswerte gilt die Konvention, diese alternativ auch aus Dateien einlesen zu können.
-* **Datenhaltung:** Schlanke, dateibasierte Persistenz für unkomplizierten Betrieb und einfache Backups; intern hinter einer minimalen Speicherschnittstelle gekapselt, um spätere Alternativen nicht zu verbauen.
+* **Datenhaltung:** Schlanke, dateibasierte SQLite-Persistenz als Standard für unkomplizierten Betrieb und einfache
+  Backups; optional anbindbares PostgreSQL-Backend über dieselbe gekapselte Speicherschnittstelle für horizontale
+  Skalierung.
 * **Instanz-Metadaten & Betreiber-Ankündigungen:**
   * Über Konfigurationsparameter kann der Betreiber sowohl eine kurze Nachricht als Banner am oberen Bildschirmrand (z. B. für geplante Wartungsfenster) als auch die priorisierte Währungsliste für neue Gruppen vorgeben.
   * Das Banner unterstützt eine streng sichere, rudimentäre Textformatierung (Fett, Kursiv, Web-Links) ohne HTML-Ausführung, ist wegklickbar (bezogen auf die jeweilige Nachricht) und wird im Offline-Modus niemals als veraltete Warnung festgehalten.

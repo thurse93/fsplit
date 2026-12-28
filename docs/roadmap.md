@@ -1,8 +1,8 @@
 ## Aktueller Fokus & Exakter nächster Schritt
 
-* **Aktuelle Phase:** Phase 5 – Betrieb & Release v1 (Backend-Logging)
+* **Aktuelle Phase:** Phase 5 – Betrieb & Release v1 (PostgreSQL-Backend)
 * **Aktive Notebook-Quellen:** `snapshots/meta.md` + `snapshots/specs.md` + `snapshots/backend.md`
-* **Exakter nächster Schritt:** Zusätzliche Datenbank-Backends (z. B. PostgreSQL über die gekapselte Speicherschnittstelle)
+* **Exakter nächster Schritt:** PostgreSQL-Store (`pgx/v5` / `pgxpool`), Konfigurations-Umstellung (`FSPLIT_SQLITE_PATH` & `FSPLIT_POSTGRES_DSN`/`PASSWORD`/`PASSWORD_FILE`) und gemeinsame `Store`-Contract-Tests gemäß `docs/protocol.md` umsetzen
 
 ---
 

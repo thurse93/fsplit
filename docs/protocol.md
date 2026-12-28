@@ -13,10 +13,13 @@ und bildet den Vertrag zwischen Backend und Client.
 * **Sprache & Runtime:** Go (aktuelle stabile Version, ≥ 1.27), ausgeliefert als einzelnes statisches Binary.
 * **HTTP-Server:** Go-Standardbibliothek (`net/http` inkl. Method-/Pattern-Routing). Das gebaute Frontend wird über
   `embed.FS` direkt in das Binary eingebettet.
-* **Persistenz:** SQLite im **WAL-Modus** (`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;`)
-  über den reinen Go-Treiber `modernc.org/sqlite` (kein CGO erforderlich).
-* **Abstraktion:** Sämtliche Datenbankzugriffe werden hinter einem schlanken Go-Interface (`Store`) gekapselt, um
-  spätere alternative Backends (z. B. PostgreSQL) ohne Änderung der HTTP-Schicht zu ermöglichen.
+* **Persistenz:** Zwei sich gegenseitig ausschließende Backends in reinem Go (kein CGO erforderlich):
+    * **SQLite (Standard):** WAL-Modus (`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;`)
+      über `modernc.org/sqlite`.
+    * **PostgreSQL (optional, für horizontale Skalierung):** Direkter Pool-Zugriff über `github.com/jackc/pgx/v5`
+      (`pgxpool`, ohne `database/sql`-Wrapper).
+* **Abstraktion:** Sämtliche Datenbankzugriffe liegen hinter demselben schlanken Go-Interface (`Store`); die
+  HTTP-Schicht bleibt vollständig backend-agnostisch.
 
 ### 1.2 Frontend (Local-First PWA)
 
@@ -38,7 +41,7 @@ Die Qualitätssicherung folgt einer schlanken **3-Schichten-Aufteilung** mit kla
 
 | Schicht                          | Tooling                     | Was wird hier getestet? (Verantwortlichkeit)                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Bewusst **nicht** hier                                                                        |
 |:---------------------------------|:----------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:----------------------------------------------------------------------------------------------|
-| **1. Backend-Unit- & API-Tests** | Go `testing` + `httptest`   | SQLite-`Store` (WAL, Transaktionen, Kaskadenlöschung, TTL-Prüfung & Cleanup-Worker), HTTP-API-Vertrag, Auth & Anti-Enumeration (`404` statt `403`), Idempotenz bei Retries, Zombie-Gruppen-Schutz, Größenlimits (`400`/`413`), Config-Parsing, Security-Header                                                                                                                                                                                                                                           | Browser-Verhalten, Krypto-Klartexte, UI-Logik                                                 |
+| **1. Backend-Unit- & API-Tests** | Go `testing` + `httptest`   | Gemeinsame `Store`-Contract-Tests gegen SQLite (Standard, immer aktiv) und PostgreSQL (optional über `FSPLIT_TEST_POSTGRES_DSN` gegen eine laufende Instanz, ohne Container-Testframeworks), TTL-Prüfung & Cleanup-Worker, HTTP-API-Vertrag, Auth & Anti-Enumeration (`404` statt `403`), Idempotenz bei Retries, Zombie-Gruppen-Schutz, Größenlimits (`400`/`413`), Config-Parsing (inkl. Ausschluss- & `*_FILE`-Regeln), Security-Header                                                               | Browser-Verhalten, Krypto-Klartexte, UI-Logik                                                 |
 | **2. Client-Kernlogik-Tests**    | Vitest                      | UI-unabhängige Logik: WebCrypto/HKDF/AES-256-GCM-Testvektoren, URL-Fragment- & Link-Export/-Import-Validierung, strikte Zahlen-Eingabeparsing-Regeln, exakte Ganzzahl-Arithmetik & deterministische Rundung, minimaler Schuldenausgleich, Event-Reducer (LWW, Undo, Offline-Teilnehmer-Konflikt, Vorwärtskompatibilität), Sync-Engine (Lebenszyklus-Übergänge, Batching, Fehlerbehandlung), sicherer Announcement-Token-Parser                                                                           | DOM-Rendering, CSS/Layout, echtes Backend                                                     |
 | **3. Browser-E2E-Tests**         | Playwright *(nur Chromium)* | Schlanke Critical-Path-Suite (~5–10 Tests) direkt gegen das **gebaute Go-Binary** (inkl. eingebettetem Frontend via `embed.FS`) und eine temporäre SQLite-DB: Integration & Security-Header, reale Browser-APIs (WebCrypto, IndexedDB, URL-Fragment, Service Worker) sowie Kern-User-Journeys inkl. Mehrgeräte- & Offline-Szenarien: Smoke-Test, Offline-Erstellung (`local_pending`) & Sync, Teilen/Öffnen auf Gerät B, Konflikt-Auflösung, `expired`/Read-Only, Undo nach Löschen, Link-Export/-Import | Detail-Randfälle von Arithmetik, Rundung oder Parsern (bereits durch Schicht 1 & 2 abgedeckt) |
 
@@ -489,86 +492,80 @@ Wird ausschließlich von Clients im Zustand `local_pending` aufgerufen.
 
 ## 7. Server-Datenhaltung & Inaktivitäts-Bereinigung (TTL)
 
+## 7. Server-Datenhaltung & Inaktivitäts-Bereinigung (TTL)
+
 ### 7.1 SQLite-Schema
 
 ```sql
-CREATE TABLE IF NOT EXISTS groups
-(
-    group_id
-    TEXT
-    PRIMARY
-    KEY,
-    access_token_hash
-    BLOB
-    NOT
-    NULL,
-    last_seq
-    INTEGER
-    NOT
-    NULL
-    DEFAULT
-    0,
-    created_at
-    INTEGER
-    NOT
-    NULL, -- Unix-Timestamp (Sekunden UTC)
-    last_activity_at
-    INTEGER
-    NOT
-    NULL  -- Unix-Timestamp (Sekunden UTC)
+CREATE TABLE IF NOT EXISTS groups (
+    group_id          TEXT    PRIMARY KEY,
+    access_token_hash BLOB    NOT NULL,
+    last_seq          INTEGER NOT NULL DEFAULT 0,
+    created_at        INTEGER NOT NULL, -- Unix-Timestamp (Sekunden UTC)
+    last_activity_at  INTEGER NOT NULL  -- Unix-Timestamp (Sekunden UTC)
 );
 
 CREATE INDEX IF NOT EXISTS idx_groups_last_activity
     ON groups (last_activity_at);
 
-CREATE TABLE IF NOT EXISTS events
-(
-    group_id
-    TEXT
-    NOT
-    NULL,
-    seq
-    INTEGER
-    NOT
-    NULL,
-    event_id
-    TEXT
-    NOT
-    NULL,
-    protocol_version
-    INTEGER
-    NOT
-    NULL,
-    iv
-    TEXT
-    NOT
-    NULL,
-    payload
-    TEXT
-    NOT
-    NULL,
-    PRIMARY
-    KEY
-(
-    group_id,
-    seq
-),
-    UNIQUE
-(
-    group_id,
-    event_id
-),
-    FOREIGN KEY
-(
-    group_id
-) REFERENCES groups
-(
-    group_id
-) ON DELETE CASCADE
-    );
+CREATE TABLE IF NOT EXISTS events (
+    group_id         TEXT    NOT NULL,
+    seq              INTEGER NOT NULL,
+    event_id         TEXT    NOT NULL,
+    protocol_version INTEGER NOT NULL,
+    iv               TEXT    NOT NULL,
+    payload          TEXT    NOT NULL,
+    PRIMARY KEY (group_id, seq),
+    UNIQUE (group_id, event_id),
+    FOREIGN KEY (group_id) REFERENCES groups (group_id) ON DELETE CASCADE
+);
 ```
 
-### 7.2 Inaktivitäts-Ablauf (TTL)
+### 7.2 PostgreSQL-Schema & Zugriffsverhalten
+
+```sql
+CREATE TABLE IF NOT EXISTS groups (
+    group_id          TEXT   PRIMARY KEY,
+    access_token_hash BYTEA  NOT NULL,
+    last_seq          BIGINT NOT NULL DEFAULT 0,
+    created_at        BIGINT NOT NULL, -- Unix-Timestamp (Sekunden UTC)
+    last_activity_at  BIGINT NOT NULL  -- Unix-Timestamp (Sekunden UTC)
+);
+
+CREATE INDEX IF NOT EXISTS idx_groups_last_activity
+    ON groups (last_activity_at);
+
+CREATE TABLE IF NOT EXISTS events (
+    group_id         TEXT    NOT NULL,
+    seq              BIGINT  NOT NULL,
+    event_id         TEXT    NOT NULL,
+    protocol_version INTEGER NOT NULL,
+    iv               TEXT    NOT NULL,
+    payload          TEXT    NOT NULL,
+    PRIMARY KEY (group_id, seq),
+    UNIQUE (group_id, event_id),
+    FOREIGN KEY (group_id) REFERENCES groups (group_id) ON DELETE CASCADE
+);
+```
+
+* **Schema-Initialisierung:** Idempotentes `CREATE TABLE IF NOT EXISTS` beim Serverstart (kein separates
+  Migrations-Framework).
+* **Concurrency & Performance-Leitplanken (`pgxpool`):**
+    * Direkter Einsatz von `pgxpool` (Binärprotokoll, Statement-Caching, Pooling; ohne `database/sql`-Wrapper).
+    * **Zeilensperre pro Gruppe:** Schreibvorgänge sperren die betroffene Gruppenzeile per `SELECT ... FOR UPDATE`, um
+      parallele Replicas ohne `seq`-Kollisionen zu serialisieren.
+    * **Race-freies `CreateGroup`:** Parallele Erst-Anlagen derselben `group_id` werden über
+      `INSERT INTO groups (...) VALUES (...) ON CONFLICT (group_id) DO NOTHING` (bei 0 eingefügten Zeilen gefolgt vom
+      Nachlesen per `FOR UPDATE`) konfliktfrei in den idempotenten Retry (`200 OK`) bzw. `ErrGroupConflict` (`409`)
+      überführt.
+    * **Batch-Schreiben statt `2N` Round-Trips:** Bereits vorhandene `event_id`s eines Batches werden in **einem** Query
+      (`event_id = ANY($2)`) geladen; neue Events werden im Speicher dedupliziert (inkl. doppelter `event_id`s innerhalb
+      desselben Batches), durchnummeriert und in **einem** Bulk-`INSERT` (`SELECT ... FROM UNNEST(...)`) geschrieben.
+    * **Konsistentes `ListEvents` in 1 Round-Trip:** Eine einzelne Query (CTE + `LEFT JOIN LATERAL`) liest
+      Gruppen-Metadaten und bis zu `limit + 1` Events aus demselben MVCC-Snapshot ohne Transaktions-Overhead; der
+      Token-Hash-Vergleich erfolgt weiterhin in konstanter Zeit (`crypto/subtle.ConstantTimeCompare`) in Go.
+
+### 7.3 Inaktivitäts-Ablauf (TTL)
 
 * `last_activity_at` wird ausschließlich bei **Schreibzugriffen** (Gruppenanlage und Speicherung mindestens eines neuen
   Events) aktualisiert – niemals bei reinen Lesezugriffen (`GET`).
@@ -576,7 +573,8 @@ CREATE TABLE IF NOT EXISTS events
   `now - last_activity_at > ttl` (sofern `ttl > 0`). Falls ja, wird die Gruppe sofort als abgelaufen (`404 Not Found`)
   behandelt.
 * Ein periodischer Cleanup-Worker (beim Start sowie stündlich) löscht abgelaufene Gruppen endgültig aus `groups` (inkl.
-  Kaskadenlöschung der zugehörigen `events`).
+  Kaskadenlöschung der zugehörigen `events`). Das Löschstatement ist idempotent und damit auch bei mehreren horizontal
+  skalierten Instanzen sicher ausführbar.
 
 ---
 
@@ -673,15 +671,35 @@ JSON-Format (Export als Datei oder Zwischenablage):
 
 Alle Konfigurationswerte werden über Umgebungsvariablen gesteuert.
 
-| Variable                    | Standardwert                                      | Beschreibung                                                                                   |
-|:----------------------------|:--------------------------------------------------|:-----------------------------------------------------------------------------------------------|
-| `FSPLIT_LISTEN_ADDR`        | `:8080`                                           | Bind-Adresse und Port des HTTP-Servers                                                         |
-| `FSPLIT_DB_PATH`            | `./data/fsplit.db`                                | Pfad zur SQLite-Datenbankdatei (Verzeichnis wird bei Bedarf angelegt)                          |
-| `FSPLIT_GROUP_TTL_DAYS`     | `365`                                             | Tage ohne Schreibaktivität bis zur automatischen Gruppenlöschung (`0` = deaktiviert)           |
-| `FSPLIT_ANNOUNCEMENT`       | *(leer)*                                          | Optionaler Text für das Betreiber-Banner (unterstützt sichere Basis-Formatierung)              |
-| `FSPLIT_POPULAR_CURRENCIES` | `USD,EUR,GBP,CHF,JPY,CAD,AUD,PLN,CZK,SEK,NOK,DKK` | Kommagetrennte Liste 3-stelliger ISO-4217-Codes.                                               |
-| `FSPLIT_LOG_LEVEL`          | `info`                                            | Log-Level (`debug`, `info`, `warn`, `error`); sensible Header/Fragmente werden niemals geloggt |
-| `FSPLIT_LOG_FORMAT`         | `text`                                            | Log-Ausgabeformat (`text` oder `json`, case-insensitive)                                       |
+| Variable                        | Standardwert                                      | Beschreibung                                                                                                                  |
+|:--------------------------------|:--------------------------------------------------|:------------------------------------------------------------------------------------------------------------------------------|
+| `FSPLIT_LISTEN_ADDR`            | `:8080`                                           | Bind-Adresse und Port des HTTP-Servers                                                                                        |
+| `FSPLIT_SQLITE_PATH`            | `./data/fsplit.db`                                | Pfad zur SQLite-Datenbankdatei (Verzeichnis wird bei Bedarf angelegt); schließt `FSPLIT_POSTGRES_*` aus                       |
+| `FSPLIT_POSTGRES_DSN`           | *(leer)*                                          | PostgreSQL-URI oder libpq-Keyword/Value-DSN (`pgxpool.ParseConfig`); schließt `FSPLIT_SQLITE_PATH` aus                        |
+| `FSPLIT_POSTGRES_PASSWORD`      | *(leer)*                                          | Optionales PostgreSQL-Passwort (setzt `ConnConfig.Password`); schließt `*_PASSWORD_FILE` und Passwort im DSN aus              |
+| `FSPLIT_POSTGRES_PASSWORD_FILE` | *(leer)*                                          | Pfad zur Passwort-Datei für PostgreSQL; schließt `*_PASSWORD` und Passwort im DSN aus                                         |
+| `FSPLIT_GROUP_TTL_DAYS`         | `365`                                             | Tage ohne Schreibaktivität bis zur automatischen Gruppenlöschung (`0` = deaktiviert)                                         |
+| `FSPLIT_ANNOUNCEMENT`           | *(leer)*                                          | Optionaler Text für das Betreiber-Banner (unterstützt sichere Basis-Formatierung)                                             |
+| `FSPLIT_POPULAR_CURRENCIES`     | `USD,EUR,GBP,CHF,JPY,CAD,AUD,PLN,CZK,SEK,NOK,DKK` | Kommagetrennte Liste 3-stelliger ISO-4217-Codes.                                                                              |
+| `FSPLIT_LOG_LEVEL`              | `info`                                            | Log-Level (`debug`, `info`, `warn`, `error`); sensible Header/Fragmente/Secrets werden niemals geloggt                        |
+| `FSPLIT_LOG_FORMAT`             | `text`                                            | Log-Ausgabeformat (`text` oder `json`, case-insensitive)                                                                      |
+
+**Validierungs- & Secret-Regeln für die Datenbank-Konfiguration (Fail-Fast beim Start):**
+
+* **Standard:** Ist weder `FSPLIT_SQLITE_PATH` noch eine `FSPLIT_POSTGRES_*`-Variable gesetzt, startet das Backend mit
+  SQLite unter `./data/fsplit.db`.
+* **Gegenseitiger Ausschluss:** Sind `FSPLIT_SQLITE_PATH` **und** mindestens eine `FSPLIT_POSTGRES_*`-Variable gesetzt,
+  bricht der Start mit einem Fehler ab (Prüfung erfolgt *vor* Anwendung des SQLite-Defaults).
+* **Passwort-Konsistenz:**
+    * `FSPLIT_POSTGRES_PASSWORD` und `FSPLIT_POSTGRES_PASSWORD_FILE` erfordern ein gesetztes `FSPLIT_POSTGRES_DSN` und
+      schließen sich gegenseitig aus.
+    * Enthält `FSPLIT_POSTGRES_DSN` bereits ein Passwort (URI-Userinfo oder libpq-Schlüssel `password=`), ist die
+      zusätzliche Angabe von `FSPLIT_POSTGRES_PASSWORD` oder `FSPLIT_POSTGRES_PASSWORD_FILE` ein Startfehler (kein
+      stilles Überschreiben). Die Prüfung erfolgt direkt auf dem DSN-String, damit unabhängige `PG*`-Variablen der
+      Umgebung (z. B. `PGPASSWORD`) keinen Fehlalarm auslösen.
+* **Datei-Einleseregel (`*_PASSWORD_FILE`):** Beim Lesen werden ausschließlich abschließende Zeilenumbrüche
+  (`\r\n`/`\n`) entfernt (keine Leerzeichen trimmen). Eine nicht lesbare oder danach leere Datei führt zum Startfehler.
+  Das Passwort wird im Code direkt in `pgxpool.Config.ConnConfig.Password` gesetzt (kein URL-Escaping nötig).
 
 ## 10. Backend-Logging & Datensparsamkeit
 
@@ -708,19 +726,21 @@ Zugriffslogs gehören bei Bedarf in den vorgeschalteten Reverse Proxy. Einzelne 
 
 * **Strikte Ausschlussliste (auf keinem Level):** `Authorization`-Header, `accessToken`, `access_token_hash`,
   Request-/Response-Bodies, `payload`, `iv`, `eventId`, rohe `groupId`, pauschale Header-/Query-Dumps, Client-IPs
-  (`RemoteAddr`, `X-Forwarded-For`, `X-Real-IP`), `User-Agent`, `Referer`, `Origin` sowie der Klartext von
-  `FSPLIT_ANNOUNCEMENT` (beim Start weiterhin nur `announcementConfigured=true|false`).
+  (`RemoteAddr`, `X-Forwarded-For`, `X-Real-IP`), `User-Agent`, `Referer`, `Origin`, der Klartext von
+  `FSPLIT_ANNOUNCEMENT` (beim Start weiterhin nur `announcementConfigured=true|false`) sowie roher `FSPLIT_POSTGRES_DSN`
+  (auch nicht in ungefilterten Parse-Fehlermeldungen), `FSPLIT_POSTGRES_PASSWORD` und Pfad/Inhalt von
+  `FSPLIT_POSTGRES_PASSWORD_FILE`.
 * **Route-Pattern statt Rohpfad:** HTTP-Logs protokollieren ausschließlich das von `net/http` gematchte Route-Pattern
   (`r.Pattern`, z. B. `GET /api/v1/groups/{groupId}/events` oder `/api/`). Ist kein Pattern gematcht, wird ein fester
   Platzhalter (`<unmatched>`) statt `r.URL.Path` geloggt, sodass auch bei fehlerhaften Requests keine Pfadsegmente
   leaken.
 * **Ephemeres Gruppen-Tag per Prozess-HMAC (nur `DEBUG`):** Beim Serverstart erzeugt das Backend einmalig einen
-  zufälligen 32-Byte-Schlüssel im Arbeitsspeicher (`crypto/rand`, niemals persistiert oder geloggt). Für
-  Gruppen-Requests
+  zufälligen 32-Byte-Schlüssel im Arbeitsspeicher (`crypto/rand`, niemals persistiert oder geloggt). Für Gruppen-Requests
   wird daraus ausschließlich auf `DEBUG` ein kurzes Korrelations-Tag berechnet – die ersten **8 Hex-Zeichen** (32 Bit)
   von `HMAC-SHA256(processKey, groupId)` im Feld `groupTag`. Auf `INFO`, `WARN` und `ERROR` wird dieses Tag niemals
   geloggt. So bleiben zusammengehörige Sync-Vorgänge in Dev-Sessions verfolgbar, ohne Rückrechenbarkeit auf `groupId`,
-  ohne Abgleichbarkeit mit der SQLite-Datenbank und mit automatischer Rotation bei jedem Neustart.
+  ohne Abgleichbarkeit mit der Datenbank und mit automatischer Rotation bei jedem Neustart (bei horizontaler Skalierung
+  pro Instanz eigenständig).
 * **`404 Not Found` bleibt unterhalb von `WARN`:** Da `404` im Anti-Enumeration- und TTL-Design ein regulärer
   Alltagsfall
   ist (abgelaufene Gruppe, Tippfehler, Offline-Ersteller), löst `404` kein `WARN` aus, sondern erscheint erst auf
