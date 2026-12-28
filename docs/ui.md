@@ -67,8 +67,7 @@ Erreichbar über `⚙` im Header der Startseite, gegliedert in zwei Abschnitte:
 1. **Sprache:** Direkte Auswahl der Oberflächensprache (`appState.locale`; Standard bei Erststart: Browser-Sprache falls unterstützt, sonst Englisch; v1: Englisch & Deutsch).
 2. **Gerätewechsel (Gruppenlinks übertragen):**
     * **Sicherheitshinweis:** *„Der Export enthält die geheimen Schlüssel deiner Gruppen. Übertrage ihn nur direkt auf dein eigenes Gerät.“*
-    * **Exportieren** *(erzeugt das versionierte `fsplit-links`-JSON mit `origin`)*:
-        * **Als Datei speichern** (`.json`)
+    * **Exportieren** *(erzeugt das versionierte `fsplit-links`-JSON mit `origin` inkl. optionaler `selfParticipantId` je Gruppe)*:        * **Als Datei speichern** (`.json`)
         * **In Zwischenablage kopieren** (mit kurzem Bestätigungs-Feedback)
         * *(Kein QR-Code für den Multi-Gruppen-Export im Grundausbau.)*
     * **Importieren:**
@@ -110,7 +109,7 @@ Zweizeiliger, ruhiger Sticky-Header mit maximal zwei Aktions-Icons auf der `end`
 Es gilt das Grundprinzip, dass jede Person mit Zugriff auf eine aktive Gruppe selbst Teilnehmer ist. Jedes Gerät speichert rein lokal in IndexedDB, welcher aktive Teilnehmer die eigene Person ist (`selfParticipantId` – ohne Einfluss auf Protokoll, Sync oder Berechtigungen):
 
 * **Bei Gruppenerstellung:** Durch das Pflichtfeld **„Dein Name“** im *Neue Gruppe*-Sheet unmittelbar und verbindlich gesetzt.
-* **Verbindlicher „Wer bist du?“-Dialog:** Immer wenn eine nicht abgelaufene Gruppe (`status !== 'expired'`) geöffnet ist und `selfParticipantId` fehlt oder nicht mehr zu einem aktiven Teilnehmer gehört (z. B. Erstaufruf eines geteilten Links, nach Gerätewechsel-Import, nach Remote-Löschung oder nachdem der eigene unreferenzierte Teilnehmer gelöscht wurde), erscheint ein modaler Dialog (`role="dialog"`, `aria-modal="true"`):
+* **Verbindlicher „Wer bist du?“-Dialog:** Immer wenn eine nicht abgelaufene Gruppe (`status !== 'expired'`) geöffnet ist und `selfParticipantId` fehlt oder nicht mehr zu einem aktiven Teilnehmer gehört (z. B. Erstaufruf eines geteilten Links, Import ohne gespeicherte Identität, nach Remote-Löschung oder nachdem der eigene unreferenzierte Teilnehmer gelöscht wurde), erscheint ein modaler Dialog (`role="dialog"`, `aria-modal="true"`):
     * **Bestehenden Namen wählen:** Alle aktiven Teilnehmer zur direkten Auswahl (setzt lokal `selfParticipantId` und schließt den Dialog).
     * **Sich selbst neu hinzufügen:** Eingabefeld + Aktion, um sich direkt als neuen Teilnehmer anzulegen (`participant.upsert` + `selfParticipantId`). Ist das Limit von 50 aktiven Teilnehmern erreicht, ist das Hinzufügen deaktiviert und es bleibt nur die Auswahl bestehender Teilnehmer.
     * **Kein Überspringen:** Der Dialog lässt sich nicht per Backdrop-Klick oder `Escape` in die Gruppe hinein schließen; eine **„Zur Übersicht“**-Aktion ermöglicht jederzeit die Rückkehr zur Startseite.

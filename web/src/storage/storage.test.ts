@@ -217,11 +217,13 @@ describe('Link Export / Import', () => {
     storage.close();
   });
 
-  it('round-trips export and import while skipping already stored groups', async () => {
+  it('round-trips export and import including optional selfParticipantId while skipping already stored groups', async () => {
     const secret1 = generateGroupSecret();
     const secret2 = generateGroupSecret();
+    const secret3 = generateGroupSecret();
     const keys1 = await deriveGroupKeys(secret1);
     const keys2 = await deriveGroupKeys(secret2);
+    const keys3 = await deriveGroupKeys(secret3);
 
     const payload = buildLinksExport(
       [
@@ -232,7 +234,8 @@ describe('Link Export / Import', () => {
           lastSyncedSeq: 2,
           cachedName: 'Italy 2026',
           cachedCurrency: 'EUR',
-          lastOpenedAt: 2000,
+          lastOpenedAt: 3000,
+          selfParticipantId: '00000000-0000-4000-8000-000000000099',
         },
         {
           groupId: keys2.groupId,
@@ -241,14 +244,45 @@ describe('Link Export / Import', () => {
           lastSyncedSeq: 1,
           cachedName: 'Pub Night',
           cachedCurrency: 'EUR',
+          lastOpenedAt: 2000,
+          selfParticipantId: '  00000000-0000-4000-8000-000000000022  ',
+        },
+        {
+          groupId: keys3.groupId,
+          secret: secret3,
+          status: 'expired',
+          lastSyncedSeq: 4,
+          cachedName: 'Old Trip',
+          cachedCurrency: 'CHF',
           lastOpenedAt: 1000,
+          selfParticipantId: '   ',
         },
       ],
       'https://split.example.org',
       '2026-08-10T12:00:00Z',
     );
 
-    // Pre-populate group 1 locally so it should be skipped during import.
+    expect(payload.groups).toEqual([
+      {
+        name: 'Italy 2026',
+        v: 1,
+        secret: secret1,
+        selfParticipantId: '00000000-0000-4000-8000-000000000099',
+      },
+      {
+        name: 'Pub Night',
+        v: 1,
+        secret: secret2,
+        selfParticipantId: '00000000-0000-4000-8000-000000000022',
+      },
+      {
+        name: 'Old Trip',
+        v: 1,
+        secret: secret3,
+      },
+    ]);
+
+    // Pre-populate group 1 locally with a different identity; import must skip it untouched.
     await storage.putGroup({
       groupId: keys1.groupId,
       secret: secret1,
@@ -257,6 +291,7 @@ describe('Link Export / Import', () => {
       cachedName: 'Italy 2026',
       cachedCurrency: 'EUR',
       lastOpenedAt: 5000,
+      selfParticipantId: '00000000-0000-4000-8000-000000000011',
     });
 
     const result = await importLinksIntoStorage(
@@ -268,15 +303,60 @@ describe('Link Export / Import', () => {
 
     expect(result).toEqual({
       ok: true,
-      importedGroupIds: [keys2.groupId],
-      importedCount: 1,
+      importedGroupIds: [keys2.groupId, keys3.groupId],
+      importedCount: 2,
       skippedCount: 1,
     });
+
+    const stored1 = await storage.getGroup(keys1.groupId);
+    expect(stored1?.selfParticipantId).toBe('00000000-0000-4000-8000-000000000011');
+    expect(stored1?.lastSyncedSeq).toBe(5);
 
     const stored2 = await storage.getGroup(keys2.groupId);
     expect(stored2?.cachedName).toBe('Pub Night');
     expect(stored2?.status).toBe('active');
     expect(stored2?.lastSyncedSeq).toBe(0);
+    expect(stored2?.selfParticipantId).toBe('00000000-0000-4000-8000-000000000022');
+
+    const stored3 = await storage.getGroup(keys3.groupId);
+    expect(stored3?.cachedName).toBe('Old Trip');
+    expect(stored3?.status).toBe('active');
+    expect(stored3?.lastSyncedSeq).toBe(0);
+    expect(stored3?.selfParticipantId).toBeUndefined();
+  });
+
+  it('trims valid selfParticipantId during import validation and rejects invalid values', () => {
+    const validSecret = generateGroupSecret();
+    const makePayload = (selfParticipantId: unknown) =>
+      JSON.stringify({
+        format: 'fsplit-links',
+        version: 1,
+        origin: 'https://split.example.org',
+        exportedAt: '2026-08-10T12:00:00Z',
+        groups: [{ name: 'Trip', v: 1, secret: validSecret, selfParticipantId }],
+      });
+
+    const validResult = parseAndValidateLinksImport(
+      makePayload('  3f2504e0-4f89-41d3-9a0c-0305e82c3301  '),
+      'https://split.example.org',
+    );
+    expect(validResult.ok).toBe(true);
+    if (validResult.ok) {
+      expect(validResult.payload.groups[0]?.selfParticipantId).toBe(
+        '3f2504e0-4f89-41d3-9a0c-0305e82c3301',
+      );
+    }
+
+    for (const invalidId of ['', '   ', null, 123, 'a'.repeat(129)]) {
+      const result = parseAndValidateLinksImport(
+        makePayload(invalidId),
+        'https://split.example.org',
+      );
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.code).toBe('invalid_groups');
+      }
+    }
   });
 
   it('rejects origin mismatch, unsupported versions, and corrupt secrets entirely', () => {

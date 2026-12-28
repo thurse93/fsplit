@@ -1,8 +1,8 @@
 ## Aktueller Fokus & Exakter nächster Schritt
 
-* **Aktuelle Phase:** Phase 4 – PWA-Oberfläche & Integration
-* **Aktive Notebook-Quellen:** `snapshots/meta.md` + `snapshots/spec_ui.md` + `snapshots/web_ui_shared.md` + `snapshots/web_ui_focus.md`
-* **Exakter nächster Schritt:** * `selfParticipantId` in den Import-/Export mit aufnehmen
+* **Aktuelle Phase:** Phase 5 – Betrieb & Release v1
+* **Aktive Notebook-Quellen:** `snapshots/meta.md` + `snapshots/specs.md` + `snapshots/e2e.md` + `snapshots/web_ui_shared.md`
+* **Exakter nächster Schritt:** End-to-End-Abnahme aller Kern- und Randfälle über die E2E-Suite (Offline-Erstellung, Ablauf/Read-Only, Konflikt-Auflösung, Undo, Link-Transfer)
 
 ---
 
@@ -42,7 +42,7 @@
 - [x] **Gruppenlink direkt in der App öffnen** *(Konzept vor Umsetzung)*
   - Direkte Eingabe bzw. Einfügen eines Gruppenlinks (`https://<host>/#v1.<secret>` oder `#v1.<secret>`) innerhalb der App als pragmatischer Ausweg für fehlendes Link-Capturing in iOS-Homescreen-PWAs sowie In-App-Browser.
   - *Offener Konzeptpunkt:* Geeignete UI-Platzierung vor der Umsetzung klären und in `docs/ui.md` festhalten.
-* [ ] `selfParticipantId` in den Import-/Export mit aufnehmen
+* [x] `selfParticipantId` in den Import-/Export mit aufnehmen
 
 ### Phase 5: Betrieb & Release v1
 * [x] Backend-Logging & Datensparsamkeit (`FSPLIT_LOG_FORMAT`, stilles `INFO`, `WARN` für auffällige API-Fehler/Slow-Requests, `DEBUG`-Request-/Sync-Logs inkl. ephemerem Prozess-HMAC-Gruppen-Tag, Panic-Recovery, `/healthz`-`ERROR`, `http.Server.ErrorLog`)

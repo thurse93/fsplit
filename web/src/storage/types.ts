@@ -73,6 +73,7 @@ export interface ExportedGroupLink {
   readonly name: string;
   readonly v: typeof LINKS_EXPORT_VERSION;
   readonly secret: string;
+  readonly selfParticipantId?: string;
 }
 
 export interface LinksExportPayload {

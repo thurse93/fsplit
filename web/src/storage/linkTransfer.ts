@@ -10,6 +10,8 @@ import {
   type LinksImportValidationResult,
 } from './types';
 
+const MAX_SELF_PARTICIPANT_ID_LENGTH = 128;
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -45,17 +47,22 @@ export function buildLinksExport(
     version: LINKS_EXPORT_VERSION,
     origin: normalizedOrigin,
     exportedAt,
-    groups: groups.map((group) => ({
-      name: group.cachedName,
-      v: LINKS_EXPORT_VERSION,
-      secret: group.secret,
-    })),
+    groups: groups.map((group) => {
+      const selfParticipantId = group.selfParticipantId?.trim();
+      return {
+        name: group.cachedName,
+        v: LINKS_EXPORT_VERSION,
+        secret: group.secret,
+        ...(selfParticipantId ? { selfParticipantId } : {}),
+      };
+    }),
   };
 }
 
 /**
  * Strictly validates an imported fsplit-links JSON string against schema, version,
- * origin binding, and per-group secret syntax. Rejects the entire import on any violation.
+ * origin binding, per-group secret syntax, and optional selfParticipantId.
+ * Rejects the entire import on any violation.
  */
 export function parseAndValidateLinksImport(
   rawJson: string,
@@ -174,10 +181,33 @@ export function parseAndValidateLinksImport(
       };
     }
 
+    let selfParticipantId: string | undefined;
+    if (item.selfParticipantId !== undefined) {
+      if (typeof item.selfParticipantId !== 'string') {
+        return {
+          ok: false,
+          code: 'invalid_groups',
+          message: 'Group entry selfParticipantId must be a string when present.',
+        };
+      }
+
+      const trimmedSelfId = item.selfParticipantId.trim();
+      if (trimmedSelfId.length === 0 || trimmedSelfId.length > MAX_SELF_PARTICIPANT_ID_LENGTH) {
+        return {
+          ok: false,
+          code: 'invalid_groups',
+          message: 'Group entry contains an invalid selfParticipantId.',
+        };
+      }
+
+      selfParticipantId = trimmedSelfId;
+    }
+
     validatedGroups.push({
       name: item.name.trim(),
       v: LINKS_EXPORT_VERSION,
       secret: item.secret,
+      ...(selfParticipantId !== undefined ? { selfParticipantId } : {}),
     });
   }
 
@@ -240,6 +270,9 @@ export async function importLinksIntoStorage(
       cachedCurrency: '',
       // Preserve import order slightly so the first exported group remains on top.
       lastOpenedAt: now - i,
+      ...(entry.selfParticipantId !== undefined
+        ? { selfParticipantId: entry.selfParticipantId }
+        : {}),
     };
 
     await storage.putGroup(record);

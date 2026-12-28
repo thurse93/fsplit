@@ -619,8 +619,9 @@ Die konkrete Steuerung des Sync-Lifecycles in den Ansichten, Sheets und bei Rout
 
 * **`groups`** (Key: `groupId`):
   `{ groupId, secret, status, lastSyncedSeq, cachedName, cachedCurrency, lastOpenedAt, selfParticipantId? }`
-  *(Die rein lokale Zuordnung `selfParticipantId` wird bei lokaler Gruppenanlage direkt gesetzt; bei per Link geöffneten
-  oder importierten Gruppen wird sie beim ersten Öffnen einer aktiven Gruppe über den Identitäts-Dialog ergänzt.)*
+  *(Die rein lokale Zuordnung `selfParticipantId` wird bei lokaler Gruppenanlage direkt gesetzt und beim Link-Export/-Import
+  optional übernommen; fehlt sie – z. B. bei per Link geöffneten Gruppen – oder ist der Teilnehmer nicht mehr aktiv,
+  wird sie beim Öffnen einer aktiven Gruppe über den Identitäts-Dialog ergänzt.)*
 * **`events`** (Key: `[groupId, seq]`): Bestätigte, entschlüsselbare Event-Envelopes (`groupId`, `seq`, `eventId`, `v`,
   `iv`, `payload`)
 * **`outbox`** (Key: `[groupId, localOrder]`): Noch nicht synchronisierte lokale Events (`groupId`, `localOrder`,
@@ -639,13 +640,14 @@ JSON-Format (Export als Datei oder Zwischenablage):
 {
   "format": "fsplit-links",
   "version": 1,
-  "origin": "https://split.example.org",
+  "origin": "[https://split.example.org](https://split.example.org)",
   "exportedAt": "2026-08-10T12:00:00Z",
   "groups": [
     {
       "name": "Urlaub Italien 2026",
       "v": 1,
-      "secret": "<43-zeichen-base64url-secret>"
+      "secret": "<43-zeichen-base64url-secret>",
+      "selfParticipantId": "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
     }
   ]
 }
@@ -653,17 +655,20 @@ JSON-Format (Export als Datei oder Zwischenablage):
 
 * **Instanzbindung (`origin`):** Der Origin der Instanz (`window.location.origin`, ohne Pfad oder abschließenden Slash)
   steht einmalig auf oberster Ebene.
+* **Optionale Identität (`selfParticipantId`):** Ist lokal für eine Gruppe eine `selfParticipantId` gesetzt, wird sie im
+  jeweiligen Gruppeneintrag mitexportiert (andernfalls entfällt das Feld).
 * **Strikte Validierung beim Import:**
 
 1. Der Client prüft Schema und Version (`format === "fsplit-links"`, `version === 1`, gültiges `groups`-Array) sowie
-   jeden Eintrag (`v === 1` und syntaktisch gültiges 43-Zeichen-Base64URL-`secret`). Korrupte Dateien werden vollständig
-   abgelehnt.
+   jeden Eintrag (`v === 1`, syntaktisch gültiges 43-Zeichen-Base64URL-`secret` sowie – falls vorhanden – ein
+   nicht-leerer `selfParticipantId`-String mit maximal 128 Zeichen). Korrupte Dateien werden vollständig abgelehnt.
 2. Der Client prüft `origin === window.location.origin`. Weicht der Origin ab, wird der gesamte Import mit einer klaren
    Fehlermeldung abgelehnt.
-3. Für jeden gültigen Eintrag wird die `groupId` abgeleitet; bereits lokal vorhandene Gruppen werden übersprungen, neue
-   Gruppen lokal ergänzt und anschließend regulär synchronisiert. Die rein lokale Zuordnung `selfParticipantId` ist
-   nicht
-   Teil des Exports und wird auf dem neuen Gerät beim ersten Öffnen jeder aktiven Gruppe einmalig ausgewählt.
+3. Für jeden gültigen Eintrag wird die `groupId` abgeleitet; bereits lokal vorhandene Gruppen werden unverändert
+   übersprungen, neue Gruppen (inkl. optionaler `selfParticipantId`) lokal ergänzt und anschließend regulär
+   synchronisiert. Gehört die übernommene `selfParticipantId` nach dem Sync weiterhin zu einem aktiven Teilnehmer,
+   entfällt auf dem neuen Gerät der „Wer bist du?“-Dialog; fehlt sie oder wurde der Teilnehmer zwischenzeitlich
+   gelöscht, greift der Dialog regulär als Fallback.
 
 ---
 
