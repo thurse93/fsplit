@@ -718,7 +718,7 @@ Zugriffslogs gehören bei Bedarf in den vorgeschalteten Reverse Proxy. Einzelne 
   zufälligen 32-Byte-Schlüssel im Arbeitsspeicher (`crypto/rand`, niemals persistiert oder geloggt). Für
   Gruppen-Requests
   wird daraus ausschließlich auf `DEBUG` ein kurzes Korrelations-Tag berechnet – die ersten **8 Hex-Zeichen** (32 Bit)
-  von `HMAC-SHA256(processKey, groupId)` im Feld `group`. Auf `INFO`, `WARN` und `ERROR` wird dieses Tag niemals
+  von `HMAC-SHA256(processKey, groupId)` im Feld `groupTag`. Auf `INFO`, `WARN` und `ERROR` wird dieses Tag niemals
   geloggt. So bleiben zusammengehörige Sync-Vorgänge in Dev-Sessions verfolgbar, ohne Rückrechenbarkeit auf `groupId`,
   ohne Abgleichbarkeit mit der SQLite-Datenbank und mit automatischer Rotation bei jedem Neustart.
 * **`404 Not Found` bleibt unterhalb von `WARN`:** Da `404` im Anti-Enumeration- und TTL-Design ein regulärer

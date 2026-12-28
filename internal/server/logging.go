@@ -184,7 +184,7 @@ func requestLogging(logger *slog.Logger, slowThreshold time.Duration, next http.
 				"durationMs", durationMs,
 			)
 			if state.groupTag != "" {
-				attrs = append(attrs, "group", state.groupTag)
+				attrs = append(attrs, "groupTag", state.groupTag)
 			}
 			if state.reason != "" {
 				attrs = append(attrs, "reason", state.reason)

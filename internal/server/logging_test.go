@@ -247,7 +247,7 @@ func TestLoggingWarnOnNotableAPIClientErrorsWithoutGroupTag(t *testing.T) {
 		if rec["level"] != "WARN" {
 			continue
 		}
-		if _, hasGroup := rec["group"]; hasGroup {
+		if _, hasGroupTag := rec["groupTag"]; hasGroupTag {
 			t.Fatalf("WARN log must never include group tag: %v", rec)
 		}
 		status := int(rec["status"].(float64))
@@ -295,7 +295,7 @@ func TestLoggingWarnOnSlowRequest(t *testing.T) {
 	for _, r := range parseLogRecords(t, buf) {
 		if r["level"] == "WARN" && r["msg"] == "slow http request" {
 			foundSlow = true
-			if _, hasGroup := r["group"]; hasGroup {
+			if _, hasGroupTag := r["groupTag"]; hasGroupTag {
 				t.Fatalf("slow request WARN must not include group tag: %v", r)
 			}
 			if r["route"] != "GET /api/v1/groups/{groupId}/events" {
@@ -357,14 +357,14 @@ func TestLoggingDebugSyncMetricsEphemeralTagAndUnmatchedRoute(t *testing.T) {
 		if rec["level"] != "DEBUG" {
 			continue
 		}
-		if g, ok := rec["group"].(string); ok {
-			if !hexTagRe.MatchString(g) {
-				t.Fatalf("invalid group tag format %q, want 8 lowercase hex chars", g)
+		if gT, ok := rec["groupTag"].(string); ok {
+			if !hexTagRe.MatchString(gT) {
+				t.Fatalf("invalid group tag format %q, want 8 lowercase hex chars", gT)
 			}
 			if tagFirst == "" {
-				tagFirst = g
-			} else if g != tagFirst {
-				t.Fatalf("expected stable group tag within process: got %q and %q", tagFirst, g)
+				tagFirst = gT
+			} else if gT != tagFirst {
+				t.Fatalf("expected stable group tag within process: got %q and %q", tagFirst, gT)
 			}
 		}
 
@@ -409,8 +409,8 @@ func TestLoggingDebugSyncMetricsEphemeralTagAndUnmatchedRoute(t *testing.T) {
 
 	var tagSecond string
 	for _, rec := range parseLogRecords(t, buf2) {
-		if g, ok := rec["group"].(string); ok {
-			tagSecond = g
+		if gT, ok := rec["groupTag"].(string); ok {
+			tagSecond = gT
 			break
 		}
 	}
@@ -515,7 +515,7 @@ func TestLoggingPanicRecovery(t *testing.T) {
 	for _, r := range parseLogRecords(t, buf) {
 		if r["level"] == "ERROR" && r["msg"] == "http handler panic recovered" {
 			sawError = true
-			if _, hasGroup := r["group"]; hasGroup {
+			if _, hasGroupTag := r["groupTag"]; hasGroupTag {
 				t.Fatalf("ERROR panic log must not include group tag: %v", r)
 			}
 			if r["route"] != "GET /api/v1/groups/{groupId}/events" {
@@ -564,7 +564,7 @@ func TestLoggingHealthzFailureAndStore5xxLogError(t *testing.T) {
 		if r["level"] != "ERROR" {
 			continue
 		}
-		if _, hasGroup := r["group"]; hasGroup {
+		if _, hasGroupTag := r["groupTag"]; hasGroupTag {
 			t.Fatalf("ERROR log must not include group tag: %v", r)
 		}
 		switch r["msg"] {

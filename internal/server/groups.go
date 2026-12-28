@@ -170,7 +170,7 @@ func handleCreateGroup(st store.Store, logger *slog.Logger, tagger *groupTagger)
 
 		if logger.Enabled(r.Context(), slog.LevelDebug) {
 			logger.Debug("group created",
-				"group", groupTag,
+				"groupTag", groupTag,
 				"created", res.Created,
 				"incoming", len(events),
 				"accepted", len(res.Accepted),
@@ -239,7 +239,7 @@ func handleListEvents(st store.Store, logger *slog.Logger, tagger *groupTagger) 
 
 		if logger.Enabled(r.Context(), slog.LevelDebug) {
 			logger.Debug("group events listed",
-				"group", groupTag,
+				"groupTag", groupTag,
 				"after", afterSeq,
 				"returned", len(res.Events),
 				"lastSeq", res.LastSeq,
@@ -314,7 +314,7 @@ func handleAppendEvents(st store.Store, logger *slog.Logger, tagger *groupTagger
 
 		if logger.Enabled(r.Context(), slog.LevelDebug) {
 			logger.Debug("group events appended",
-				"group", groupTag,
+				"groupTag", groupTag,
 				"incoming", len(events),
 				"accepted", len(res.Accepted),
 				"lastSeq", res.LastSeq,
