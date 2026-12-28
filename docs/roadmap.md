@@ -2,7 +2,7 @@
 
 * **Aktuelle Phase:** Phase 5 – Betrieb & Release v1 (Backend-Logging)
 * **Aktive Notebook-Quellen:** `snapshots/meta.md` + `snapshots/specs.md` + `snapshots/backend.md`
-* **Exakter nächster Schritt:** Arbeitspaket „Backend-Logging & Datensparsamkeit“ gemäß `docs/protocol.md` (Abschnitt 9 & 10) umsetzen (`FSPLIT_LOG_FORMAT`, stilles `INFO`, Request-/Recovery-Middleware, ephemeres Prozess-HMAC-Tag auf `DEBUG`, `/healthz`- und Cleanup-Logs) und über `make lint` + `make test-go` absichern.
+* **Exakter nächster Schritt:** Zusätzliche Datenbank-Backends (z. B. PostgreSQL über die gekapselte Speicherschnittstelle)
 
 ---
 
@@ -42,9 +42,11 @@
 - [x] **Gruppenlink direkt in der App öffnen** *(Konzept vor Umsetzung)*
   - Direkte Eingabe bzw. Einfügen eines Gruppenlinks (`https://<host>/#v1.<secret>` oder `#v1.<secret>`) innerhalb der App als pragmatischer Ausweg für fehlendes Link-Capturing in iOS-Homescreen-PWAs sowie In-App-Browser.
   - *Offener Konzeptpunkt:* Geeignete UI-Platzierung vor der Umsetzung klären und in `docs/ui.md` festhalten.
+* [ ] `selfParticipantId` in den Import-/Export mit aufnehmen
 
 ### Phase 5: Betrieb & Release v1
 * [x] Backend-Logging & Datensparsamkeit (`FSPLIT_LOG_FORMAT`, stilles `INFO`, `WARN` für auffällige API-Fehler/Slow-Requests, `DEBUG`-Request-/Sync-Logs inkl. ephemerem Prozess-HMAC-Gruppen-Tag, Panic-Recovery, `/healthz`-`ERROR`, `http.Server.ErrorLog`)
+* [ ] Zusätzliche Datenbank-Backends (z. B. PostgreSQL über die gekapselte Speicherschnittstelle)
 * [ ] Container-Build (einzelnes leichtgewichtiges Image) & Konfigurations-/Reverse-Proxy-Dokumentation (`README.md`)
 * [ ] End-to-End-Abnahme aller Kern- und Randfälle über die E2E-Suite (Offline-Erstellung, Ablauf/Read-Only, Konflikt-Auflösung, Undo, Link-Transfer)
 
@@ -61,9 +63,7 @@
 * [ ] Weiterführende clientseitige Auswertungen & Diagramme (z. B. Ausgaben pro Person, Zeitverlauf)
 * [ ] Unterstützung mehrerer Zahler in der Benutzeroberfläche (im Datenmodell ab v1 vorbereitet)
 * [ ] Weitere Sprachpakete (z. B. Französisch, Italienisch, Spanisch; optional RTL-Sprachen)
-* [ ] Zusätzliche Datenbank-Backends (z. B. PostgreSQL über die gekapselte Speicherschnittstelle)
 * [ ] Schneller 1-Tap-Zahlerwechsel im Ausgaben-Formular (z. B. Chips/Leiste mit „Du“ vorne für bequemes Erfassen fremder Belege)
-* [ ] `selfParticipantId` in den Import-/Export mit aufnehmen
 * [ ] **Verschlüsselte Link-Vault mit Recovery-Code (Wipe-/Multi-Device-Recovery):** Optionaler, clientseitig verschlüsselter Gruppen-Index auf dem Server,
   der sich über einen einzelnen Recovery-Code (z. B. im Passwortmanager) vollständig auf einem neuen oder geleerten Gerät rehydrieren lässt.
   *(Passkeys/WebAuthn PRF vorerst bewusst zurückgestellt, um keine Account-/WebAuthn-Komplexität einzuführen.)*
