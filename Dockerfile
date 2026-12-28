@@ -31,7 +31,7 @@ FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS go-builder
 
 ARG TARGETOS
 ARG TARGETARCH
-
+COPY scripts/collect-go-licenses.sh ./scripts/collect-go-licenses.sh
 WORKDIR /src
 
 # Download Go modules first for optimal layer caching.
@@ -56,6 +56,10 @@ RUN --mount=type=cache,target=/go/pkg/mod \
       -o /out/fsplit \
       ./cmd/fsplit
 
+# Collect third-party licenses
+COPY scripts/collect-go-licenses.sh ./scripts/collect-go-licenses.sh
+RUN CGO_ENABLED=0 sh ./scripts/collect-go-licenses.sh /out/THIRD_PARTY_NOTICES_GO.txt
+
 # Prepare least-privilege directory layout for the distroless runtime stage.
 # /app is root-owned (0755); /app/data is writable only by nonroot (65532:65532, 0750).
 RUN mkdir -p /out/app/data \
@@ -72,6 +76,10 @@ WORKDIR /app
 
 COPY --from=go-builder --chmod=0555 /out/fsplit /usr/local/bin/fsplit
 COPY --from=go-builder /out/app /app
+
+COPY --chmod=0644 LICENSE /usr/share/licenses/fsplit/LICENSE
+COPY --from=go-builder /out/THIRD_PARTY_NOTICES_GO.txt /usr/share/licenses/fsplit/THIRD_PARTY_NOTICES_GO.txt
+COPY --from=web-builder /src/web/dist/THIRD_PARTY_NOTICES.txt /usr/share/licenses/fsplit/THIRD_PARTY_NOTICES_WEB.txt
 
 USER 65532:65532
 

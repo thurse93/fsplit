@@ -16,9 +16,9 @@ docker-compose*.yaml
 # Documentation, snapshots, helper scripts & local tooling
 docs/
 snapshots/
-scripts/
+scripts/*
+!scripts/collect-go-licenses.sh
 README.md
-LICENSE*
 Makefile
 lefthook.yml
 

@@ -1,4 +1,4 @@
-.PHONY: setup hooks build-web build dev-api dev-web format lint test-go test-web test-e2e test clean
+.PHONY: setup hooks build-web build licenses dev-api dev-web format lint test-go test-web test-e2e test clean
 
 setup:
 	npm --prefix web install
@@ -14,6 +14,9 @@ build-web:
 build: build-web
 	mkdir -p build
 	go build -o build/fsplit ./cmd/fsplit
+
+licenses:
+	./scripts/collect-go-licenses.sh build/THIRD_PARTY_NOTICES_GO.txt
 
 dev-api:
 	go run ./cmd/fsplit
