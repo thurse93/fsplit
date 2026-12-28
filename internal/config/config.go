@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -41,6 +42,7 @@ const (
 	// Upper bound (~100 years) to prevent time.Duration int64 overflow (~292 years).
 	maxGroupTTLDays      = 36500
 	maxPopularCurrencies = 50
+	maxOperatorURLLength = 2048
 )
 
 var defaultPopularCurrencies = []string{
@@ -74,6 +76,8 @@ type Config struct {
 	GroupTTL          time.Duration
 	Announcement      string
 	PopularCurrencies []string
+	PrivacyURL        string
+	ImprintURL        string
 	LogLevel          slog.Level
 	LogFormat         LogFormat
 }
@@ -161,6 +165,16 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		popularCurrencies = parsed
 	}
 
+	privacyURL, err := parseOperatorURL("FSPLIT_PRIVACY_URL", lookupTrimmed(lookup, "FSPLIT_PRIVACY_URL"))
+	if err != nil {
+		return Config{}, err
+	}
+
+	imprintURL, err := parseOperatorURL("FSPLIT_IMPRINT_URL", lookupTrimmed(lookup, "FSPLIT_IMPRINT_URL"))
+	if err != nil {
+		return Config{}, err
+	}
+
 	return Config{
 		ListenAddr:        listenAddr,
 		DBBackend:         dbBackend,
@@ -171,6 +185,8 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		GroupTTL:          time.Duration(ttlDays) * 24 * time.Hour,
 		Announcement:      announcement,
 		PopularCurrencies: popularCurrencies,
+		PrivacyURL:        privacyURL,
+		ImprintURL:        imprintURL,
 		LogLevel:          logLevel,
 		LogFormat:         logFormat,
 	}, nil
@@ -442,4 +458,31 @@ func isISO4217Code(code string) bool {
 		}
 	}
 	return true
+}
+
+func parseOperatorURL(envName, trimmed string) (string, error) {
+	if trimmed == "" {
+		return "", nil
+	}
+	if len(trimmed) > maxOperatorURLLength {
+		return "", fmt.Errorf("invalid %s: exceeds maximum length of %d characters", envName, maxOperatorURLLength)
+	}
+	for _, r := range trimmed {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return "", fmt.Errorf("invalid %s: must not contain whitespace or control characters", envName)
+		}
+	}
+
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("invalid %s: %w", envName, err)
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return "", fmt.Errorf("invalid %s: scheme must be http or https", envName)
+	}
+	if parsed.Opaque != "" || parsed.Host == "" || parsed.Hostname() == "" {
+		return "", fmt.Errorf("invalid %s: must be an absolute URL with a non-empty host", envName)
+	}
+
+	return trimmed, nil
 }

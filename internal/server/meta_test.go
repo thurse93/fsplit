@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/thurse93/fsplit/internal/config"
 	"github.com/thurse93/fsplit/internal/server"
@@ -160,6 +161,67 @@ func TestMetaAnnouncementHashStabilityAndChange(t *testing.T) {
 	if idA == idB {
 		t.Fatalf("hash did not change for different announcement text: %q", idA)
 	}
+}
+
+func TestMetaLegalURLs(t *testing.T) {
+	t.Run("unset legal urls serialize as explicit nulls", func(t *testing.T) {
+		h := server.New(fstest.MapFS{}, nil)
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/meta", nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d", rec.Code)
+		}
+
+		var raw map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+			t.Fatalf("decode json: %v", err)
+		}
+
+		legal, ok := raw["legal"].(map[string]any)
+		if !ok {
+			t.Fatalf("expected legal object, got %#v", raw["legal"])
+		}
+		if v, exists := legal["privacyUrl"]; !exists || v != nil {
+			t.Fatalf("expected privacyUrl=null, got exists=%v val=%#v", exists, v)
+		}
+		if v, exists := legal["imprintUrl"]; !exists || v != nil {
+			t.Fatalf("expected imprintUrl=null, got exists=%v val=%#v", exists, v)
+		}
+	})
+
+	t.Run("configured legal urls are trimmed and returned", func(t *testing.T) {
+		h := server.New(
+			fstest.MapFS{},
+			nil,
+			server.WithPrivacyURL("  https://legal.example.com/privacy  "),
+			server.WithImprintURL("https://legal.example.com/imprint"),
+		)
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/meta", nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d", rec.Code)
+		}
+
+		var body struct {
+			Legal struct {
+				PrivacyURL *string `json:"privacyUrl"`
+				ImprintURL *string `json:"imprintUrl"`
+			} `json:"legal"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode json: %v", err)
+		}
+		if body.Legal.PrivacyURL == nil || *body.Legal.PrivacyURL != "https://legal.example.com/privacy" {
+			t.Fatalf("unexpected privacyUrl: %#v", body.Legal.PrivacyURL)
+		}
+		if body.Legal.ImprintURL == nil || *body.Legal.ImprintURL != "https://legal.example.com/imprint" {
+			t.Fatalf("unexpected imprintUrl: %#v", body.Legal.ImprintURL)
+		}
+	})
 }
 
 func TestMetaWithPopularCurrencies(t *testing.T) {

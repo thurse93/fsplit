@@ -1,5 +1,10 @@
-import type { ActiveAnnouncement, InstanceMetaResult } from '../sync/engine';
+import type { ActiveAnnouncement, InstanceLegalLinks, InstanceMetaResult } from '../sync/engine';
 import { areCurrencyListsEqual } from '../sync/popularCurrencies';
+
+export const EMPTY_INSTANCE_LEGAL_LINKS: InstanceLegalLinks = {
+  privacyUrl: null,
+  imprintUrl: null,
+};
 
 export interface InstanceMetaControllerOptions {
   readonly initialPopularCurrencies?: readonly string[];
@@ -7,24 +12,27 @@ export interface InstanceMetaControllerOptions {
   readonly dismissAnnouncement: (announcementId: string) => Promise<void>;
   readonly onAnnouncementChange: (announcement: ActiveAnnouncement | null) => void;
   readonly onPopularCurrenciesChange: (codes: readonly string[] | undefined) => void;
+  readonly onLegalChange: (legal: InstanceLegalLinks) => void;
 }
 
 /**
- * Coordinates `/api/v1/meta` refreshes for both operator announcements and
- * cached popular currencies while preventing stale in-flight responses from
- * overwriting newer state or resurrecting dismissed announcements.
+ * Coordinates `/api/v1/meta` refreshes for operator announcements, cached popular
+ * currencies, and session-scoped legal links while preventing stale in-flight
+ * responses from overwriting newer state or resurrecting dismissed announcements.
  */
 export class InstanceMetaController {
   private readonly fetchMeta: () => Promise<InstanceMetaResult>;
   private readonly dismissAnnouncement: (announcementId: string) => Promise<void>;
   private readonly onAnnouncementChange: (announcement: ActiveAnnouncement | null) => void;
   private readonly onPopularCurrenciesChange: (codes: readonly string[] | undefined) => void;
+  private readonly onLegalChange: (legal: InstanceLegalLinks) => void;
 
   private metaSeq = 0;
   private announcementSeq = 0;
   private disposed = false;
   private currentAnnouncement: ActiveAnnouncement | null = null;
   private currentPopularCurrencies: readonly string[] | undefined;
+  private currentLegal: InstanceLegalLinks = EMPTY_INSTANCE_LEGAL_LINKS;
   private readonly locallyDismissedIds = new Set<string>();
 
   constructor(options: InstanceMetaControllerOptions) {
@@ -32,6 +40,7 @@ export class InstanceMetaController {
     this.dismissAnnouncement = options.dismissAnnouncement;
     this.onAnnouncementChange = options.onAnnouncementChange;
     this.onPopularCurrenciesChange = options.onPopularCurrenciesChange;
+    this.onLegalChange = options.onLegalChange;
     this.currentPopularCurrencies = options.initialPopularCurrencies;
   }
 
@@ -57,7 +66,8 @@ export class InstanceMetaController {
     }
 
     if (!result.ok) {
-      // Never show stale announcements offline, but retain cached popular currencies.
+      // Never show stale announcements offline, but retain cached popular currencies
+      // and session-loaded legal links in memory.
       if (announcementSeq === this.announcementSeq) {
         this.setCurrentAnnouncement(null);
       }
@@ -67,6 +77,8 @@ export class InstanceMetaController {
     if (result.popularCurrencies) {
       this.setCurrentPopularCurrencies(result.popularCurrencies);
     }
+
+    this.setCurrentLegal(result.legal);
 
     if (announcementSeq === this.announcementSeq) {
       const nextAnnouncement =
@@ -123,5 +135,17 @@ export class InstanceMetaController {
 
     this.currentPopularCurrencies = next;
     this.onPopularCurrenciesChange(next);
+  }
+
+  private setCurrentLegal(next: InstanceLegalLinks): void {
+    if (
+      this.currentLegal.privacyUrl === next.privacyUrl &&
+      this.currentLegal.imprintUrl === next.imprintUrl
+    ) {
+      return;
+    }
+
+    this.currentLegal = next;
+    this.onLegalChange(next);
   }
 }

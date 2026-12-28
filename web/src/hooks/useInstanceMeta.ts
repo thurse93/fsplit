@@ -1,18 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { useAppServices } from '../context/appContext';
-import type { ActiveAnnouncement } from '../sync/engine';
-import { InstanceMetaController } from './instanceMetaController';
+import type { ActiveAnnouncement, InstanceLegalLinks } from '../sync/engine';
+import { EMPTY_INSTANCE_LEGAL_LINKS, InstanceMetaController } from './instanceMetaController';
 
 export interface UseInstanceMetaResult {
   readonly announcement: ActiveAnnouncement | null;
   readonly popularCurrencies: readonly string[] | undefined;
+  readonly legal: InstanceLegalLinks;
   readonly dismissAnnouncement: () => void;
 }
 
 /**
  * Loads `/api/v1/meta` at app startup, on foreground return (`visibilitychange`),
  * and on network reconnect (`online`). Announcements clear offline/on error,
- * while popular currencies hydrate from IndexedDB cache and stay available offline.
+ * popular currencies hydrate from IndexedDB cache, and legal links stay in memory
+ * for the current session without IndexedDB persistence.
  */
 export function useInstanceMeta(): UseInstanceMetaResult {
   const { engine, initialPopularCurrencies } = useAppServices();
@@ -20,6 +22,7 @@ export function useInstanceMeta(): UseInstanceMetaResult {
   const [popularCurrencies, setPopularCurrencies] = useState<readonly string[] | undefined>(
     initialPopularCurrencies,
   );
+  const [legal, setLegal] = useState<InstanceLegalLinks>(EMPTY_INSTANCE_LEGAL_LINKS);
   const controllerRef = useRef<InstanceMetaController | null>(null);
 
   useEffect(() => {
@@ -31,6 +34,7 @@ export function useInstanceMeta(): UseInstanceMetaResult {
       dismissAnnouncement: (id) => engine.dismissAnnouncement(id),
       onAnnouncementChange: (next) => setAnnouncement(next),
       onPopularCurrenciesChange: (next) => setPopularCurrencies(next),
+      onLegalChange: (next) => setLegal(next),
     });
     controllerRef.current = controller;
 
@@ -62,5 +66,5 @@ export function useInstanceMeta(): UseInstanceMetaResult {
     void controllerRef.current?.dismiss();
   }, []);
 
-  return { announcement, popularCurrencies, dismissAnnouncement };
+  return { announcement, popularCurrencies, legal, dismissAnnouncement };
 }

@@ -32,6 +32,7 @@ import {
   MetaApiResponse,
 } from './apiClient';
 import { parseAnnouncementText, type AnnouncementToken } from './announcement';
+import { parseSafeHttpUrl } from './safeUrl';
 import { normalizePopularCurrencyCodes, serializePopularCurrencies } from './popularCurrencies';
 
 export const MIN_INITIAL_PARTICIPANTS = 2;
@@ -113,11 +114,17 @@ export interface ActiveAnnouncement {
   readonly tokens: readonly AnnouncementToken[];
 }
 
+export interface InstanceLegalLinks {
+  readonly privacyUrl: string | null;
+  readonly imprintUrl: string | null;
+}
+
 export type InstanceMetaResult =
   | {
       readonly ok: true;
       readonly announcement: ActiveAnnouncement | null;
       readonly popularCurrencies: readonly string[] | undefined;
+      readonly legal: InstanceLegalLinks;
     }
   | {
       readonly ok: false;
@@ -768,10 +775,16 @@ export class SyncEngine {
       }
     }
 
+    const legal: InstanceLegalLinks = {
+      privacyUrl: parseSafeHttpUrl(meta.legal?.privacyUrl),
+      imprintUrl: parseSafeHttpUrl(meta.legal?.imprintUrl),
+    };
+
     return {
       ok: true,
       announcement,
       popularCurrencies,
+      legal,
     };
   }
 

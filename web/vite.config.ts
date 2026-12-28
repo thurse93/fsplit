@@ -14,6 +14,11 @@ interface BundledPackage {
 
 const LICENSE_FILE_PATTERN = /^(license|licence|notice|copying|patents)([._-].+)?$/i;
 
+function resolveAppVersion(): string {
+  const raw = process.env.FSPLIT_APP_VERSION?.trim();
+  return raw && raw.length > 0 ? raw : 'dev';
+}
+
 function findBundledPackage(moduleId: string): BundledPackage | null {
   if (moduleId.startsWith('\0')) {
     return null;
@@ -92,6 +97,9 @@ function formatWebNotices(packages: ReadonlyMap<string, BundledPackage>): string
 }
 
 export default defineConfig({
+  define: {
+    __APP_VERSION__: JSON.stringify(resolveAppVersion()),
+  },
   plugins: [
     preact(),
     tailwindcss(),
@@ -131,10 +139,14 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest}'],
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest}', 'THIRD_PARTY_NOTICES.txt'],
         cleanupOutdatedCaches: true,
         navigateFallback: 'index.html',
-        navigateFallbackDenylist: [/^\/api(?:\/|$)/, /^\/healthz(?:\/|$)/],
+        navigateFallbackDenylist: [
+          /^\/api(?:\/|$)/,
+          /^\/healthz(?:\/|$)/,
+          /^\/THIRD_PARTY_NOTICES\.txt$/,
+        ],
         clientsClaim: true,
         skipWaiting: true,
       },

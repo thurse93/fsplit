@@ -33,6 +33,8 @@ type Option func(*options)
 type options struct {
 	announcement         string
 	popularCurrencies    []string
+	privacyURL           string
+	imprintURL           string
 	logger               *slog.Logger
 	slowRequestThreshold time.Duration
 }
@@ -48,6 +50,20 @@ func WithAnnouncement(text string) Option {
 func WithPopularCurrencies(codes []string) Option {
 	return func(o *options) {
 		o.popularCurrencies = slices.Clone(codes)
+	}
+}
+
+// WithPrivacyURL configures the optional operator privacy policy URL exposed via GET /api/v1/meta.
+func WithPrivacyURL(rawURL string) Option {
+	return func(o *options) {
+		o.privacyURL = rawURL
+	}
+}
+
+// WithImprintURL configures the optional operator imprint URL exposed via GET /api/v1/meta.
+func WithImprintURL(rawURL string) Option {
+	return func(o *options) {
+		o.imprintURL = rawURL
 	}
 }
 
@@ -91,7 +107,7 @@ func New(staticFS fs.FS, st store.Store, opts ...Option) http.Handler {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", handleHealthz(st, logger))
-	mux.HandleFunc("GET /api/v1/meta", handleMeta(cfg.announcement, cfg.popularCurrencies))
+	mux.HandleFunc("GET /api/v1/meta", handleMeta(cfg.announcement, cfg.popularCurrencies, cfg.privacyURL, cfg.imprintURL))
 	mux.HandleFunc("POST /api/v1/groups", handleCreateGroup(st, logger, tagger))
 	mux.HandleFunc("GET /api/v1/groups/{groupId}/events", handleListEvents(st, logger, tagger))
 	mux.HandleFunc("POST /api/v1/groups/{groupId}/events", handleAppendEvents(st, logger, tagger))

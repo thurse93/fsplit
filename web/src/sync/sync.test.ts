@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { generateGroupSecret, type EncryptedEventEnvelope } from '../crypto';
 import type { DomainEventPayload } from '../domain';
 import { FsplitStorage, openFsplitStorage } from '../storage';
@@ -7,7 +7,9 @@ import {
   ApiError,
   FetchApiClient,
   parseAnnouncementText,
+  parseSafeHttpUrl,
   SyncEngine,
+  type MetaLegalResponse,
   type ServerAnnouncement,
   type ServerEventEnvelope,
 } from './index';
@@ -32,6 +34,7 @@ class MockBlindPeerServer {
   readonly groups = new Map<string, MockServerGroup>();
   announcement: ServerAnnouncement | null = null;
   popularCurrencies: readonly string[] = ['USD', 'EUR', 'GBP'];
+  legal: MetaLegalResponse | undefined = { privacyUrl: null, imprintUrl: null };
   offline = false;
   failNextPushAfterWrite = false;
   requestCount = 0;
@@ -57,6 +60,7 @@ class MockBlindPeerServer {
         protocolVersion: 1,
         announcement: this.announcement,
         popularCurrencies: this.popularCurrencies,
+        ...(this.legal !== undefined ? { legal: this.legal } : {}),
       });
     }
 
@@ -621,6 +625,56 @@ describe('SyncEngine lifecycle & synchronization', () => {
     expect(await storageA.getAppState('popularCurrencies')).toBe(JSON.stringify(['CHF', 'EUR']));
   });
 
+  it('defensively validates legal URLs from /api/v1/meta without persisting them to IndexedDB', async () => {
+    const setAppStateSpy = vi.spyOn(storageA, 'setAppState');
+    server.popularCurrencies = ['EUR'];
+    server.legal = {
+      privacyUrl: '  https://legal.example.com/privacy  ',
+      imprintUrl: 'javascript:alert(1)',
+    };
+
+    const result = await engineA.fetchInstanceMeta();
+    expect(result).toEqual({
+      ok: true,
+      announcement: null,
+      popularCurrencies: ['EUR'],
+      legal: {
+        privacyUrl: 'https://legal.example.com/privacy',
+        imprintUrl: null,
+      },
+    });
+    expect(setAppStateSpy).toHaveBeenCalledTimes(1);
+    expect(setAppStateSpy).toHaveBeenCalledWith('popularCurrencies', JSON.stringify(['EUR']));
+  });
+
+  it('treats missing or malformed legal payloads from /api/v1/meta as null links', async () => {
+    server.legal = undefined;
+    const missing = await engineA.fetchInstanceMeta();
+    expect(missing).toMatchObject({
+      ok: true,
+      legal: { privacyUrl: null, imprintUrl: null },
+    });
+
+    const malformedApi = new FetchApiClient({
+      fetchFn: async () =>
+        new Response(
+          JSON.stringify({
+            protocolVersion: 1,
+            announcement: null,
+            legal: { privacyUrl: 42, imprintUrl: true },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      baseUrl: 'https://fsplit.test',
+    });
+    const malformedEngine = new SyncEngine({ storage: storageA, api: malformedApi });
+    const malformed = await malformedEngine.fetchInstanceMeta();
+    expect(malformed).toMatchObject({
+      ok: true,
+      legal: { privacyUrl: null, imprintUrl: null },
+    });
+  });
+
   it('propagates ApiError on HTTP failures properly', async () => {
     const api = new FetchApiClient({
       fetchFn: async () =>
@@ -666,5 +720,42 @@ describe('parseAnnouncementText (XSS-safe token parser)', () => {
       },
       { type: 'italic', text: 'ok' },
     ]);
+  });
+});
+
+describe('parseSafeHttpUrl', () => {
+  it('accepts valid http/https URLs up to 2048 chars and trims surrounding whitespace', () => {
+    const maxValid = `https://legal.example.com/${'a'.repeat(2048 - 'https://legal.example.com/'.length)}`;
+    expect(parseSafeHttpUrl('  https://legal.example.com/privacy?a=1#s  ')).toBe(
+      'https://legal.example.com/privacy?a=1#s',
+    );
+    expect(parseSafeHttpUrl('http://legal.example.com:8080/imprint')).toBe(
+      'http://legal.example.com:8080/imprint',
+    );
+    expect(parseSafeHttpUrl(maxValid)).toBe(maxValid);
+  });
+
+  it('rejects non-http(s) schemes, relative paths, control chars, whitespace, and overly long URLs', () => {
+    const tooLong = `https://legal.example.com/${'a'.repeat(2049 - 'https://legal.example.com/'.length)}`;
+    for (const invalid of [
+      null,
+      undefined,
+      123,
+      '',
+      '   ',
+      '/privacy',
+      '//legal.example.com/privacy',
+      'javascript:alert(1)',
+      'data:text/html,hi',
+      'mailto:ops@example.com',
+      'ftp://legal.example.com/privacy',
+      'https://legal.example.com/my privacy',
+      'https://legal.example.com/privacy\nnext',
+      'https://legal.example.com/privacy\u0000',
+      'https://legal.example.com/privacy\u007f',
+      tooLong,
+    ]) {
+      expect(parseSafeHttpUrl(invalid)).toBeNull();
+    }
   });
 });

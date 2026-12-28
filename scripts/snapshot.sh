@@ -16,9 +16,6 @@ TEST_IGNORE="**/*_test.go,**/*.test.ts,**/*.test.tsx,**/*.spec.ts"
 
 # Active UI focus files for the current work package (update per task in docs/roadmap.md)
 UI_FOCUS_INCLUDE="\
-web/src/sync/announcement.ts,\
-web/src/sync/apiClient.ts,\
-web/src/sync/engine.ts,\
 web/src/screens/HomeScreen.tsx,\
 web/src/components/AppSettingsSheet.tsx,\
 "

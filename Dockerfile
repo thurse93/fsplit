@@ -22,7 +22,8 @@ RUN --mount=type=cache,target=/root/.npm \
 COPY web/index.html web/tsconfig.json web/vite.config.ts ./
 COPY web/public ./public
 COPY web/src ./src
-RUN npm run build && rm -f dist/.gitkeep
+ARG VERSION="dev"
+RUN FSPLIT_APP_VERSION="${VERSION}" npm run build && rm -f dist/.gitkeep
 
 # ------------------------------------------------------------------------------
 # Stage 2: Cross-compile static Go binary (CGO-free) with embedded frontend

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { ActiveAnnouncement, InstanceMetaResult } from '../sync/engine';
-import { InstanceMetaController } from './instanceMetaController';
+import type { ActiveAnnouncement, InstanceLegalLinks, InstanceMetaResult } from '../sync/engine';
+import { EMPTY_INSTANCE_LEGAL_LINKS, InstanceMetaController } from './instanceMetaController';
 
 function makeAnnouncement(id: string, text: string): ActiveAnnouncement {
   return { id, text, tokens: [{ type: 'text', text }] };
@@ -16,10 +16,12 @@ describe('InstanceMetaController', () => {
       fetchMeta: async () => ({
         ok: true,
         announcement: makeAnnouncement('a1', 'Maintenance'),
+        legal: EMPTY_INSTANCE_LEGAL_LINKS,
         popularCurrencies: ['CHF', 'EUR'],
       }),
       dismissAnnouncement: vi.fn(async () => {}),
       onAnnouncementChange: (next) => announcements.push(next),
+      onLegalChange: () => undefined,
       onPopularCurrenciesChange: (next) => currencies.push(next),
     });
 
@@ -41,11 +43,13 @@ describe('InstanceMetaController', () => {
           ? {
               ok: true,
               announcement: makeAnnouncement('a1', 'Online notice'),
+              legal: EMPTY_INSTANCE_LEGAL_LINKS,
               popularCurrencies: ['CHF', 'EUR'],
             }
           : { ok: false },
       dismissAnnouncement: vi.fn(async () => {}),
       onAnnouncementChange: (next) => announcements.push(next),
+      onLegalChange: () => undefined,
       onPopularCurrenciesChange: (next) => currencies.push(next),
     });
 
@@ -67,6 +71,7 @@ describe('InstanceMetaController', () => {
       .mockResolvedValueOnce({
         ok: true,
         announcement: makeAnnouncement('a1', 'Banner'),
+        legal: EMPTY_INSTANCE_LEGAL_LINKS,
         popularCurrencies: ['USD'],
       })
       .mockImplementationOnce(
@@ -82,6 +87,7 @@ describe('InstanceMetaController', () => {
       fetchMeta,
       dismissAnnouncement,
       onAnnouncementChange: (next) => announcements.push(next),
+      onLegalChange: () => undefined,
       onPopularCurrenciesChange: (next) => currencies.push(next),
     });
 
@@ -92,6 +98,7 @@ describe('InstanceMetaController', () => {
     resolvePending?.({
       ok: true,
       announcement: makeAnnouncement('a1', 'Banner'),
+      legal: EMPTY_INSTANCE_LEGAL_LINKS,
       popularCurrencies: ['GBP', 'EUR'],
     });
     await inFlight;
@@ -113,6 +120,7 @@ describe('InstanceMetaController', () => {
         }),
       dismissAnnouncement: vi.fn(async () => {}),
       onAnnouncementChange: (next) => announcements.push(next),
+      onLegalChange: () => undefined,
       onPopularCurrenciesChange: (next) => currencies.push(next),
     });
 
@@ -122,6 +130,7 @@ describe('InstanceMetaController', () => {
     resolvers[1]?.({
       ok: true,
       announcement: makeAnnouncement('a2', 'Newer'),
+      legal: EMPTY_INSTANCE_LEGAL_LINKS,
       popularCurrencies: ['JPY', 'USD'],
     });
     await second;
@@ -129,11 +138,125 @@ describe('InstanceMetaController', () => {
     resolvers[0]?.({
       ok: true,
       announcement: makeAnnouncement('a1', 'Stale'),
+      legal: EMPTY_INSTANCE_LEGAL_LINKS,
       popularCurrencies: ['CHF'],
     });
     await first;
 
     expect(announcements).toEqual([makeAnnouncement('a2', 'Newer')]);
     expect(currencies).toEqual([['JPY', 'USD']]);
+  });
+
+  it('updates legal links on success and retains them in memory on subsequent offline failures', async () => {
+    const legalHistory: InstanceLegalLinks[] = [];
+    let response: InstanceMetaResult = {
+      ok: true,
+      announcement: null,
+      popularCurrencies: undefined,
+      legal: {
+        privacyUrl: 'https://legal.example.com/privacy',
+        imprintUrl: null,
+      },
+    };
+
+    const controller = new InstanceMetaController({
+      fetchMeta: async () => response,
+      dismissAnnouncement: async () => undefined,
+      onAnnouncementChange: () => undefined,
+      onPopularCurrenciesChange: () => undefined,
+      onLegalChange: (next) => legalHistory.push(next),
+    });
+
+    await controller.refresh();
+    expect(legalHistory).toEqual([
+      { privacyUrl: 'https://legal.example.com/privacy', imprintUrl: null },
+    ]);
+
+    // Offline/error refresh must retain session-loaded legal links.
+    response = { ok: false };
+    await controller.refresh();
+    expect(legalHistory).toHaveLength(1);
+
+    // Deduplication: identical response triggers no duplicate callback.
+    response = {
+      ok: true,
+      announcement: null,
+      popularCurrencies: undefined,
+      legal: {
+        privacyUrl: 'https://legal.example.com/privacy',
+        imprintUrl: null,
+      },
+    };
+    await controller.refresh();
+    expect(legalHistory).toHaveLength(1);
+
+    // Server later removes legal links -> clears back to nulls.
+    response = {
+      ok: true,
+      announcement: null,
+      popularCurrencies: undefined,
+      legal: EMPTY_INSTANCE_LEGAL_LINKS,
+    };
+    await controller.refresh();
+    expect(legalHistory).toEqual([
+      { privacyUrl: 'https://legal.example.com/privacy', imprintUrl: null },
+      { privacyUrl: null, imprintUrl: null },
+    ]);
+
+    controller.dispose();
+  });
+
+  it('ignores stale in-flight legal updates when a newer refresh finishes first', async () => {
+    const legalHistory: InstanceLegalLinks[] = [];
+    let resolveFirst!: (value: InstanceMetaResult) => void;
+    let call = 0;
+
+    const controller = new InstanceMetaController({
+      fetchMeta: () => {
+        call += 1;
+        if (call === 1) {
+          return new Promise<InstanceMetaResult>((resolve) => {
+            resolveFirst = resolve;
+          });
+        }
+        return Promise.resolve({
+          ok: true,
+          announcement: null,
+          popularCurrencies: undefined,
+          legal: {
+            privacyUrl: 'https://legal.example.com/privacy-v2',
+            imprintUrl: 'https://legal.example.com/imprint-v2',
+          },
+        });
+      },
+      dismissAnnouncement: async () => undefined,
+      onAnnouncementChange: () => undefined,
+      onPopularCurrenciesChange: () => undefined,
+      onLegalChange: (next) => legalHistory.push(next),
+    });
+
+    const first = controller.refresh();
+    const second = controller.refresh();
+    await second;
+
+    resolveFirst({
+      ok: true,
+      announcement: null,
+      popularCurrencies: undefined,
+      legal: {
+        privacyUrl: 'https://legal.example.com/stale',
+        imprintUrl: null,
+      },
+    });
+    await first;
+
+    expect(legalHistory).toEqual([
+      {
+        privacyUrl: 'https://legal.example.com/privacy-v2',
+        imprintUrl: 'https://legal.example.com/imprint-v2',
+      },
+    ]);
+
+    controller.dispose();
   });
 });

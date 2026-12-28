@@ -190,6 +190,8 @@ func main() {
 			st,
 			server.WithPopularCurrencies(cfg.PopularCurrencies),
 			server.WithAnnouncement(cfg.Announcement),
+			server.WithPrivacyURL(cfg.PrivacyURL),
+			server.WithImprintURL(cfg.ImprintURL),
 			server.WithLogger(logger),
 		),
 		ErrorLog:          slog.NewLogLogger(logHandler, slog.LevelWarn),
@@ -214,6 +216,8 @@ func main() {
 			"logFormat", string(cfg.LogFormat),
 			"announcementConfigured", cfg.Announcement != "",
 			"popularCurrencies", cfg.PopularCurrencies,
+			"privacyURLConfigured", cfg.PrivacyURL != "",
+			"imprintURLConfigured", cfg.ImprintURL != "",
 		)
 		logger.Info("starting fsplit server", startAttrs...)
 

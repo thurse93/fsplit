@@ -11,6 +11,7 @@ export {
   type FetchApiClientOptions,
   type FsplitApiClient,
   type ListEventsApiResponse,
+  type MetaLegalResponse,
   type MetaApiResponse,
   type ServerAnnouncement,
   type ServerEventEnvelope,
@@ -21,6 +22,7 @@ export {
   type ActiveAnnouncement,
   type CreatedLocalGroup,
   type CreateLocalGroupInput,
+  type InstanceLegalLinks,
   type InstanceMetaResult,
   type LoadedGroup,
   type OpenGroupFromSecretResult,
@@ -34,3 +36,4 @@ export {
   parseStoredPopularCurrencies,
   serializePopularCurrencies,
 } from './popularCurrencies';
+export { MAX_EXTERNAL_URL_LENGTH, parseSafeHttpUrl } from './safeUrl';

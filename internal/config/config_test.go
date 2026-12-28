@@ -41,6 +41,8 @@ func TestLoadDefaults(t *testing.T) {
 				"FSPLIT_POSTGRES_PASSWORD_FILE": " \t ",
 				"FSPLIT_GROUP_TTL_DAYS":         "",
 				"FSPLIT_ANNOUNCEMENT":           "  \n ",
+				"FSPLIT_PRIVACY_URL":            " \t ",
+				"FSPLIT_IMPRINT_URL":            "\n ",
 				"FSPLIT_LOG_LEVEL":              " ",
 			},
 		},
@@ -77,6 +79,12 @@ func TestLoadDefaults(t *testing.T) {
 			if cfg.Announcement != "" {
 				t.Errorf("Announcement = %q, want empty", cfg.Announcement)
 			}
+			if cfg.PrivacyURL != "" {
+				t.Errorf("PrivacyURL = %q, want empty", cfg.PrivacyURL)
+			}
+			if cfg.ImprintURL != "" {
+				t.Errorf("ImprintURL = %q, want empty", cfg.ImprintURL)
+			}
 			if cfg.LogLevel != config.DefaultLogLevel {
 				t.Errorf("LogLevel = %v, want %v", cfg.LogLevel, config.DefaultLogLevel)
 			}
@@ -92,6 +100,8 @@ func TestLoadCustomValues(t *testing.T) {
 		"FSPLIT_SQLITE_PATH":    " /var/lib/fsplit/app.db ",
 		"FSPLIT_GROUP_TTL_DAYS": " 30 ",
 		"FSPLIT_ANNOUNCEMENT":   "  Maintenance at **03:00 UTC**.  \n",
+		"FSPLIT_PRIVACY_URL":    "  https://legal.example.com/privacy  ",
+		"FSPLIT_IMPRINT_URL":    "  https://legal.example.com/imprint  ",
 		"FSPLIT_LOG_LEVEL":      " DEBUG ",
 	}))
 	if err != nil {
@@ -116,8 +126,95 @@ func TestLoadCustomValues(t *testing.T) {
 	if cfg.Announcement != "Maintenance at **03:00 UTC**." {
 		t.Errorf("Announcement = %q, want trimmed text", cfg.Announcement)
 	}
+	if cfg.PrivacyURL != "https://legal.example.com/privacy" {
+		t.Errorf("PrivacyURL = %q, want trimmed URL", cfg.PrivacyURL)
+	}
+	if cfg.ImprintURL != "https://legal.example.com/imprint" {
+		t.Errorf("ImprintURL = %q, want trimmed URL", cfg.ImprintURL)
+	}
 	if cfg.LogLevel != slog.LevelDebug {
 		t.Errorf("LogLevel = %v, want %v", cfg.LogLevel, slog.LevelDebug)
+	}
+}
+
+func TestLoadOperatorLegalURLs(t *testing.T) {
+	t.Parallel()
+
+	maxValidURL := "https://legal.example.com/" + strings.Repeat("a", 2048-len("https://legal.example.com/"))
+	tooLongURL := maxValidURL + "a"
+
+	t.Run("trims valid urls and treats whitespace as disabled", func(t *testing.T) {
+		t.Parallel()
+
+		cfg, err := config.Load(mapLookup(map[string]string{
+			"FSPLIT_PRIVACY_URL": "  https://legal.example.com/privacy?lang=de#top  ",
+			"FSPLIT_IMPRINT_URL": "   ",
+		}))
+		if err != nil {
+			t.Fatalf("Load() error = %v", err)
+		}
+		if cfg.PrivacyURL != "https://legal.example.com/privacy?lang=de#top" {
+			t.Fatalf("PrivacyURL = %q, want trimmed URL", cfg.PrivacyURL)
+		}
+		if cfg.ImprintURL != "" {
+			t.Fatalf("ImprintURL = %q, want empty", cfg.ImprintURL)
+		}
+	})
+
+	t.Run("accepts http, uppercase scheme, and exact max length 2048", func(t *testing.T) {
+		t.Parallel()
+
+		cfg, err := config.Load(mapLookup(map[string]string{
+			"FSPLIT_PRIVACY_URL": maxValidURL,
+			"FSPLIT_IMPRINT_URL": "HTTP://legal.example.com:8080/imprint",
+		}))
+		if err != nil {
+			t.Fatalf("Load() error = %v", err)
+		}
+		if cfg.PrivacyURL != maxValidURL {
+			t.Fatalf("PrivacyURL length = %d, want 2048", len(cfg.PrivacyURL))
+		}
+		if cfg.ImprintURL != "HTTP://legal.example.com:8080/imprint" {
+			t.Fatalf("ImprintURL = %q, want HTTP URL", cfg.ImprintURL)
+		}
+	})
+
+	invalidCases := []struct {
+		name  string
+		value string
+	}{
+		{"relative path", "/privacy"},
+		{"scheme-relative", "//legal.example.com/privacy"},
+		{"javascript scheme", "javascript:alert(1)"},
+		{"mailto scheme", "mailto:ops@example.com"},
+		{"ftp scheme", "ftp://example.com/privacy"},
+		{"opaque url", "https:example.com/privacy"},
+		{"missing host", "https:///privacy"},
+		{"port without host", "https://:8080/privacy"},
+		{"embedded space", "https://legal.example.com/my privacy"},
+		{"embedded newline", "https://legal.example.com/privacy\nfoo"},
+		{"embedded tab", "https://legal.example.com/privacy\tfoo"},
+		{"null control char", "https://legal.example.com/privacy\x00"},
+		{"del control char", "https://legal.example.com/privacy\x7f"},
+		{"exceeds max length", tooLongURL},
+	}
+
+	for _, tc := range invalidCases {
+		for _, envKey := range []string{"FSPLIT_PRIVACY_URL", "FSPLIT_IMPRINT_URL"} {
+			t.Run(envKey+"_"+tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				_, err := config.Load(mapLookup(map[string]string{
+					envKey: tc.value,
+				}))
+				if err == nil {
+					t.Fatalf("Load(%s=%q) error = nil, want error", envKey, tc.value)
+				}
+				if !strings.Contains(err.Error(), envKey) {
+					t.Fatalf("Load() error = %q, want substring %q", err.Error(), envKey)
+				}
+			})
+		}
 	}
 }
 
@@ -653,6 +750,8 @@ func TestLoadFromEnv(t *testing.T) {
 	t.Setenv("FSPLIT_POSTGRES_PASSWORD_FILE", "")
 	t.Setenv("FSPLIT_GROUP_TTL_DAYS", "14")
 	t.Setenv("FSPLIT_ANNOUNCEMENT", "Hello")
+	t.Setenv("FSPLIT_PRIVACY_URL", "https://legal.example.com/privacy")
+	t.Setenv("FSPLIT_IMPRINT_URL", "https://legal.example.com/imprint")
 	t.Setenv("FSPLIT_LOG_LEVEL", "warn")
 
 	cfg, err := config.LoadFromEnv()
@@ -664,6 +763,8 @@ func TestLoadFromEnv(t *testing.T) {
 		cfg.SQLitePath != ":memory:" ||
 		cfg.GroupTTLDays != 14 ||
 		cfg.Announcement != "Hello" ||
+		cfg.PrivacyURL != "https://legal.example.com/privacy" ||
+		cfg.ImprintURL != "https://legal.example.com/imprint" ||
 		cfg.LogLevel != slog.LevelWarn {
 		t.Fatalf("unexpected config: %+v", cfg)
 	}

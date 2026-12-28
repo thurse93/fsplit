@@ -66,10 +66,16 @@ export interface ServerAnnouncement {
   readonly text: string;
 }
 
+export interface MetaLegalResponse {
+  readonly privacyUrl: string | null;
+  readonly imprintUrl: string | null;
+}
+
 export interface MetaApiResponse {
   readonly protocolVersion: number;
   readonly announcement: ServerAnnouncement | null;
-  readonly popularCurrencies: readonly string[];
+  readonly popularCurrencies?: readonly string[];
+  readonly legal?: MetaLegalResponse | null;
 }
 
 export interface FsplitApiClient {
@@ -100,6 +106,16 @@ export interface FetchApiClientOptions {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseMetaLegal(raw: unknown): MetaLegalResponse {
+  if (!isRecord(raw)) {
+    return { privacyUrl: null, imprintUrl: null };
+  }
+  return {
+    privacyUrl: typeof raw.privacyUrl === 'string' ? raw.privacyUrl : null,
+    imprintUrl: typeof raw.imprintUrl === 'string' ? raw.imprintUrl : null,
+  };
 }
 
 async function parseErrorResponse(response: Response): Promise<ApiError> {
@@ -240,6 +256,12 @@ export class FetchApiClient implements FsplitApiClient {
       method: 'GET',
     });
 
-    return (await response.json()) as MetaApiResponse;
+    const data = (await response.json()) as Partial<MetaApiResponse>;
+    return {
+      protocolVersion: data.protocolVersion ?? 1,
+      announcement: data.announcement ?? null,
+      popularCurrencies: data.popularCurrencies,
+      legal: parseMetaLegal(data.legal),
+    };
   }
 }

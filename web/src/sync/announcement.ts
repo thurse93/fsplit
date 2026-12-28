@@ -1,3 +1,5 @@
+import { parseSafeHttpUrl } from './safeUrl';
+
 export type AnnouncementToken =
   | { readonly type: 'text'; readonly text: string }
   | { readonly type: 'bold'; readonly text: string }
@@ -11,36 +13,6 @@ function pushText(tokens: AnnouncementToken[], text: string): void {
     tokens[tokens.length - 1] = { type: 'text', text: last.text + text };
   } else {
     tokens.push({ type: 'text', text });
-  }
-}
-
-function hasControlOrWhitespace(value: string): boolean {
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (code <= 0x20 || code === 0x7f) {
-      return true;
-    }
-  }
-  return /\s/.test(value);
-}
-
-/**
- * Validates that a link URL uses strictly http: or https: and contains no control characters.
- */
-function parseSafeHttpUrl(rawUrl: string): string | null {
-  const trimmed = rawUrl.trim();
-  if (trimmed.length === 0 || hasControlOrWhitespace(trimmed)) {
-    return null;
-  }
-
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      return null;
-    }
-    return parsed.href;
-  } catch {
-    return null;
   }
 }
 
