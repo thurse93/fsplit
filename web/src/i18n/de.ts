@@ -103,6 +103,12 @@ export const de: Messages = {
   'group.expiredBannerTitle': 'Gruppe abgelaufen',
   'group.expiredBannerBody':
     'Diese Gruppe ist auf dem Server abgelaufen und auf diesem Gerät nur noch lesbar.',
+  'group.corruptEventsBannerTitle': 'Einzelne Einträge nicht lesbar',
+  'group.corruptEventsBannerBodyOne':
+    '1 beschädigter Eintrag wurde beim Abgleich übersprungen. Alle übrigen Gruppendaten bleiben nutzbar.',
+  'group.corruptEventsBannerBodyMany':
+    '{{count}} beschädigte Einträge wurden beim Abgleich übersprungen. Alle übrigen Gruppendaten bleiben nutzbar.',
+  'group.corruptEventsBannerDismissAriaLabel': 'Warnung schließen',
   'group.tabsAriaLabel': 'Gruppenansichten',
   'group.tabExpenses': 'Ausgaben',
   'group.tabBalances': 'Salden',

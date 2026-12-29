@@ -204,6 +204,37 @@ describe('FsplitStorage', () => {
     await storage.deleteAppState('locale');
     expect(await storage.getAppState('locale')).toBeUndefined();
   });
+
+  it('advances lastSyncedSeq on applyPulledEvents even when skipped corrupt events leave gaps or empty batches', async () => {
+    const secret = generateGroupSecret();
+    const keys = await deriveGroupKeys(secret);
+
+    await storage.putGroup({
+      groupId: keys.groupId,
+      secret,
+      status: 'active',
+      lastSyncedSeq: 2,
+      cachedName: 'Gap Test',
+      cachedCurrency: 'EUR',
+      lastOpenedAt: 1000,
+    });
+
+    // Empty batch (e.g. seq 3 was corrupt and skipped) still advances lastSyncedSeq.
+    const emptyAdded = await storage.applyPulledEvents(keys.groupId, [], 3);
+    expect(emptyAdded).toBe(0);
+    expect((await storage.getGroup(keys.groupId))?.lastSyncedSeq).toBe(3);
+    expect(await storage.listConfirmedEvents(keys.groupId)).toEqual([]);
+
+    // Batch with a gap (seq 4 skipped, seq 5 valid) stores only seq 5 and advances to 5.
+    const gappedAdded = await storage.applyPulledEvents(
+      keys.groupId,
+      [{ groupId: keys.groupId, seq: 5, ...makeEnvelope('00000000-0000-4000-8000-000000000005') }],
+      5,
+    );
+    expect(gappedAdded).toBe(1);
+    expect((await storage.getGroup(keys.groupId))?.lastSyncedSeq).toBe(5);
+    expect((await storage.listConfirmedEvents(keys.groupId)).map((ev) => ev.seq)).toEqual([5]);
+  });
 });
 
 describe('Link Export / Import', () => {

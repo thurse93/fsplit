@@ -25,7 +25,10 @@ export function LinkStatusScreen({ status, onRetry, onBackToOverview }: LinkStat
 
   const isLoading = status.kind === 'loading';
   const showRetry =
-    (status.kind === 'not_found' || status.kind === 'offline_or_error') && onRetry !== undefined;
+    (status.kind === 'not_found' ||
+      status.kind === 'offline_or_error' ||
+      status.kind === 'corrupted') &&
+    onRetry !== undefined;
 
   let title: string;
   let body: string;

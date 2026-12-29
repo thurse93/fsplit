@@ -15,10 +15,7 @@ BASE_IGNORE="${OUT_DIR}/**,repo_snapshot.md,**/package-lock.json,**/pnpm-lock.ya
 TEST_IGNORE="**/*_test.go,**/*.test.ts,**/*.test.tsx,**/*.spec.ts"
 
 # Active UI focus files for the current work package (update per task in docs/roadmap.md)
-UI_FOCUS_INCLUDE="\
-web/src/screens/HomeScreen.tsx,\
-web/src/components/AppSettingsSheet.tsx,\
-"
+UI_FOCUS_INCLUDE="web/src/screens/GroupScreen.tsx"
 
 # Default profiles generated when no arguments are passed.
 DEFAULT_PROFILES=(meta specs spec_ui backend web_core web_core_api web_ui_shared web_ui_focus)

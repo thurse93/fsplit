@@ -41,44 +41,57 @@ function GroupRouteView({ secret, banner, onBackToOverview }: GroupRouteViewProp
     setOpenState({ status: 'loading' });
 
     async function openGroup() {
-      const result = await engine.openGroupFromSecret(secret);
-      if (cancelled) return;
+      try {
+        const result = await engine.openGroupFromSecret(secret);
+        if (cancelled) return;
 
-      switch (result.status) {
-        case 'existing': {
-          const loaded = await engine.loadGroupState(result.group.groupId);
-          if (cancelled) return;
-          if (!loaded) {
-            setOpenState({ status: 'error', variant: { kind: 'not_found' } });
-            return;
+        switch (result.status) {
+          case 'existing': {
+            const loaded = await engine.loadGroupState(result.group.groupId);
+            if (cancelled) return;
+            if (!loaded) {
+              setOpenState({ status: 'error', variant: { kind: 'not_found' } });
+              return;
+            }
+            // Imported links start at lastSyncedSeq === 0 until their first sync;
+            // an already-synced group without a valid group.init is corrupted.
+            if (result.group.lastSyncedSeq > 0 && !loaded.state.initialized) {
+              setOpenState({ status: 'error', variant: { kind: 'corrupted' } });
+              return;
+            }
+            setOpenState({
+              status: 'ready',
+              loaded,
+              initialSyncNeeded: result.group.status !== 'expired',
+            });
+            break;
           }
-          setOpenState({
-            status: 'ready',
-            loaded,
-            initialSyncNeeded: result.group.status !== 'expired',
-          });
-          break;
+          case 'opened':
+            setOpenState({
+              status: 'ready',
+              loaded: {
+                group: result.group,
+                state: result.state,
+                pendingCount: 0,
+                skippedCorruptCount: result.skippedCorruptCount,
+              },
+              initialSyncNeeded: false,
+            });
+            break;
+          case 'not_found':
+            setOpenState({ status: 'error', variant: { kind: 'not_found' } });
+            break;
+          case 'offline_or_error':
+            setOpenState({ status: 'error', variant: { kind: 'offline_or_error' } });
+            break;
+          case 'corrupted':
+            setOpenState({ status: 'error', variant: { kind: 'corrupted' } });
+            break;
         }
-        case 'opened':
-          setOpenState({
-            status: 'ready',
-            loaded: {
-              group: result.group,
-              state: result.state,
-              pendingCount: 0,
-            },
-            initialSyncNeeded: false,
-          });
-          break;
-        case 'not_found':
-          setOpenState({ status: 'error', variant: { kind: 'not_found' } });
-          break;
-        case 'offline_or_error':
-          setOpenState({ status: 'error', variant: { kind: 'offline_or_error' } });
-          break;
-        case 'corrupted':
+      } catch {
+        if (!cancelled) {
           setOpenState({ status: 'error', variant: { kind: 'corrupted' } });
-          break;
+        }
       }
     }
 

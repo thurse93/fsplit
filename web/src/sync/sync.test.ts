@@ -876,6 +876,217 @@ describe('SyncEngine lifecycle & synchronization', () => {
       code: 'payload_too_large',
     });
   });
+
+  it('skips corrupt confirmed events during pull without persisting them and still advances lastSyncedSeq', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Corrupt Pull Group',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    await engineA.syncGroup(created.group.groupId);
+    await engineB.openGroupFromSecret(created.keys.secret);
+
+    // Inject an undecryptable confirmed event at seq 4 on the server.
+    const serverGroup = server.groups.get(created.group.groupId);
+    expect(serverGroup).toBeDefined();
+    serverGroup?.events.push({
+      seq: 4,
+      eventId: crypto.randomUUID(),
+      v: 1,
+      iv: 'AAAAAAAAAAAAAAAA',
+      payload: 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB',
+    });
+
+    // Device B pushes a valid rename (seq 5); its pull skips seq 4 and advances lastSyncedSeq.
+    await engineB.enqueueGroupEvent(created.group.groupId, {
+      type: 'group.meta.update',
+      data: { name: 'After Corrupt Event' },
+    });
+    const syncB = await engineB.syncGroup(created.group.groupId);
+    expect(syncB).toEqual({
+      status: 'synced',
+      groupStatus: 'active',
+      pulledCount: 0,
+      pushedCount: 1,
+      lastSyncedSeq: 5,
+      skippedCorruptCount: 1,
+    });
+
+    // Device A pulls seq 4 (corrupt, skipped) and seq 5 (valid, persisted).
+    const syncA = await engineA.syncGroup(created.group.groupId);
+    expect(syncA).toEqual({
+      status: 'synced',
+      groupStatus: 'active',
+      pulledCount: 1,
+      pushedCount: 0,
+      lastSyncedSeq: 5,
+      skippedCorruptCount: 1,
+    });
+
+    // Corrupt seq 4 must NOT be persisted in IndexedDB, while lastSyncedSeq advanced to 5.
+    const confirmedA = await storageA.listConfirmedEvents(created.group.groupId);
+    expect(confirmedA.map((ev) => ev.seq)).toEqual([1, 2, 3, 5]);
+    expect((await storageA.getGroup(created.group.groupId))?.lastSyncedSeq).toBe(5);
+
+    const loadedA = await engineA.loadGroupState(created.group.groupId);
+    expect(loadedA?.state.name).toBe('After Corrupt Event');
+    expect(loadedA?.skippedCorruptCount).toBe(0);
+
+    // Follow-up sync must not re-fetch or loop on the skipped event.
+    const followUp = await engineA.syncGroup(created.group.groupId);
+    expect(followUp).toEqual({
+      status: 'synced',
+      groupStatus: 'active',
+      pulledCount: 0,
+      pushedCount: 0,
+      lastSyncedSeq: 5,
+    });
+  });
+
+  it('continues paginated pull across a page containing only corrupt events', async () => {
+    const api = new FetchApiClient({ fetchFn: server.fetchFn, baseUrl: 'https://fsplit.test' });
+    const paginatedEngineA = new SyncEngine({ storage: storageA, api, pullLimit: 2 });
+    const paginatedEngineB = new SyncEngine({ storage: storageB, api, pullLimit: 2 });
+
+    const created = await paginatedEngineA.createLocalGroup({
+      name: 'Paginated Corrupt',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    await paginatedEngineA.syncGroup(created.group.groupId);
+    await paginatedEngineB.openGroupFromSecret(created.keys.secret);
+
+    // Fill an entire pull page (seq 4 and 5) with corrupt events, followed by valid seq 6.
+    const serverGroup = server.groups.get(created.group.groupId);
+    serverGroup?.events.push(
+      {
+        seq: 4,
+        eventId: crypto.randomUUID(),
+        v: 1,
+        iv: 'AAAAAAAAAAAAAAAA',
+        payload: 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB',
+      },
+      {
+        seq: 5,
+        eventId: crypto.randomUUID(),
+        v: 1,
+        iv: 'AAAAAAAAAAAAAAAA',
+        payload: 'CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC',
+      },
+    );
+
+    await paginatedEngineB.enqueueGroupEvent(created.group.groupId, {
+      type: 'group.meta.update',
+      data: { name: 'Page 2 Survived' },
+    });
+    await paginatedEngineB.syncGroup(created.group.groupId);
+
+    const syncA = await paginatedEngineA.syncGroup(created.group.groupId);
+    expect(syncA).toEqual({
+      status: 'synced',
+      groupStatus: 'active',
+      pulledCount: 1,
+      pushedCount: 0,
+      lastSyncedSeq: 6,
+      skippedCorruptCount: 2,
+    });
+
+    const confirmedA = await storageA.listConfirmedEvents(created.group.groupId);
+    expect(confirmedA.map((ev) => ev.seq)).toEqual([1, 2, 3, 6]);
+    expect((await paginatedEngineA.loadGroupState(created.group.groupId))?.state.name).toBe(
+      'Page 2 Survived',
+    );
+  });
+
+  it('opens a remote group while skipping corrupt follow-up events, and rejects corrupted group.init without persisting', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Remote Partial Corrupt',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    await engineA.syncGroup(created.group.groupId);
+
+    const serverGroup = server.groups.get(created.group.groupId);
+    serverGroup?.events.push({
+      seq: 4,
+      eventId: crypto.randomUUID(),
+      v: 1,
+      iv: 'AAAAAAAAAAAAAAAA',
+      payload: 'DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD',
+    });
+
+    // Opening with valid group.init + corrupt seq 4 succeeds and does not persist seq 4.
+    const openedB = await engineB.openGroupFromSecret(created.keys.secret);
+    expect(openedB.status).toBe('opened');
+    if (openedB.status === 'opened') {
+      expect(openedB.state.name).toBe('Remote Partial Corrupt');
+      expect(openedB.group.lastSyncedSeq).toBe(4);
+      expect(openedB.skippedCorruptCount).toBe(1);
+    }
+    expect((await storageB.listConfirmedEvents(created.group.groupId)).map((ev) => ev.seq)).toEqual(
+      [1, 2, 3],
+    );
+
+    // Corrupting group.init (seq 1) must reject first open as corrupted without persisting.
+    const brokenCreated = await engineA.createLocalGroup({
+      name: 'Broken Init',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    await engineA.syncGroup(brokenCreated.group.groupId);
+    const brokenServerGroup = server.groups.get(brokenCreated.group.groupId);
+    if (brokenServerGroup?.events[0]) {
+      brokenServerGroup.events[0] = {
+        ...brokenServerGroup.events[0],
+        payload: 'EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE',
+      };
+    }
+
+    const corruptedRes = await engineB.openGroupFromSecret(brokenCreated.keys.secret);
+    expect(corruptedRes.status).toBe('corrupted');
+    expect(await storageB.getGroup(brokenCreated.group.groupId)).toBeUndefined();
+  });
+
+  it('defensively skips pre-existing corrupt confirmed events in IndexedDB during loadGroupState', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Preexisting Corrupt',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    await engineA.syncGroup(created.group.groupId);
+
+    // Simulate a legacy corrupt event already present in IndexedDB.
+    await storageA.applyPulledEvents(
+      created.group.groupId,
+      [
+        {
+          groupId: created.group.groupId,
+          seq: 4,
+          eventId: crypto.randomUUID(),
+          v: 1,
+          iv: 'AAAAAAAAAAAAAAAA',
+          payload: 'FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF',
+        },
+      ],
+      4,
+    );
+
+    const loaded = await engineA.loadGroupState(created.group.groupId);
+    expect(loaded).toBeDefined();
+    expect(loaded?.state.initialized).toBe(true);
+    expect(loaded?.state.name).toBe('Preexisting Corrupt');
+    expect(loaded?.skippedCorruptCount).toBe(1);
+  });
 });
 
 describe('parseAnnouncementText (XSS-safe token parser)', () => {

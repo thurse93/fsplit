@@ -700,21 +700,34 @@ Die vier Zustände aus `docs/architecture.md` werden clientseitig wie folgt gest
 2. **`active`:** Synchronisationszyklus pro Trigger (Öffnen, Sichtbarkeitswechsel/`visibilitychange`, nach eigener
    Eingabe, manueller Refresh):
     * **Schritt 1 (Pull):** `GET .../events?after=lastSyncedSeq` in einer Schleife bis `hasMore === false`.
+      Jedes empfangene Event wird **vor dem Persistieren** im lokalen `events`-Store mit `encKey` und AAD
+      (`fsplit:v1|<groupId>|<eventId>`) authentifiziert, entschlüsselt und als gültiges JSON validiert.
+      Nicht entschlüsselbare oder syntaktisch beschädigte Events werden **nicht** in `events` gespeichert, sondern
+      übersprungen und für einen nicht-blockierenden UI-Warnhinweis gezählt. `lastSyncedSeq` wird dennoch über alle vom
+      Server gelieferten Sequenznummern (inkl. übersprungener Events) fortgeschrieben, sodass nachfolgende Sync-Zyklen
+      nicht in einer Endlosschleife hängen bleiben.
     * **Schritt 2 (Push):** Vorhandene Outbox-Events in Batches zu max. 50 Events und max. 192 KiB serialisiertem
       UTF-8-JSON-Body (mindestens 1 Event) an `POST .../events` senden; bestätigte Events aus der Outbox ins lokale
       Event-Log übernehmen.
     * **Schritt 3 (Nach-Pull):** Hat sich `lastSeq` beim Push über die eigene erwartete Sequenz hinaus erhöht (parallele
-      Schreibvorgänge anderer Geräte), erfolgt ein abschließender Pull.
+      Schreibvorgänge anderer Geräte), erfolgt ein abschließender Pull (mit derselben Vorab-Validierung wie in Schritt 1).
     * **413-Fallback bei Push-Requests:** Antwortet der Server (oder ein vorgelagerter Proxy) bei `POST /api/v1/groups`
       oder `POST .../events` mit `413 Payload Too Large` und enthält der Batch mehr als 1 Event, halbiert der Client die
       Batch-Größe (`floor(n / 2)`) und wiederholt den Request. Bleibt selbst ein einzelnes Event bei `413`, bricht der
       Sync-Durchlauf als Fehler ab und die Outbox bleibt vollständig erhalten.
+    * **Defensives Laden (`decryptConfirmed` / Projektion):** Auch beim lokalen Laden aus IndexedDB überspringt die
+      Entschlüsselung eventuell vorhandene nicht entschlüsselbare Einträge und meldet deren Anzahl, statt das Öffnen der
+      Gruppe abzubrechen.
     * Liefert einer der Aufrufe `404 Not Found`, wechselt die Gruppe endgültig in **`expired`** (keine weiteren
       Sync-Versuche, keine Bearbeitung mehr, lokal dauerhaft lesbar).
     * Bei Netzwerkfehlern, Timeouts oder `5xx` bleibt der Zustand unverändert und die Outbox vollständig erhalten.
 3. **`expired`:** Nur-Lesen-Zustand; rein lokale Anzeige aus IndexedDB ohne Netzwerkzugriffe.
-4. **`not_found`:** Ein erstmals geöffneter Link liefert bei `GET .../events?after=0` ein `404 Not Found`. Die Gruppe
-   wird nicht dauerhaft als aktiv gespeichert; der Nutzer erhält einen Hinweis inkl. erneuter Prüfoption.
+4. **`not_found` / Erstaufruf:** Ein erstmals geöffneter Link liefert bei `GET .../events?after=0` ein `404 Not Found`.
+   Die Gruppe wird nicht dauerhaft als aktiv gespeichert; der Nutzer erhält einen Hinweis inkl. erneuter Prüfoption.
+   Liefert der Erstaufruf Events, gilt dieselbe Vorab-Validierung wie beim Pull: Lässt sich ein gültiges `group.init`
+   entschlüsseln, wird die Gruppe unter Überspringen einzelner beschädigter Folge-Events als `active` geöffnet (inkl.
+   Warnhinweis und vollständig fortgeschriebenem `lastSyncedSeq`). Lässt sich kein gültiges `group.init` entschlüsseln,
+   wird der Erstaufruf als `corrupted` abgewiesen und nicht lokal persistiert.
 
 #### Schnittstellen-Vertrag zur UI-Schicht
 
@@ -738,8 +751,11 @@ Die konkrete Steuerung des Sync-Lifecycles in den Ansichten, Sheets und bei Rout
   Link-Export/-Import
   optional übernommen; fehlt sie – z. B. bei per Link geöffneten Gruppen – oder ist der Teilnehmer nicht mehr aktiv,
   wird sie beim Öffnen einer aktiven Gruppe über den Identitäts-Dialog ergänzt.)*
-* **`events`** (Key: `[groupId, seq]`): Bestätigte, entschlüsselbare Event-Envelopes (`groupId`, `seq`, `eventId`, `v`,
-  `iv`, `payload`)
+* **`events`** (Key: `[groupId, seq]`): Ausschließlich vorab erfolgreich entschlüsselte und validierte bestätigte
+  Event-Envelopes (`groupId`, `seq`, `eventId`, `v`, `iv`, `payload`). Durch übersprungene beschädigte Server-Events
+  können bewusste Lücken in den gespeicherten `seq`-Werten entstehen; `groups.lastSyncedSeq` spiegelt dennoch den
+  vollständig verarbeiteten Server-Fortschritt (inkl. übersprungener Events) wider. Es existiert bewusst kein
+  Quarantäne-Store und keine Schema-Änderung an `fsplit_db` Version 1.
 * **`outbox`** (Key: `[groupId, localOrder]`): Noch nicht synchronisierte lokale Events (`groupId`, `localOrder`,
   `eventId`, `v`, `iv`, `payload`)
 * **`appState`** (Key: `key`): Lokale App-Einstellungen (`locale`, `dismissedAnnouncementId`, `popularCurrencies`)

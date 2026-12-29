@@ -99,6 +99,12 @@ export const en = {
   'group.expiredBannerTitle': 'Group expired',
   'group.expiredBannerBody':
     'This group expired on the server and is now read-only on this device.',
+  'group.corruptEventsBannerTitle': 'Some entries could not be read',
+  'group.corruptEventsBannerBodyOne':
+    '1 corrupted entry was skipped during sync. All other group data remains available.',
+  'group.corruptEventsBannerBodyMany':
+    '{{count}} corrupted entries were skipped during sync. All other group data remains available.',
+  'group.corruptEventsBannerDismissAriaLabel': 'Dismiss warning',
   'group.tabsAriaLabel': 'Group views',
   'group.tabExpenses': 'Expenses',
   'group.tabBalances': 'Balances',

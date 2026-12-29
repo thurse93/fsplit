@@ -1,6 +1,6 @@
 * **Aktuelle Phase:** Abschluss v1
-* **Aktive Notebook-Quellen:** `meta.md`, `specs.md`, `web_core.md`, `web_ui_shared.md` *(genaue Profil-Liste im Abschnitt WP-02 abgleichen)*
-* **Exakter nächster Schritt:** WP-02 (F-02) – Nicht entschlüsselbare Events isolieren und Gruppe öffnbar halten
+* **Aktive Notebook-Quellen:** `meta.md`, `specs.md`, `web_core.md`, `e2e.md` *(für WP-03)*
+* **Exakter nächster Schritt:** WP-03 (F-03) – Retrybares 404 für importierte, noch nicht angelegte Gruppen
 
 ---
 
@@ -10,7 +10,6 @@
 
 | Paket | Priorität | Findings | Spec vor Code? | Abhängig von | Kurzbeschreibung |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| WP-02 | P0 | F-02 | Ja – `docs/protocol.md` §8.1/§8.2, `docs/ui.md` §5.1 | — | Nicht entschlüsselbare Events isolieren; Gruppe bleibt öffnbar |
 | WP-03 | P0 | F-03 | Ja – `docs/protocol.md` §8.1/§8.3 | WP-02 | Retrybares 404 für importierte, noch nicht angelegte Gruppen |
 | WP-04 | P1 | F-04, F-12 | Ja – `docs/ui.md` §6.5 | — | Fokus-Trap/Escape im Bestätigungsdialog und Fokusführung der Tabs |
 | WP-05 | P1 | F-05, F-06 | Nein | WP-04 | 44-px-Touch-Targets und Safe-Area-Padding des Sticky-Headers |
@@ -23,21 +22,6 @@
 | WP-12 | P2 | F-15 | Nein | — | Physische Gradient-Richtung in `ShareGroupSheet` durch logische ersetzen |
 
 ### Arbeitspakete
-
-#### WP-02: Nicht entschlüsselbare Events isolieren und Gruppe öffnbar halten
-*(Priorität: P0 | Findings: F-02)*
-
-- **Spec vor Code?:** Ja – zuerst `docs/protocol.md` (Abschnitt 8.1/8.2) und `docs/ui.md` (Abschnitt 5.1) um den Umgang mit nicht entschlüsselbaren Events ergänzen.
-- **Betroffene Dateien:**
-  - Produktion: `web/src/sync/engine.ts` (`pullAll`, `decryptConfirmed`, `loadGroupState`), `web/src/storage/db.ts` (`applyPulledEvents`), `web/src/app.tsx` (`GroupRouteView.openGroup`), `web/src/screens/GroupScreen.tsx` (`syncAndReload`), `web/src/i18n/en.ts`, `web/src/i18n/de.ts`
-  - Doku: `docs/protocol.md` (§8.1, §8.2), `docs/ui.md` (§5.1)
-  - Tests: `web/src/sync/sync.test.ts`, `web/src/storage/storage.test.ts`, `web/e2e/corrupt-event.spec.ts` (neu)
-- **Benötigte Notebook-Quellen:**
-  - Snapshot-Profile: `meta`, `specs`, `web_core`, `web_ui_shared`, `web_ui_focus`, `web_i18n`, `e2e`
-  - `web_ui_focus`: `UI_FOCUS_INCLUDE="web/src/screens/GroupScreen.tsx"`
-  - Manuell im Chat: `web/src/sync/sync.test.ts`, `web/src/storage/storage.test.ts`
-- **Start-Briefing für den Umsetzungs-Chat:** Arbeitspaket WP-02 (F-02): Bestätigte, aber nicht entschlüsselbare Events werden heute vor der Entschlüsselung persistiert und machen die Gruppe dauerhaft unöffnbar. Stelle `pullAll`/`decryptConfirmed` so um, dass Events vor dem Persistieren validiert/entschlüsselt werden, ungültige Events übersprungen und `lastSyncedSeq` trotzdem fortgeschrieben wird; die UI zeigt einen nicht-blockierenden Warnzustand statt Endlos-Loading. Mache `GroupRouteView.openGroup` und `GroupScreen.syncAndReload` fehlerfest und dokumentiere das Verhalten zuerst in `docs/protocol.md` §8.1/§8.2 sowie `docs/ui.md` §5.1. Nicht Teil des Pakets: neues IndexedDB-Schema oder Quarantäne-Store.
-- **Verifikation (Definition of Done):** `make lint`, `make test-web`, `make test-e2e`, `make build`. Neue Tests: `sync.test.ts` → „skips undecryptable confirmed events and advances lastSyncedSeq“, „surfaces corrupt event warning without bricking group“; `storage.test.ts` → „does not persist undecryptable events as confirmed“; `corrupt-event.spec.ts` → „group remains openable with corrupt event“.
 
 #### WP-03: Retrybares 404 für importierte, noch nicht angelegte Gruppen
 *(Priorität: P0 | Findings: F-03)*

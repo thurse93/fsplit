@@ -8,6 +8,7 @@ import {
   ArrowBackIcon,
   ArrowForwardIcon,
   CheckIcon,
+  CloseIcon,
   PlusIcon,
   SettingsIcon,
   ShareIcon,
@@ -94,6 +95,11 @@ export function GroupScreen({
   } | null>(null);
   const undoToastSeqRef = useRef(0);
 
+  const [corruptWarningCount, setCorruptWarningCount] = useState<number>(
+    initialLoaded.skippedCorruptCount,
+  );
+  const localCorruptDismissedRef = useRef(false);
+
   const mountedRef = useRef(true);
   const syncRunRef = useRef(0);
 
@@ -103,11 +109,19 @@ export function GroupScreen({
       return null;
     }
     setLoaded(fresh);
+    if (fresh.skippedCorruptCount > 0 && !localCorruptDismissedRef.current) {
+      setCorruptWarningCount((prev) => Math.max(prev, fresh.skippedCorruptCount));
+    }
     return fresh;
   }, [engine, groupId]);
 
   const syncAndReload = useCallback(async (): Promise<void> => {
-    const current = await storage.getGroup(groupId);
+    let current;
+    try {
+      current = await storage.getGroup(groupId);
+    } catch {
+      return;
+    }
     if (!mountedRef.current || !current || current.status === 'expired') {
       return;
     }
@@ -118,26 +132,37 @@ export function GroupScreen({
 
     let outcome: SyncOutcome | null = null;
     try {
-      outcome = await engine.syncGroup(groupId);
-    } catch {
-      // Unexpected sync errors still trigger a local reload to keep UI consistent.
-    }
+      try {
+        outcome = await engine.syncGroup(groupId);
+      } catch {
+        // Unexpected sync errors still trigger a local reload to keep UI consistent.
+      }
 
-    if (!mountedRef.current) {
-      return;
-    }
+      if (!mountedRef.current) {
+        return;
+      }
 
-    await reloadFromStorage();
+      try {
+        await reloadFromStorage();
+      } catch {
+        // Keep the last valid local state visible instead of getting stuck in syncing state.
+      }
 
-    if (!mountedRef.current) {
-      return;
-    }
+      if (!mountedRef.current) {
+        return;
+      }
 
-    if (syncRunRef.current === runId) {
-      if (outcome) {
+      if (syncRunRef.current === runId && outcome) {
+        if (outcome.status === 'synced' && (outcome.skippedCorruptCount ?? 0) > 0) {
+          const skipped = outcome.skippedCorruptCount ?? 0;
+          setCorruptWarningCount((prev) => prev + skipped);
+        }
         setLastOutcome(outcome);
       }
-      setSyncing(false);
+    } finally {
+      if (mountedRef.current && syncRunRef.current === runId) {
+        setSyncing(false);
+      }
     }
   }, [engine, groupId, reloadFromStorage, storage]);
 
@@ -583,6 +608,34 @@ export function GroupScreen({
                 <p class="font-semibold">{t('group.expiredBannerTitle')}</p>
                 <p class="mt-0.5 leading-relaxed">{t('group.expiredBannerBody')}</p>
               </div>
+            </div>
+          ) : null}
+
+          {corruptWarningCount > 0 ? (
+            <div
+              role="status"
+              class="flex items-start gap-2.5 rounded-2xl border border-amber-300/80 bg-amber-50 px-4 py-3 text-start text-xs text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/35 dark:text-amber-200"
+            >
+              <AlertTriangleIcon class="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" />
+              <div class="min-w-0 flex-1">
+                <p class="font-semibold">{t('group.corruptEventsBannerTitle')}</p>
+                <p class="mt-0.5 leading-relaxed">
+                  {corruptWarningCount === 1
+                    ? t('group.corruptEventsBannerBodyOne')
+                    : t('group.corruptEventsBannerBodyMany', { count: corruptWarningCount })}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  localCorruptDismissedRef.current = true;
+                  setCorruptWarningCount(0);
+                }}
+                aria-label={t('group.corruptEventsBannerDismissAriaLabel')}
+                class="-mt-1.5 -me-1.5 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl text-amber-800 transition-colors hover:bg-amber-200/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:text-amber-300 dark:hover:bg-amber-900/50"
+              >
+                <CloseIcon class="size-4" />
+              </button>
             </div>
           ) : null}
 

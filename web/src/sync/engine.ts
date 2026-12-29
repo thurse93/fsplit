@@ -53,6 +53,7 @@ export interface LoadedGroup {
   readonly group: GroupRecord;
   readonly state: GroupState;
   readonly pendingCount: number;
+  readonly skippedCorruptCount: number;
 }
 
 export interface CreatedLocalGroup extends LoadedGroup {
@@ -70,6 +71,7 @@ export type OpenGroupFromSecretResult =
       readonly group: GroupRecord;
       readonly state: GroupState;
       readonly keys: GroupKeys;
+      readonly skippedCorruptCount: number;
     }
   | {
       readonly status: 'not_found';
@@ -83,7 +85,7 @@ export type OpenGroupFromSecretResult =
   | {
       readonly status: 'corrupted';
       readonly groupId: string;
-      readonly error: CryptoError;
+      readonly error: unknown;
     };
 
 export type SyncOutcome =
@@ -93,6 +95,8 @@ export type SyncOutcome =
       readonly pulledCount: number;
       readonly pushedCount: number;
       readonly lastSyncedSeq: number;
+      /** Count of server events skipped during pull because decryption or validation failed (present when > 0). */
+      readonly skippedCorruptCount?: number;
     }
   | {
       readonly status: 'expired';
@@ -193,24 +197,44 @@ export class SyncEngine {
     return this.getKeysForSecret(group.secret);
   }
 
+  private async validateConfirmedEvent(
+    keys: GroupKeys,
+    event: StoredConfirmedEvent,
+  ): Promise<'valid' | 'unsupported_version' | 'corrupt'> {
+    try {
+      await decryptEvent(keys, event);
+      return 'valid';
+    } catch (error) {
+      // Forward compatibility: preserve envelopes from newer protocol versions without warning.
+      if (error instanceof CryptoError && error.code === 'unsupported_version') {
+        return 'unsupported_version';
+      }
+      return 'corrupt';
+    }
+  }
+
   private async decryptConfirmed(
     keys: GroupKeys,
     stored: readonly StoredConfirmedEvent[],
-  ): Promise<ConfirmedDomainEvent[]> {
-    const result: ConfirmedDomainEvent[] = [];
+  ): Promise<{ readonly events: ConfirmedDomainEvent[]; readonly skippedCorruptCount: number }> {
+    const events: ConfirmedDomainEvent[] = [];
+    let skippedCorruptCount = 0;
+
     for (const ev of stored) {
       try {
         const payload = await decryptEvent(keys, ev);
-        result.push({ seq: ev.seq, eventId: ev.eventId, payload });
+        events.push({ seq: ev.seq, eventId: ev.eventId, payload });
       } catch (error) {
-        // Forward compatibility: skip events written by a newer protocol version.
+        // Forward compatibility: skip events written by a newer protocol version silently.
         if (error instanceof CryptoError && error.code === 'unsupported_version') {
           continue;
         }
-        throw error;
+        // Defensive fallback: skip corrupted local entries so the group remains openable.
+        skippedCorruptCount += 1;
       }
     }
-    return result;
+
+    return { events, skippedCorruptCount };
   }
 
   private async decryptOutbox(
@@ -329,6 +353,7 @@ export class SyncEngine {
       keys,
       state,
       pendingCount: envelopes.length,
+      skippedCorruptCount: 0,
     };
   }
 
@@ -397,24 +422,26 @@ export class SyncEngine {
       this.storage.listOutboxEvents(groupId),
     ]);
 
-    const [confirmed, pending] = await Promise.all([
+    const [confirmedResult, pending] = await Promise.all([
       this.decryptConfirmed(keys, confirmedStored),
       this.decryptOutbox(keys, outboxStored),
     ]);
 
-    const state = projectGroupState(confirmed, pending);
+    const state = projectGroupState(confirmedResult.events, pending);
     return {
       group,
       state,
       pendingCount: outboxStored.length,
+      skippedCorruptCount: confirmedResult.skippedCorruptCount,
     };
   }
 
   /**
    * Resolves a shared group link secret:
    * - If already stored locally, updates lastOpenedAt and returns immediately.
-   * - Otherwise pulls from the server: handles 404 (`not_found`, never persisted),
-   *   network errors (`offline_or_error`, never persisted), or saves as `active`.
+   * - Otherwise pulls from the server, validates and decrypts events before persistence,
+   *   skips individual corrupt follow-up events while advancing lastSyncedSeq, and rejects
+   *   with `corrupted` (without persisting) if no valid group.init can be decrypted.
    */
   async openGroupFromSecret(secret: string): Promise<OpenGroupFromSecretResult> {
     const keys = await this.getKeysForSecret(secret);
@@ -430,9 +457,13 @@ export class SyncEngine {
       };
     }
 
-    const pulled: StoredConfirmedEvent[] = [];
+    const validToStore: StoredConfirmedEvent[] = [];
+    const decrypted: ConfirmedDomainEvent[] = [];
+    let skippedCorruptCount = 0;
+    let firstCorruptError: unknown = null;
     let afterSeq = 0;
     let lastSeq = 0;
+    let highestPulledSeq = 0;
 
     try {
       while (true) {
@@ -446,16 +477,36 @@ export class SyncEngine {
 
         let pageMaxSeq = afterSeq;
         for (const ev of page.events) {
-          pulled.push({
+          if (ev.seq > pageMaxSeq) {
+            pageMaxSeq = ev.seq;
+          }
+          if (ev.seq > highestPulledSeq) {
+            highestPulledSeq = ev.seq;
+          }
+
+          const storedEvent: StoredConfirmedEvent = {
             groupId: keys.groupId,
             seq: ev.seq,
             eventId: ev.eventId,
             v: ev.v,
             iv: ev.iv,
             payload: ev.payload,
-          });
-          if (ev.seq > pageMaxSeq) {
-            pageMaxSeq = ev.seq;
+          };
+
+          try {
+            const payload = await decryptEvent(keys, storedEvent);
+            validToStore.push(storedEvent);
+            decrypted.push({ seq: storedEvent.seq, eventId: storedEvent.eventId, payload });
+          } catch (error) {
+            if (error instanceof CryptoError && error.code === 'unsupported_version') {
+              // Forward compatibility: persist newer-version envelopes, skip during projection.
+              validToStore.push(storedEvent);
+              continue;
+            }
+            skippedCorruptCount += 1;
+            if (firstCorruptError === null) {
+              firstCorruptError = error;
+            }
           }
         }
 
@@ -474,18 +525,26 @@ export class SyncEngine {
       throw error;
     }
 
-    let decrypted: ConfirmedDomainEvent[];
+    let state: GroupState;
     try {
-      decrypted = await this.decryptConfirmed(keys, pulled);
+      state = projectGroupState(decrypted, []);
     } catch (error) {
-      if (error instanceof CryptoError) {
-        return { status: 'corrupted', groupId: keys.groupId, error };
-      }
-      throw error;
+      return {
+        status: 'corrupted',
+        groupId: keys.groupId,
+        error: firstCorruptError ?? error,
+      };
     }
 
-    const state = projectGroupState(decrypted, []);
-    const finalLastSeq = pulled.reduce((max, ev) => Math.max(max, ev.seq), lastSeq);
+    if (!state.initialized) {
+      return {
+        status: 'corrupted',
+        groupId: keys.groupId,
+        error: firstCorruptError ?? new Error('Group initialization event could not be decrypted.'),
+      };
+    }
+
+    const finalLastSeq = Math.max(highestPulledSeq, lastSeq);
 
     const record: GroupRecord = {
       groupId: keys.groupId,
@@ -497,13 +556,14 @@ export class SyncEngine {
       lastOpenedAt: this.now(),
     };
 
-    await this.storage.saveOpenedRemoteGroup(record, pulled);
+    await this.storage.saveOpenedRemoteGroup(record, validToStore);
 
     return {
       status: 'opened',
       group: record,
       state,
       keys,
+      skippedCorruptCount,
     };
   }
 
@@ -520,6 +580,8 @@ export class SyncEngine {
 
     const runPromise = (async (): Promise<SyncOutcome> => {
       let outcome = await this.runSingleSyncCycle(groupId);
+      let totalSkippedCorrupt =
+        outcome.status === 'synced' ? (outcome.skippedCorruptCount ?? 0) : 0;
 
       while (this.pendingReruns.delete(groupId)) {
         // Stop coalesced retries if the group expired or the network is currently unreachable.
@@ -527,6 +589,16 @@ export class SyncEngine {
           break;
         }
         outcome = await this.runSingleSyncCycle(groupId);
+        if (outcome.status === 'synced') {
+          totalSkippedCorrupt += outcome.skippedCorruptCount ?? 0;
+        }
+      }
+
+      if (outcome.status === 'synced' && totalSkippedCorrupt > 0) {
+        return {
+          ...outcome,
+          skippedCorruptCount: totalSkippedCorrupt,
+        };
       }
 
       return outcome;
@@ -555,6 +627,7 @@ export class SyncEngine {
     let lastSyncedSeq = group.lastSyncedSeq;
     let pulledCount = 0;
     let pushedCount = 0;
+    let skippedCorruptCount = 0;
     let needsPostPull = false;
     let effectiveMaxBodyBytes = this.pushMaxBodyBytes;
 
@@ -606,8 +679,9 @@ export class SyncEngine {
         }
       } else {
         // Lifecycle 2 Step 1 (Pull): fetch remote events before pushing local outbox.
-        const pullRes = await this.pullAll(groupId, keys.accessToken, lastSyncedSeq);
+        const pullRes = await this.pullAll(groupId, keys, lastSyncedSeq);
         pulledCount += pullRes.pulledCount;
+        skippedCorruptCount += pullRes.skippedCorruptCount;
         lastSyncedSeq = pullRes.lastSyncedSeq;
       }
 
@@ -649,8 +723,9 @@ export class SyncEngine {
 
       // Lifecycle 2 Step 3 (Post-Pull): close sequence gaps caused by concurrent remote writes.
       if (needsPostPull) {
-        const postPullRes = await this.pullAll(groupId, keys.accessToken, lastSyncedSeq);
+        const postPullRes = await this.pullAll(groupId, keys, lastSyncedSeq);
         pulledCount += postPullRes.pulledCount;
+        skippedCorruptCount += postPullRes.skippedCorruptCount;
         lastSyncedSeq = postPullRes.lastSyncedSeq;
       }
 
@@ -664,6 +739,7 @@ export class SyncEngine {
         pulledCount,
         pushedCount,
         lastSyncedSeq,
+        ...(skippedCorruptCount > 0 ? { skippedCorruptCount } : {}),
       };
     } catch (error) {
       if (error instanceof ApiError) {
@@ -696,6 +772,63 @@ export class SyncEngine {
     }
   }
 
+  private async pullAll(
+    groupId: string,
+    keys: GroupKeys,
+    initialAfterSeq: number,
+  ): Promise<{ pulledCount: number; lastSyncedSeq: number; skippedCorruptCount: number }> {
+    let afterSeq = initialAfterSeq;
+    let pulledCount = 0;
+    let skippedCorruptCount = 0;
+
+    while (true) {
+      const page = await this.api.listEvents(groupId, keys.accessToken, afterSeq, this.pullLimit);
+
+      const storedBatch: StoredConfirmedEvent[] = [];
+      let pageMaxSeq = afterSeq;
+
+      for (const ev of page.events) {
+        if (ev.seq > pageMaxSeq) {
+          pageMaxSeq = ev.seq;
+        }
+
+        const candidate: StoredConfirmedEvent = {
+          groupId,
+          seq: ev.seq,
+          eventId: ev.eventId,
+          v: ev.v,
+          iv: ev.iv,
+          payload: ev.payload,
+        };
+
+        const validation = await this.validateConfirmedEvent(keys, candidate);
+        if (validation === 'corrupt') {
+          skippedCorruptCount += 1;
+          continue;
+        }
+
+        storedBatch.push(candidate);
+      }
+
+      const nextSyncedSeq = page.hasMore ? pageMaxSeq : Math.max(pageMaxSeq, page.lastSeq);
+      const newlyStoredCount = await this.storage.applyPulledEvents(
+        groupId,
+        storedBatch,
+        nextSyncedSeq,
+      );
+
+      pulledCount += newlyStoredCount;
+      const prevAfterSeq = afterSeq;
+      afterSeq = nextSyncedSeq;
+
+      if (!page.hasMore || page.events.length === 0 || pageMaxSeq <= prevAfterSeq) {
+        break;
+      }
+    }
+
+    return { pulledCount, lastSyncedSeq: afterSeq, skippedCorruptCount };
+  }
+
   private async pushWith413Split<T>(
     initialBatch: readonly StoredOutboxEvent[],
     send: (envelopes: readonly EncryptedEventEnvelope[]) => Promise<T>,
@@ -718,53 +851,6 @@ export class SyncEngine {
         throw error;
       }
     }
-  }
-
-  private async pullAll(
-    groupId: string,
-    accessToken: string,
-    initialAfterSeq: number,
-  ): Promise<{ pulledCount: number; lastSyncedSeq: number }> {
-    let afterSeq = initialAfterSeq;
-    let pulledCount = 0;
-
-    while (true) {
-      const page = await this.api.listEvents(groupId, accessToken, afterSeq, this.pullLimit);
-
-      const storedBatch: StoredConfirmedEvent[] = [];
-      let pageMaxSeq = afterSeq;
-
-      for (const ev of page.events) {
-        storedBatch.push({
-          groupId,
-          seq: ev.seq,
-          eventId: ev.eventId,
-          v: ev.v,
-          iv: ev.iv,
-          payload: ev.payload,
-        });
-        if (ev.seq > pageMaxSeq) {
-          pageMaxSeq = ev.seq;
-        }
-      }
-
-      const nextSyncedSeq = page.hasMore ? pageMaxSeq : Math.max(pageMaxSeq, page.lastSeq);
-      const newlyStoredCount = await this.storage.applyPulledEvents(
-        groupId,
-        storedBatch,
-        nextSyncedSeq,
-      );
-
-      pulledCount += newlyStoredCount;
-      const prevAfterSeq = afterSeq;
-      afterSeq = nextSyncedSeq;
-
-      if (!page.hasMore || page.events.length === 0 || pageMaxSeq <= prevAfterSeq) {
-        break;
-      }
-    }
-
-    return { pulledCount, lastSyncedSeq: afterSeq };
   }
 
   private async refreshCachedGroupMeta(groupId: string): Promise<void> {
