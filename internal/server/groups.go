@@ -438,10 +438,12 @@ func validateIncomingEvents(in []incomingEventRequest) ([]store.NewEvent, error)
 		if ev.V != supportedProtocolVersion {
 			return nil, withRejectReason("unsupported_protocol_version", errors.New("Unsupported event protocol version."))
 		}
-		if !isValidIV(ev.IV) {
+		iv, ok := decodeIV(ev.IV)
+		if !ok {
 			return nil, withRejectReason("invalid_iv", errors.New("Invalid iv: expected 12 bytes encoded as 16-character Base64URL."))
 		}
-		if err := validatePayload(ev.Payload); err != nil {
+		payload, err := decodePayload(ev.Payload)
+		if err != nil {
 			if errors.Is(err, errPayloadTooLarge) {
 				return nil, withRejectReason("event_payload_too_large", err)
 			}
@@ -451,8 +453,8 @@ func validateIncomingEvents(in []incomingEventRequest) ([]store.NewEvent, error)
 		out = append(out, store.NewEvent{
 			EventID:         ev.EventID,
 			ProtocolVersion: ev.V,
-			IV:              ev.IV,
-			Payload:         ev.Payload,
+			IV:              iv,
+			Payload:         payload,
 		})
 	}
 
@@ -475,36 +477,39 @@ func isValidAccessToken(s string) bool {
 	return ok && len(decoded) == accessTokenBytes
 }
 
-func isValidIV(s string) bool {
+func decodeIV(s string) ([]byte, bool) {
 	if len(s) != ivEncodedLen {
-		return false
+		return nil, false
 	}
 	decoded, ok := decodeStrictBase64URL(s)
-	return ok && len(decoded) == ivBytes
+	if !ok || len(decoded) != ivBytes {
+		return nil, false
+	}
+	return decoded, true
 }
 
-func validatePayload(s string) error {
+func decodePayload(s string) ([]byte, error) {
 	minEncoded := base64.RawURLEncoding.EncodedLen(minEventPayloadBytes)
 	maxEncoded := base64.RawURLEncoding.EncodedLen(maxEventPayloadBytes)
 
 	if len(s) < minEncoded {
-		return errInvalidEvent
+		return nil, errInvalidEvent
 	}
 	if len(s) > maxEncoded {
-		return errPayloadTooLarge
+		return nil, errPayloadTooLarge
 	}
 
 	decoded, ok := decodeStrictBase64URL(s)
 	if !ok {
-		return errInvalidEvent
+		return nil, errInvalidEvent
 	}
 	if len(decoded) < minEventPayloadBytes {
-		return errInvalidEvent
+		return nil, errInvalidEvent
 	}
 	if len(decoded) > maxEventPayloadBytes {
-		return errPayloadTooLarge
+		return nil, errPayloadTooLarge
 	}
-	return nil
+	return decoded, nil
 }
 
 func decodeStrictBase64URL(s string) ([]byte, bool) {
@@ -571,8 +576,8 @@ func toEventResponses(in []store.Event) []eventResponse {
 			Seq:     ev.Seq,
 			EventID: ev.EventID,
 			V:       ev.ProtocolVersion,
-			IV:      ev.IV,
-			Payload: ev.Payload,
+			IV:      base64.RawURLEncoding.EncodeToString(ev.IV),
+			Payload: base64.RawURLEncoding.EncodeToString(ev.Payload),
 		})
 	}
 	return out

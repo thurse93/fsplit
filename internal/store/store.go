@@ -17,8 +17,8 @@ var (
 type NewEvent struct {
 	EventID         string
 	ProtocolVersion int
-	IV              string
-	Payload         string
+	IV              []byte
+	Payload         []byte
 }
 
 // Event represents a persisted encrypted event envelope with its server-assigned sequence number.
@@ -26,8 +26,8 @@ type Event struct {
 	Seq             int64
 	EventID         string
 	ProtocolVersion int
-	IV              string
-	Payload         string
+	IV              []byte
+	Payload         []byte
 }
 
 // AcceptedEvent maps a client-provided event ID to its assigned sequence number.

@@ -503,163 +503,76 @@ Wird ausschließlich von Clients im Zustand `local_pending` aufgerufen.
 ### 7.1 SQLite-Schema
 
 ```sql
-CREATE TABLE IF NOT EXISTS groups
-(
-    group_id
-    TEXT
-    PRIMARY
-    KEY,
-    access_token_hash
-    BLOB
-    NOT
-    NULL,
-    last_seq
-    INTEGER
-    NOT
-    NULL
-    DEFAULT
-    0,
-    created_at
-    INTEGER
-    NOT
-    NULL, -- Unix-Timestamp (Sekunden UTC)
-    last_activity_at
-    INTEGER
-    NOT
-    NULL  -- Unix-Timestamp (Sekunden UTC)
+CREATE TABLE IF NOT EXISTS groups (
+    group_id          TEXT    PRIMARY KEY,
+    access_token_hash BLOB    NOT NULL,
+    last_seq          INTEGER NOT NULL DEFAULT 0,
+    created_at        INTEGER NOT NULL, -- Unix-Timestamp (Sekunden UTC)
+    last_activity_at  INTEGER NOT NULL  -- Unix-Timestamp (Sekunden UTC)
 );
 
 CREATE INDEX IF NOT EXISTS idx_groups_last_activity
     ON groups (last_activity_at);
 
-CREATE TABLE IF NOT EXISTS events
-(
-    group_id
-    TEXT
-    NOT
-    NULL,
-    seq
-    INTEGER
-    NOT
-    NULL,
-    event_id
-    TEXT
-    NOT
-    NULL,
-    protocol_version
-    INTEGER
-    NOT
-    NULL,
-    iv
-    TEXT
-    NOT
-    NULL,
-    payload
-    TEXT
-    NOT
-    NULL,
-    PRIMARY
-    KEY
-(
-    group_id,
-    seq
-),
-    UNIQUE
-(
-    group_id,
-    event_id
-),
-    FOREIGN KEY
-(
-    group_id
-) REFERENCES groups
-(
-    group_id
-) ON DELETE CASCADE
-    );
+CREATE TABLE IF NOT EXISTS events (
+    group_id         TEXT    NOT NULL,
+    seq              INTEGER NOT NULL,
+    event_id         TEXT    NOT NULL,
+    protocol_version INTEGER NOT NULL,
+    iv               BLOB    NOT NULL, -- 12 rohe Bytes (AES-GCM-Nonce)
+    payload          BLOB    NOT NULL, -- Roher AES-GCM-Ciphertext inkl. 16-Byte-Auth-Tag
+    PRIMARY KEY (group_id, seq),
+    UNIQUE (group_id, event_id),
+    FOREIGN KEY (group_id) REFERENCES groups (group_id) ON DELETE CASCADE
+);
 ```
+
+* **Binäre Persistenz bei unverändertem Wire-Format:** `iv` und `payload` werden direkt als rohe Bytes (`BLOB`)
+  gespeichert (rund 25 % weniger Speicherbedarf gegenüber Base64URL). Die HTTP-Schicht dekodiert eingehende
+  Base64URL-Werte strikt vor der Übergabe an den `Store` und kodiert sie bei `GET .../events` wieder mit
+  `base64.RawURLEncoding`.
 
 ### 7.2 PostgreSQL-Schema & Zugriffsverhalten
 
 ```sql
-CREATE TABLE IF NOT EXISTS groups
-(
-    group_id
-    TEXT
-    PRIMARY
-    KEY,
-    access_token_hash
-    BYTEA
-    NOT
-    NULL,
-    last_seq
-    BIGINT
-    NOT
-    NULL
-    DEFAULT
-    0,
-    created_at
-    BIGINT
-    NOT
-    NULL, -- Unix-Timestamp (Sekunden UTC)
-    last_activity_at
-    BIGINT
-    NOT
-    NULL  -- Unix-Timestamp (Sekunden UTC)
+CREATE TABLE IF NOT EXISTS groups (
+    last_seq          BIGINT           NOT NULL DEFAULT 0,
+    created_at        BIGINT           NOT NULL, -- Unix-Timestamp (Sekunden UTC)
+    last_activity_at  BIGINT           NOT NULL, -- Unix-Timestamp (Sekunden UTC)
+    group_id          TEXT COLLATE "C" PRIMARY KEY,
+    access_token_hash BYTEA            NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_groups_last_activity
     ON groups (last_activity_at);
 
-CREATE TABLE IF NOT EXISTS events
-(
-    group_id
-    TEXT
-    NOT
-    NULL,
-    seq
-    BIGINT
-    NOT
-    NULL,
-    event_id
-    TEXT
-    NOT
-    NULL,
-    protocol_version
-    INTEGER
-    NOT
-    NULL,
-    iv
-    TEXT
-    NOT
-    NULL,
-    payload
-    TEXT
-    NOT
-    NULL,
-    PRIMARY
-    KEY
-(
-    group_id,
-    seq
-),
-    UNIQUE
-(
-    group_id,
-    event_id
-),
-    FOREIGN KEY
-(
-    group_id
-) REFERENCES groups
-(
-    group_id
-) ON DELETE CASCADE
-    );
+CREATE TABLE IF NOT EXISTS events (
+    seq              BIGINT           NOT NULL,
+    protocol_version SMALLINT         NOT NULL,
+    group_id         TEXT COLLATE "C" NOT NULL,
+    event_id         TEXT COLLATE "C" NOT NULL,
+    iv               BYTEA            NOT NULL, -- 12 rohe Bytes (AES-GCM-Nonce)
+    payload          BYTEA            NOT NULL, -- Roher AES-GCM-Ciphertext inkl. 16-Byte-Auth-Tag
+    PRIMARY KEY (group_id, seq),
+    UNIQUE (group_id, event_id) INCLUDE (seq),
+    FOREIGN KEY (group_id) REFERENCES groups (group_id) ON DELETE CASCADE
+);
+
+ALTER TABLE events ALTER COLUMN payload SET STORAGE EXTERNAL;
 ```
 
-* **Schema-Initialisierung:** Idempotentes `CREATE TABLE IF NOT EXISTS` beim Serverstart (kein separates
-  Migrations-Framework).
+* **Schema-Initialisierung:** Idempotentes `CREATE TABLE IF NOT EXISTS` sowie `ALTER TABLE ... SET STORAGE EXTERNAL`
+  beim Serverstart (kein separates Migrations-Framework).
+* **Schema- & Speicher-Härtung:**
+    * **Binäre Event-Spalten (`BYTEA`) & `STORAGE EXTERNAL`:** `iv` und `payload` werden als rohe Bytes gespeichert.
+      `ALTER TABLE events ALTER COLUMN payload SET STORAGE EXTERNAL` schaltet erfolglose TOAST-Kompressionsversuche
+      auf unkomprimierbarem AES-GCM-Ciphertext ab, behält aber die Auslagerung großer Payloads in TOAST bei.
+    * **Deterministische Byte-Sortierung (`COLLATE "C"`):** `group_id` (Base64URL) und `event_id` (UUIDv4) nutzen
+      `COLLATE "C"` – schneller B-Tree-Vergleich ohne Locale-Overhead und immun gegen OS-/glibc-Collation-Upgrades.
+    * **Covering Index für Idempotenz:** `UNIQUE (group_id, event_id) INCLUDE (seq)` erlaubt Index-Only-Scans beim
+      Nachschlagen bereits vorhandener `event_id`s im Schreibpfad.
+    * **Spalten-Alignment & kompakte Typen:** Fixe 8-Byte-`BIGINT`-Spalten (und `protocol_version SMALLINT`) stehen vor
+      variablen `TEXT`/`BYTEA`-Spalten, um Alignment-Padding-Lücken im PostgreSQL-Tupel-Layout zu vermeiden.
 * **Concurrency & Performance-Leitplanken (`pgxpool`):**
     * Direkter Einsatz von `pgxpool` (Binärprotokoll, Statement-Caching, Pooling; ohne `database/sql`-Wrapper).
     * **Zeilensperre pro Gruppe:** Schreibvorgänge sperren die betroffene Gruppenzeile per `SELECT ... FOR UPDATE`, um
@@ -670,7 +583,8 @@ CREATE TABLE IF NOT EXISTS events
       überführt.
     * **Batch-Schreiben statt `2N` Round-Trips:** Bereits vorhandene `event_id`s eines Batches werden in **einem** Query
       (`event_id = ANY($2)`) geladen; neue Events werden im Speicher dedupliziert (inkl. doppelter `event_id`s innerhalb
-      desselben Batches), durchnummeriert und in **einem** Bulk-`INSERT` (`SELECT ... FROM UNNEST(...)`) geschrieben.
+      desselben Batches), durchnummeriert und in **einem** Bulk-`INSERT`
+      (`SELECT ... FROM UNNEST($2::bigint[], $3::text[], $4::smallint[], $5::bytea[], $6::bytea[])`) geschrieben.
     * **Konsistentes `ListEvents` in 1 Round-Trip:** Eine einzelne Query (CTE + `LEFT JOIN LATERAL`) liest
       Gruppen-Metadaten und bis zu `limit + 1` Events aus demselben MVCC-Snapshot ohne Transaktions-Overhead; der
       Token-Hash-Vergleich erfolgt weiterhin in konstanter Zeit (`crypto/subtle.ConstantTimeCompare`) in Go.

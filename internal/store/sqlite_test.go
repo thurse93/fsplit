@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"path/filepath"
 	"strings"
@@ -117,5 +118,91 @@ func TestSQLitePragmasAndWALAcrossPoolConnections(t *testing.T) {
 
 	if err := st.Ping(ctx); err != nil {
 		t.Fatalf("Ping() error = %v", err)
+	}
+}
+
+func TestSQLiteEventBinaryStorageSchema(t *testing.T) {
+	ctx := context.Background()
+	clk := newFakeClock(time.Unix(1_700_000_000, 0))
+	st := openTestSQLite(t, time.Hour, clk)
+
+	// Verify declared column types in the SQLite schema.
+	rows, err := st.db.QueryContext(ctx, `PRAGMA table_info(events)`)
+	if err != nil {
+		t.Fatalf("PRAGMA table_info(events) error = %v", err)
+	}
+	defer rows.Close()
+
+	colTypes := make(map[string]string)
+	for rows.Next() {
+		var (
+			cid       int
+			name      string
+			colType   string
+			notNull   int
+			dfltValue any
+			pk        int
+		)
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dfltValue, &pk); err != nil {
+			t.Fatalf("scan table_info: %v", err)
+		}
+		colTypes[name] = strings.ToUpper(colType)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate table_info: %v", err)
+	}
+
+	if colTypes["iv"] != "BLOB" {
+		t.Fatalf("events.iv declared type = %q, want BLOB", colTypes["iv"])
+	}
+	if colTypes["payload"] != "BLOB" {
+		t.Fatalf("events.payload declared type = %q, want BLOB", colTypes["payload"])
+	}
+
+	// Verify actual stored SQLite storage classes and exact byte lengths.
+	token := testTokenHash("blob-token")
+	iv := []byte{0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0xfc, 0xfd, 0xfe, 0xff}
+	payload := []byte{0x00, 0xff, 0xbe, 0xef, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80, 0x90, 0xa0, 0xb0, 0xc0, 0xd0}
+
+	if _, err := st.CreateGroup(ctx, "grp-blob", token, []NewEvent{
+		{EventID: "ev-blob", ProtocolVersion: 1, IV: iv, Payload: payload},
+	}); err != nil {
+		t.Fatalf("CreateGroup() error = %v", err)
+	}
+
+	var (
+		ivType      string
+		payloadType string
+		ivLen       int
+		payloadLen  int
+	)
+	if err := st.db.QueryRowContext(ctx,
+		`SELECT typeof(iv), typeof(payload), length(iv), length(payload)
+		 FROM events
+		 WHERE group_id = ? AND seq = 1`,
+		"grp-blob",
+	).Scan(&ivType, &payloadType, &ivLen, &payloadLen); err != nil {
+		t.Fatalf("query stored event storage class: %v", err)
+	}
+
+	if ivType != "blob" {
+		t.Fatalf("typeof(iv) = %q, want blob", ivType)
+	}
+	if payloadType != "blob" {
+		t.Fatalf("typeof(payload) = %q, want blob", payloadType)
+	}
+	if ivLen != len(iv) {
+		t.Fatalf("length(iv) = %d, want %d", ivLen, len(iv))
+	}
+	if payloadLen != len(payload) {
+		t.Fatalf("length(payload) = %d, want %d", payloadLen, len(payload))
+	}
+
+	listed, err := st.ListEvents(ctx, "grp-blob", token, 0, 10)
+	if err != nil {
+		t.Fatalf("ListEvents() error = %v", err)
+	}
+	if len(listed.Events) != 1 || !bytes.Equal(listed.Events[0].IV, iv) || !bytes.Equal(listed.Events[0].Payload, payload) {
+		t.Fatalf("listed event mismatch: got %+v", listed.Events)
 	}
 }

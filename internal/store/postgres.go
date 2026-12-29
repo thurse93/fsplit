@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -14,25 +15,27 @@ import (
 
 var postgresSchemaStatements = []string{
 	`CREATE TABLE IF NOT EXISTS groups (
-		group_id          TEXT   PRIMARY KEY,
-		access_token_hash BYTEA  NOT NULL,
-		last_seq          BIGINT NOT NULL DEFAULT 0,
-		created_at        BIGINT NOT NULL,
-		last_activity_at  BIGINT NOT NULL
+		last_seq          BIGINT           NOT NULL DEFAULT 0,
+		created_at        BIGINT           NOT NULL,
+		last_activity_at  BIGINT           NOT NULL,
+		group_id          TEXT COLLATE "C" PRIMARY KEY,
+		access_token_hash BYTEA            NOT NULL
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_groups_last_activity
 		ON groups (last_activity_at)`,
 	`CREATE TABLE IF NOT EXISTS events (
-		group_id         TEXT    NOT NULL,
-		seq              BIGINT  NOT NULL,
-		event_id         TEXT    NOT NULL,
-		protocol_version INTEGER NOT NULL,
-		iv               TEXT    NOT NULL,
-		payload          TEXT    NOT NULL,
+		seq              BIGINT           NOT NULL,
+		protocol_version SMALLINT         NOT NULL,
+		group_id         TEXT COLLATE "C" NOT NULL,
+		event_id         TEXT COLLATE "C" NOT NULL,
+		iv               BYTEA            NOT NULL,
+		payload          BYTEA            NOT NULL,
 		PRIMARY KEY (group_id, seq),
-		UNIQUE (group_id, event_id),
+		UNIQUE (group_id, event_id) INCLUDE (seq),
 		FOREIGN KEY (group_id) REFERENCES groups (group_id) ON DELETE CASCADE
 	)`,
+	// Avoid wasted TOAST compression attempts on incompressible AES-GCM ciphertext.
+	`ALTER TABLE events ALTER COLUMN payload SET STORAGE EXTERNAL`,
 }
 
 // PostgresOptions configures a PostgreSQL-backed Store.
@@ -301,9 +304,9 @@ func (s *PostgresStore) ListEvents(ctx context.Context, groupID string, accessTo
 			rowLastActivityAt int64
 			evSeq             *int64
 			evID              *string
-			evVersion         *int32
-			evIV              *string
-			evPayload         *string
+			evVersion         *int16
+			evIV              []byte
+			evPayload         []byte
 		)
 		if err := rows.Scan(
 			&rowHash,
@@ -337,8 +340,8 @@ func (s *PostgresStore) ListEvents(ctx context.Context, groupID string, accessTo
 			Seq:             *evSeq,
 			EventID:         *evID,
 			ProtocolVersion: int(*evVersion),
-			IV:              *evIV,
-			Payload:         *evPayload,
+			IV:              evIV,
+			Payload:         evPayload,
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -489,9 +492,9 @@ func insertEventsIdempotentPG(ctx context.Context, tx pgx.Tx, groupID string, la
 	accepted := make([]AcceptedEvent, 0, len(events))
 	seqs := make([]int64, 0, len(events))
 	eventIDs := make([]string, 0, len(events))
-	versions := make([]int32, 0, len(events))
-	ivs := make([]string, 0, len(events))
-	payloads := make([]string, 0, len(events))
+	versions := make([]int16, 0, len(events))
+	ivs := make([][]byte, 0, len(events))
+	payloads := make([][]byte, 0, len(events))
 
 	for _, ev := range events {
 		if existingSeq, exists := seqByEventID[ev.EventID]; exists {
@@ -501,12 +504,15 @@ func insertEventsIdempotentPG(ctx context.Context, tx pgx.Tx, groupID string, la
 			})
 			continue
 		}
+		if ev.ProtocolVersion < math.MinInt16 || ev.ProtocolVersion > math.MaxInt16 {
+			return nil, 0, false, fmt.Errorf("protocol version %d out of smallint range", ev.ProtocolVersion)
+		}
 
 		lastSeq++
 		seqByEventID[ev.EventID] = lastSeq
 		seqs = append(seqs, lastSeq)
 		eventIDs = append(eventIDs, ev.EventID)
-		versions = append(versions, int32(ev.ProtocolVersion))
+		versions = append(versions, int16(ev.ProtocolVersion))
 		ivs = append(ivs, ev.IV)
 		payloads = append(payloads, ev.Payload)
 		accepted = append(accepted, AcceptedEvent{
@@ -519,7 +525,7 @@ func insertEventsIdempotentPG(ctx context.Context, tx pgx.Tx, groupID string, la
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO events (group_id, seq, event_id, protocol_version, iv, payload)
 			 SELECT $1, u.seq, u.event_id, u.protocol_version, u.iv, u.payload
-			 FROM UNNEST($2::bigint[], $3::text[], $4::integer[], $5::text[], $6::text[])
+			 FROM UNNEST($2::bigint[], $3::text[], $4::smallint[], $5::bytea[], $6::bytea[])
 			   AS u(seq, event_id, protocol_version, iv, payload)`,
 			groupID, seqs, eventIDs, versions, ivs, payloads,
 		); err != nil {

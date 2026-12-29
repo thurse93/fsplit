@@ -788,3 +788,89 @@ func TestInternalStoreErrorsDoNotLeakDetails(t *testing.T) {
 		})
 	}
 }
+
+func TestEventBinaryWireRoundTrip(t *testing.T) {
+	clk := newFakeClock(time.Unix(1_700_000_000, 0))
+	h := newTestServerWithSQLite(t, 24*time.Hour, clk)
+
+	groupID := makeGroupID(12)
+	token := makeAccessToken(23)
+
+	// Raw byte patterns that exercise 0x00, 0xff, and both '-' and '_' in Base64URL encoding.
+	rawIV1 := []byte{0x00, 0xfb, 0xff, 0x3e, 0x3f, 0x80, 0x7f, 0xbe, 0xef, 0x01, 0x02, 0xff}
+	rawPayload1 := []byte{
+		0x00, 0xfb, 0xff, 0xfe, 0x3e, 0x3f, 0x00, 0x11,
+		0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99,
+		0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
+	}
+	rawIV2 := []byte{0xff, 0xfe, 0xfd, 0xfc, 0x00, 0x00, 0x00, 0x01, 0xfb, 0x3e, 0x3f, 0x00}
+	rawPayload2 := []byte{
+		0xff, 0x00, 0xfb, 0x3e, 0x3f, 0xde, 0xad, 0xbe,
+		0xef, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06,
+		0x07, 0x08, 0x09,
+	}
+
+	wantIV1 := base64.RawURLEncoding.EncodeToString(rawIV1)
+	wantPayload1 := base64.RawURLEncoding.EncodeToString(rawPayload1)
+	wantIV2 := base64.RawURLEncoding.EncodeToString(rawIV2)
+	wantPayload2 := base64.RawURLEncoding.EncodeToString(rawPayload2)
+
+	createRec := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups", token, map[string]any{
+		"groupId": groupID,
+		"events": []any{
+			map[string]any{
+				"eventId": makeUUIDv4(1),
+				"v":       1,
+				"iv":      wantIV1,
+				"payload": wantPayload1,
+			},
+		},
+	})
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("create status = %d, want %d; body = %s", createRec.Code, http.StatusCreated, createRec.Body.String())
+	}
+
+	appendRec := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups/"+groupID+"/events", token, map[string]any{
+		"events": []any{
+			map[string]any{
+				"eventId": makeUUIDv4(2),
+				"v":       1,
+				"iv":      wantIV2,
+				"payload": wantPayload2,
+			},
+		},
+	})
+	if appendRec.Code != http.StatusOK {
+		t.Fatalf("append status = %d, want %d; body = %s", appendRec.Code, http.StatusOK, appendRec.Body.String())
+	}
+
+	listRec := doJSONRequest(t, h, http.MethodGet, "/api/v1/groups/"+groupID+"/events?after=0", token, nil)
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("list status = %d, want %d; body = %s", listRec.Code, http.StatusOK, listRec.Body.String())
+	}
+
+	var listResp struct {
+		Events []struct {
+			Seq     int64  `json:"seq"`
+			EventID string `json:"eventId"`
+			V       int    `json:"v"`
+			IV      string `json:"iv"`
+			Payload string `json:"payload"`
+		} `json:"events"`
+	}
+	if err := json.Unmarshal(listRec.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("decode list response: %v", err)
+	}
+	if len(listResp.Events) != 2 {
+		t.Fatalf("len(events) = %d, want 2", len(listResp.Events))
+	}
+
+	if listResp.Events[0].IV != wantIV1 || listResp.Events[0].Payload != wantPayload1 {
+		t.Fatalf("event[0] wire mismatch: got (iv=%q, payload=%q), want (iv=%q, payload=%q)",
+			listResp.Events[0].IV, listResp.Events[0].Payload, wantIV1, wantPayload1)
+	}
+	if listResp.Events[1].IV != wantIV2 || listResp.Events[1].Payload != wantPayload2 {
+		t.Fatalf("event[1] wire mismatch: got (iv=%q, payload=%q), want (iv=%q, payload=%q)",
+			listResp.Events[1].IV, listResp.Events[1].Payload, wantIV2, wantPayload2)
+	}
+}

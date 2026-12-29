@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -37,6 +38,14 @@ func testTokenHash(token string) []byte {
 	return sum[:]
 }
 
+func eventEqual(a, b Event) bool {
+	return a.Seq == b.Seq &&
+		a.EventID == b.EventID &&
+		a.ProtocolVersion == b.ProtocolVersion &&
+		bytes.Equal(a.IV, b.IV) &&
+		bytes.Equal(a.Payload, b.Payload)
+}
+
 type storeTestEnv struct {
 	store             Store
 	queryLastActivity func(t *testing.T, groupID string) int64
@@ -66,9 +75,9 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		tokenA := testTokenHash("token-a")
 		tokenB := testTokenHash("token-b")
 
-		ev1 := NewEvent{EventID: "ev-1", ProtocolVersion: 1, IV: "iv-1", Payload: "payload-1"}
-		ev2 := NewEvent{EventID: "ev-2", ProtocolVersion: 1, IV: "iv-2", Payload: "payload-2"}
-		ev3 := NewEvent{EventID: "ev-3", ProtocolVersion: 1, IV: "iv-3", Payload: "payload-3"}
+		ev1 := NewEvent{EventID: "ev-1", ProtocolVersion: 1, IV: []byte("iv-1"), Payload: []byte("payload-1")}
+		ev2 := NewEvent{EventID: "ev-2", ProtocolVersion: 1, IV: []byte("iv-2"), Payload: []byte("payload-2")}
+		ev3 := NewEvent{EventID: "ev-3", ProtocolVersion: 1, IV: []byte("iv-3"), Payload: []byte("payload-3")}
 
 		res, err := st.CreateGroup(ctx, "grp-1", tokenA, []NewEvent{ev1})
 		if err != nil {
@@ -144,10 +153,18 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		token := testTokenHash("secret-token")
 		wrongToken := testTokenHash("wrong-token")
 
+		iv1 := []byte{0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0xfc, 0xfd, 0xfe, 0xff}
+		iv2 := []byte{0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b}
+		iv3 := []byte{0xff, 0xfe, 0xfd, 0xfc, 0x00, 0x00, 0x80, 0x7f, 0x20, 0x21, 0x22, 0x23}
+
+		payload1 := []byte{0x00, 0x01, 0x02, 0x7f, 0x80, 0xfb, 0xfc, 0xfd, 0xfe, 0xff, 0x00, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0x11}
+		payload2 := []byte("binary-payload-2-\x00\xff")
+		payload3 := []byte{0xff, 0x00, 0xbe, 0xef, 0xde, 0xad, 0xca, 0xfe, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09}
+
 		initial := []NewEvent{
-			{EventID: "e1", ProtocolVersion: 1, IV: "iv1", Payload: "p1"},
-			{EventID: "e2", ProtocolVersion: 1, IV: "iv2", Payload: "p2"},
-			{EventID: "e3", ProtocolVersion: 1, IV: "iv3", Payload: "p3"},
+			{EventID: "e1", ProtocolVersion: 1, IV: iv1, Payload: payload1},
+			{EventID: "e2", ProtocolVersion: 1, IV: iv2, Payload: payload2},
+			{EventID: "e3", ProtocolVersion: 1, IV: iv3, Payload: payload3},
 		}
 		if _, err := st.CreateGroup(ctx, "grp-page", token, initial); err != nil {
 			t.Fatalf("CreateGroup() error = %v", err)
@@ -169,9 +186,10 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		if len(p1.Events) != 2 || !p1.HasMore || p1.LastSeq != 3 {
 			t.Fatalf("page 1 = %+v, want 2 events, HasMore=true, LastSeq=3", p1)
 		}
-		if p1.Events[0] != (Event{Seq: 1, EventID: "e1", ProtocolVersion: 1, IV: "iv1", Payload: "p1"}) ||
-			p1.Events[1] != (Event{Seq: 2, EventID: "e2", ProtocolVersion: 1, IV: "iv2", Payload: "p2"}) {
-			t.Fatalf("page 1 events = %+v, want e1 and e2 with full fields", p1.Events)
+		wantE1 := Event{Seq: 1, EventID: "e1", ProtocolVersion: 1, IV: iv1, Payload: payload1}
+		wantE2 := Event{Seq: 2, EventID: "e2", ProtocolVersion: 1, IV: iv2, Payload: payload2}
+		if !eventEqual(p1.Events[0], wantE1) || !eventEqual(p1.Events[1], wantE2) {
+			t.Fatalf("page 1 events = %+v, want e1 and e2 with exact binary fields", p1.Events)
 		}
 
 		// Second page starting after seq 2.
@@ -179,8 +197,9 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		if err != nil {
 			t.Fatalf("ListEvents(page 2) error = %v", err)
 		}
-		if len(p2.Events) != 1 || p2.HasMore || p2.LastSeq != 3 || p2.Events[0].Seq != 3 {
-			t.Fatalf("page 2 = %+v, want 1 event (seq=3), HasMore=false, LastSeq=3", p2)
+		wantE3 := Event{Seq: 3, EventID: "e3", ProtocolVersion: 1, IV: iv3, Payload: payload3}
+		if len(p2.Events) != 1 || p2.HasMore || p2.LastSeq != 3 || !eventEqual(p2.Events[0], wantE3) {
+			t.Fatalf("page 2 = %+v, want 1 event (e3, seq=3), HasMore=false, LastSeq=3", p2)
 		}
 
 		// Empty page after lastSeq returns a non-nil empty slice.
@@ -205,21 +224,21 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 
 		// Zombie-group protection: appending to a non-existent group must fail with ErrGroupNotFound.
 		_, err := st.AppendEvents(ctx, "ghost", token, []NewEvent{
-			{EventID: "e1", ProtocolVersion: 1, IV: "iv1", Payload: "p1"},
+			{EventID: "e1", ProtocolVersion: 1, IV: []byte("iv1"), Payload: []byte("p1")},
 		})
 		if !errors.Is(err, ErrGroupNotFound) {
 			t.Fatalf("AppendEvents(missing) err = %v, want ErrGroupNotFound", err)
 		}
 
 		if _, err := st.CreateGroup(ctx, "grp-1", token, []NewEvent{
-			{EventID: "e1", ProtocolVersion: 1, IV: "iv1", Payload: "p1"},
+			{EventID: "e1", ProtocolVersion: 1, IV: []byte("iv1"), Payload: []byte("p1")},
 		}); err != nil {
 			t.Fatalf("CreateGroup() error = %v", err)
 		}
 
 		// Anti-enumeration: wrong token on AppendEvents must fail with ErrGroupNotFound.
 		if _, err := st.AppendEvents(ctx, "grp-1", wrongToken, []NewEvent{
-			{EventID: "e2", ProtocolVersion: 1, IV: "iv2", Payload: "p2"},
+			{EventID: "e2", ProtocolVersion: 1, IV: []byte("iv2"), Payload: []byte("p2")},
 		}); !errors.Is(err, ErrGroupNotFound) {
 			t.Fatalf("AppendEvents(wrong token) err = %v, want ErrGroupNotFound", err)
 		}
@@ -235,7 +254,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 
 		// Pure duplicate retry must NOT bump last_activity_at.
 		dupRes, err := st.AppendEvents(ctx, "grp-1", token, []NewEvent{
-			{EventID: "e1", ProtocolVersion: 1, IV: "iv1", Payload: "p1"},
+			{EventID: "e1", ProtocolVersion: 1, IV: []byte("iv1"), Payload: []byte("p1")},
 		})
 		if err != nil {
 			t.Fatalf("AppendEvents(duplicate) error = %v", err)
@@ -251,9 +270,9 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		clk.Advance(10 * time.Second)
 		wantActivity := clk.Now().Unix()
 		appRes, err := st.AppendEvents(ctx, "grp-1", token, []NewEvent{
-			{EventID: "e1", ProtocolVersion: 1, IV: "iv1", Payload: "p1"},
-			{EventID: "e2", ProtocolVersion: 1, IV: "iv2", Payload: "p2"},
-			{EventID: "e2", ProtocolVersion: 1, IV: "iv2", Payload: "p2"},
+			{EventID: "e1", ProtocolVersion: 1, IV: []byte("iv1"), Payload: []byte("p1")},
+			{EventID: "e2", ProtocolVersion: 1, IV: []byte("iv2"), Payload: []byte("p2")},
+			{EventID: "e2", ProtocolVersion: 1, IV: []byte("iv2"), Payload: []byte("p2")},
 		})
 		if err != nil {
 			t.Fatalf("AppendEvents(new) error = %v", err)
@@ -282,8 +301,8 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		token := testTokenHash("token")
 
 		if _, err := st.CreateGroup(ctx, "grp-expiring", token, []NewEvent{
-			{EventID: "e1", ProtocolVersion: 1, IV: "iv1", Payload: "p1"},
-			{EventID: "e2", ProtocolVersion: 1, IV: "iv2", Payload: "p2"},
+			{EventID: "e1", ProtocolVersion: 1, IV: []byte("iv1"), Payload: []byte("p1")},
+			{EventID: "e2", ProtocolVersion: 1, IV: []byte("iv2"), Payload: []byte("p2")},
 		}); err != nil {
 			t.Fatalf("CreateGroup(expiring) error = %v", err)
 		}
@@ -291,7 +310,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		// Advance 30s and create a fresher group.
 		clk.Advance(30 * time.Second)
 		if _, err := st.CreateGroup(ctx, "grp-fresh", token, []NewEvent{
-			{EventID: "f1", ProtocolVersion: 1, IV: "iv1", Payload: "p1"},
+			{EventID: "f1", ProtocolVersion: 1, IV: []byte("iv1"), Payload: []byte("p1")},
 		}); err != nil {
 			t.Fatalf("CreateGroup(fresh) error = %v", err)
 		}
@@ -311,7 +330,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 			t.Fatalf("ListEvents(expired) err = %v, want ErrGroupNotFound", err)
 		}
 		if _, err := st.AppendEvents(ctx, "grp-expiring", token, []NewEvent{
-			{EventID: "e3", ProtocolVersion: 1, IV: "iv3", Payload: "p3"},
+			{EventID: "e3", ProtocolVersion: 1, IV: []byte("iv3"), Payload: []byte("p3")},
 		}); !errors.Is(err, ErrGroupNotFound) {
 			t.Fatalf("AppendEvents(expired) err = %v, want ErrGroupNotFound", err)
 		}
@@ -343,7 +362,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 
 		token := testTokenHash("token")
 		if _, err := st.CreateGroup(ctx, "grp-forever", token, []NewEvent{
-			{EventID: "e1", ProtocolVersion: 1, IV: "iv1", Payload: "p1"},
+			{EventID: "e1", ProtocolVersion: 1, IV: []byte("iv1"), Payload: []byte("p1")},
 		}); err != nil {
 			t.Fatalf("CreateGroup() error = %v", err)
 		}
@@ -368,7 +387,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 
 		token := testTokenHash("token")
 		if _, err := st.CreateGroup(ctx, "grp-concurrent", token, []NewEvent{
-			{EventID: "init", ProtocolVersion: 1, IV: "iv0", Payload: "p0"},
+			{EventID: "init", ProtocolVersion: 1, IV: []byte("iv0"), Payload: []byte("p0")},
 		}); err != nil {
 			t.Fatalf("CreateGroup() error = %v", err)
 		}
@@ -389,8 +408,8 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 						{
 							EventID:         fmt.Sprintf("w%d-e%d", writerID, i),
 							ProtocolVersion: 1,
-							IV:              "iv",
-							Payload:         "payload",
+							IV:              []byte("iv"),
+							Payload:         []byte("payload"),
 						},
 					})
 					if err != nil {
@@ -443,7 +462,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 
 		// Case 1: identical retries race -> exactly 1 Created=true, workers-1 Created=false.
 		token := testTokenHash("race-token")
-		initEvent := NewEvent{EventID: "race-init", ProtocolVersion: 1, IV: "iv-race", Payload: "p-race"}
+		initEvent := NewEvent{EventID: "race-init", ProtocolVersion: 1, IV: []byte("iv-race"), Payload: []byte("p-race")}
 
 		startCh := make(chan struct{})
 		var (
@@ -501,7 +520,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 				<-startConflictCh
 				workerToken := testTokenHash(fmt.Sprintf("conflict-token-%d", workerID))
 				res, err := st.CreateGroup(ctx, "grp-race-conflict", workerToken, []NewEvent{
-					{EventID: fmt.Sprintf("init-%d", workerID), ProtocolVersion: 1, IV: "iv", Payload: "p"},
+					{EventID: fmt.Sprintf("init-%d", workerID), ProtocolVersion: 1, IV: []byte("iv"), Payload: []byte("p")},
 				})
 				if errors.Is(err, ErrGroupConflict) {
 					conflictErrs.Add(1)

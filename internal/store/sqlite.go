@@ -32,8 +32,8 @@ CREATE TABLE IF NOT EXISTS events (
 	seq              INTEGER NOT NULL,
 	event_id         TEXT    NOT NULL,
 	protocol_version INTEGER NOT NULL,
-	iv               TEXT    NOT NULL,
-	payload          TEXT    NOT NULL,
+	iv               BLOB    NOT NULL,
+	payload          BLOB    NOT NULL,
 	PRIMARY KEY (group_id, seq),
 	UNIQUE (group_id, event_id),
 	FOREIGN KEY (group_id) REFERENCES groups (group_id) ON DELETE CASCADE
