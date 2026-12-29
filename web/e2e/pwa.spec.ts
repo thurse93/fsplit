@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { waitForControllingServiceWorker } from './helpers';
+import { attachErrorCollectors, waitForControllingServiceWorker } from './helpers';
 
 interface WebAppManifestIcon {
   readonly src: string;
@@ -227,4 +227,81 @@ test('supports offline cold reload on hash links, local edits, and auto-sync on 
   }
 
   expect(pageErrors).toEqual([]);
+});
+
+test('sticky header keeps safe-area padding with announcement banner', async ({ page }) => {
+  const errors = attachErrorCollectors(page);
+
+  await page.route('**/api/v1/meta', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        protocolVersion: 1,
+        announcement: {
+          id: 'e2e-safe-area-announcement',
+          text: 'Scheduled maintenance notice.',
+        },
+        legal: {
+          privacyUrl: null,
+          imprintUrl: null,
+        },
+      }),
+    });
+  });
+
+  await page.goto('/');
+
+  const announcement = page.getByRole('complementary', { name: 'Announcement' });
+  await expect(announcement).toBeVisible();
+  await expect(announcement).toContainText('Scheduled maintenance notice.');
+
+  const header = page.locator('header');
+  await expect(header).toBeVisible();
+  await expect(header).toHaveClass(/(?:^|\s)pt-safe(?:\s|$)/);
+
+  const headerLayout = await header.evaluate((el) => {
+    const style = window.getComputedStyle(el);
+    return { position: style.position, top: style.top };
+  });
+  expect(headerLayout).toEqual({ position: 'sticky', top: '0px' });
+
+  // Verify the bundled stylesheet binds .pt-safe to env(safe-area-inset-top) and matches <header>.
+  const headerMatchesSafeAreaRule = await header.evaluate((el) => {
+    const checkRules = (rules: CSSRuleList): boolean => {
+      for (const rule of Array.from(rules)) {
+        if (
+          rule instanceof CSSStyleRule &&
+          rule.selectorText === '.pt-safe' &&
+          rule.style.paddingTop.includes('safe-area-inset-top') &&
+          el.matches(rule.selectorText)
+        ) {
+          return true;
+        }
+        if ('cssRules' in rule && checkRules((rule as CSSGroupingRule).cssRules)) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    for (const sheet of Array.from(document.styleSheets)) {
+      try {
+        if (checkRules(sheet.cssRules)) {
+          return true;
+        }
+      } catch {
+        continue;
+      }
+    }
+    return false;
+  });
+  expect(headerMatchesSafeAreaRule).toBe(true);
+
+  // Dismissing the banner must leave sticky positioning and safe-area padding intact.
+  await announcement.getByRole('button', { name: 'Dismiss announcement' }).click();
+  await expect(announcement).toBeHidden();
+  await expect(header).toHaveClass(/(?:^|\s)pt-safe(?:\s|$)/);
+
+  errors.expectNoErrors();
 });

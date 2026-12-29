@@ -1,11 +1,18 @@
 import type { ComponentChildren } from 'preact';
 
+export interface AppShellHeaderCenterAction {
+  readonly onClick: () => void;
+  readonly ariaLabel: string;
+}
+
 export interface AppShellProps {
   /** Optional non-sticky banner rendered above the header (e.g. operator announcement). */
   readonly banner?: ComponentChildren;
   readonly headerStart?: ComponentChildren;
   readonly headerTitle: ComponentChildren;
   readonly headerSubtitle?: ComponentChildren;
+  /** Optional interactive action spanning the full title/subtitle region (≥ 44 px touch target). */
+  readonly headerCenterAction?: AppShellHeaderCenterAction;
   readonly headerEnd?: ComponentChildren;
   /** Optional non-sticky footer landmark rendered below main (e.g. operator legal links). */
   readonly footer?: ComponentChildren;
@@ -23,6 +30,7 @@ export function AppShell({
   headerStart,
   headerTitle,
   headerSubtitle,
+  headerCenterAction,
   headerEnd,
   footer,
   fab,
@@ -32,18 +40,35 @@ export function AppShell({
     <div class="mx-auto flex min-h-dvh w-full max-w-lg flex-col bg-white sm:border-x sm:border-zinc-200 dark:bg-zinc-900 dark:sm:border-zinc-800">
       {banner ? <div class="pt-safe">{banner}</div> : null}
 
-      <header
-        class={`sticky top-0 z-20 border-b border-zinc-200/80 bg-white/95 backdrop-blur-sm dark:border-zinc-800 dark:bg-zinc-900/95 ${banner ? '' : 'pt-safe'}`}
-      >
+      <header class="pt-safe sticky top-0 z-20 border-b border-zinc-200/80 bg-white/95 backdrop-blur-sm dark:border-zinc-800 dark:bg-zinc-900/95">
         <div class="flex min-h-14 items-center gap-2 px-3 py-2">
           {headerStart ? <div class="flex shrink-0 items-center">{headerStart}</div> : null}
 
-          <div class="min-w-0 flex-1 ps-1 text-start">
-            <div class="truncate text-lg font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
+          <div class="relative flex min-h-11 min-w-0 flex-1 flex-col justify-center rounded-xl px-1.5 text-start">
+            {headerCenterAction ? (
+              <button
+                type="button"
+                onClick={headerCenterAction.onClick}
+                aria-label={headerCenterAction.ariaLabel}
+                class="absolute inset-0 cursor-pointer rounded-xl transition-colors hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:hover:bg-zinc-800"
+              />
+            ) : null}
+
+            <div
+              class={`truncate text-lg font-semibold tracking-tight text-zinc-900 dark:text-zinc-50 ${
+                headerCenterAction ? 'pointer-events-none relative' : ''
+              }`}
+            >
               {headerTitle}
             </div>
             {headerSubtitle ? (
-              <div class="truncate text-xs text-zinc-600 dark:text-zinc-400">{headerSubtitle}</div>
+              <div
+                class={`truncate text-xs text-zinc-600 dark:text-zinc-400 ${
+                  headerCenterAction ? 'pointer-events-none relative' : ''
+                }`}
+              >
+                {headerSubtitle}
+              </div>
             ) : null}
           </div>
 

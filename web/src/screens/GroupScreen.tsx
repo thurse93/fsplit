@@ -563,30 +563,27 @@ export function GroupScreen({
             <ArrowBackIcon />
           </button>
         }
-        headerTitle={<h1>{displayName}</h1>}
+        headerTitle={<h1 class="truncate">{displayName}</h1>}
         headerSubtitle={
-          headerStatus.tappable ? (
-            <button
-              type="button"
-              onClick={() => void syncAndReload()}
-              aria-label={t('group.syncStatusTapAriaLabel', { status: headerStatusText })}
-              class={`inline-flex max-w-full items-center gap-1 rounded text-start text-xs font-medium transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 ${headerStatusTone}`}
-            >
-              <span class="truncate">{headerStatusText}</span>
-            </button>
-          ) : (
-            <span
-              class={`inline-flex items-center gap-1.5 text-xs font-medium ${headerStatusTone}`}
-            >
-              {headerStatus.kind === 'syncing' ? (
-                <span
-                  aria-hidden="true"
-                  class="inline-block size-2.5 animate-spin rounded-full border border-current border-t-transparent"
-                />
-              ) : null}
-              <span class="truncate">{headerStatusText}</span>
-            </span>
-          )
+          <span
+            class={`flex max-w-full items-center gap-1.5 text-xs font-medium ${headerStatusTone}`}
+          >
+            {headerStatus.kind === 'syncing' ? (
+              <span
+                aria-hidden="true"
+                class="inline-block size-2.5 animate-spin rounded-full border border-current border-t-transparent"
+              />
+            ) : null}
+            <span class="truncate">{headerStatusText}</span>
+          </span>
+        }
+        headerCenterAction={
+          headerStatus.tappable
+            ? {
+                onClick: () => void syncAndReload(),
+                ariaLabel: t('group.syncStatusTapAriaLabel', { status: headerStatusText }),
+              }
+            : undefined
         }
         headerEnd={
           <>
