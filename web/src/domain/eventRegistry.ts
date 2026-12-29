@@ -1,10 +1,11 @@
-import type {
-  DomainEventByType,
-  DomainEventDataByType,
-  DomainEventPayload,
-  DomainEventType,
-  Participant,
-  ProjectedEntry,
+import {
+  DomainError,
+  type DomainEventByType,
+  type DomainEventDataByType,
+  type DomainEventPayload,
+  type DomainEventType,
+  type Participant,
+  type ProjectedEntry,
 } from './types';
 import {
   parseEntry,
@@ -30,6 +31,11 @@ export interface EventApplyContext {
   readonly orderIndex: number;
 }
 
+export interface CachedGroupMetadataPatch {
+  readonly cachedName?: string;
+  readonly cachedCurrency?: string;
+}
+
 export interface DomainEventHandler<T extends DomainEventType> {
   readonly parse: (rawData: unknown) => DomainEventByType<T> | null;
   readonly apply: (
@@ -42,10 +48,15 @@ export interface DomainEventHandler<T extends DomainEventType> {
     rawData: unknown,
     context: EventApplyContext,
   ) => boolean;
+  readonly extractMetadataPatch: (
+    data: DomainEventDataByType<T>,
+  ) => CachedGroupMetadataPatch | null;
+  readonly parseMetadataPatch: (rawData: unknown) => CachedGroupMetadataPatch | null;
 }
 
 /**
- * Exhaustive registry mapping every DomainEventPayload type to its parser and reducer handler.
+ * Exhaustive registry mapping every DomainEventPayload type to its parser, reducer handler,
+ * and optional cached group metadata extractor.
  * Adding a new event type to DomainEventPayload without registering it here is a compile error.
  */
 export type DomainEventRegistry = {
@@ -64,7 +75,10 @@ function createEventHandler<T extends DomainEventType>(
     data: DomainEventDataByType<T>,
     context: EventApplyContext,
   ) => void,
+  extractMetadataPatch?: (data: DomainEventDataByType<T>) => CachedGroupMetadataPatch | null,
 ): DomainEventHandler<T> {
+  const resolveMetadataPatch = extractMetadataPatch ?? (() => null);
+
   return {
     parse(rawData) {
       const data = parseData(rawData);
@@ -78,6 +92,14 @@ function createEventHandler<T extends DomainEventType>(
       }
       apply(state, data, context);
       return true;
+    },
+    extractMetadataPatch: resolveMetadataPatch,
+    parseMetadataPatch(rawData) {
+      if (!extractMetadataPatch) {
+        return null;
+      }
+      const data = parseData(rawData);
+      return data === null ? null : extractMetadataPatch(data);
     },
   };
 }
@@ -95,6 +117,10 @@ export const DOMAIN_EVENT_REGISTRY: DomainEventRegistry = {
       state.minorUnitDigits = data.minorUnitDigits;
       state.createdAt = data.createdAt;
     },
+    (data) => ({
+      cachedName: data.name,
+      cachedCurrency: data.currencyCode,
+    }),
   ),
 
   'group.meta.update': createEventHandler<'group.meta.update'>(
@@ -103,6 +129,9 @@ export const DOMAIN_EVENT_REGISTRY: DomainEventRegistry = {
     (state, data) => {
       state.name = data.name;
     },
+    (data) => ({
+      cachedName: data.name,
+    }),
   ),
 
   'participant.upsert': createEventHandler<'participant.upsert'>(
@@ -170,6 +199,35 @@ export function parseDomainEventPayload(raw: unknown): DomainEventPayload | null
   }
 
   return DOMAIN_EVENT_REGISTRY[raw.type].parse(raw.data);
+}
+
+/**
+ * Validates and normalizes a domain event payload against the central v1 event registry,
+ * throwing DomainError('invalid_event_payload') on unknown types or malformed data.
+ */
+export function validateDomainEventPayload(raw: unknown): DomainEventPayload {
+  const parsed = parseDomainEventPayload(raw);
+  if (parsed === null) {
+    const typeLabel = isRecord(raw) && typeof raw.type === 'string' ? raw.type : 'unknown';
+    throw new DomainError(
+      'invalid_event_payload',
+      `Invalid domain event payload for type "${typeLabel}".`,
+    );
+  }
+  return parsed;
+}
+
+/**
+ * Extracts normalized cached group metadata updates (cachedName / cachedCurrency)
+ * from a domain event payload via the central event registry.
+ * Returns null for events that do not update group metadata or for invalid payloads.
+ */
+export function extractGroupMetadataPatch(rawPayload: unknown): CachedGroupMetadataPatch | null {
+  if (!isRecord(rawPayload) || !isKnownDomainEventType(rawPayload.type)) {
+    return null;
+  }
+
+  return DOMAIN_EVENT_REGISTRY[rawPayload.type].parseMetadataPatch(rawPayload.data);
 }
 
 /**

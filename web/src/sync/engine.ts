@@ -8,10 +8,12 @@ import {
   type GroupKeys,
 } from '../crypto';
 import {
+  DomainError,
+  extractGroupMetadataPatch,
   MAX_ACTIVE_PARTICIPANTS,
-  parseGroupInitData,
-  parseParticipantUpsertData,
   projectGroupState,
+  validateDomainEventPayload,
+  type CachedGroupMetadataPatch,
   type ConfirmedDomainEvent,
   type DomainEventPayload,
   type GroupState,
@@ -263,14 +265,19 @@ export class SyncEngine {
    */
   async createLocalGroup(input: CreateLocalGroupInput): Promise<CreatedLocalGroup> {
     const createdDate = input.now ?? new Date(this.now());
-    const initData = parseGroupInitData({
-      name: input.name,
-      currencyCode: input.currencyCode,
-      minorUnitDigits: input.minorUnitDigits,
-      createdAt: createdDate.toISOString(),
+
+    // Validate and normalize group.init via the central event registry first.
+    const initPayload = validateDomainEventPayload({
+      type: 'group.init',
+      data: {
+        name: input.name,
+        currencyCode: input.currencyCode,
+        minorUnitDigits: input.minorUnitDigits,
+        createdAt: createdDate.toISOString(),
+      },
     });
-    if (!initData) {
-      throw new Error('Invalid group initialization data.');
+    if (initPayload.type !== 'group.init') {
+      throw new DomainError('invalid_event_payload', 'Invalid group initialization data.');
     }
 
     if (
@@ -290,33 +297,34 @@ export class SyncEngine {
       throw new Error('selfParticipantIndex must reference a valid initial participant.');
     }
 
-    const participantEvents: { participantId: string; name: string }[] = [];
-    for (const rawName of input.participantNames) {
-      const parsed = parseParticipantUpsertData({
-        participantId: this.generateId(),
-        name: rawName,
+    const participantPayloads: DomainEventPayload[] = [];
+    let selfParticipantId: string | undefined;
+
+    for (let i = 0; i < input.participantNames.length; i += 1) {
+      const participantPayload = validateDomainEventPayload({
+        type: 'participant.upsert',
+        data: {
+          participantId: this.generateId(),
+          name: input.participantNames[i],
+        },
       });
-      if (!parsed) {
-        throw new Error('Invalid participant name.');
+      if (participantPayload.type !== 'participant.upsert') {
+        throw new DomainError('invalid_event_payload', 'Invalid participant name.');
       }
-      participantEvents.push(parsed);
+      if (i === input.selfParticipantIndex) {
+        selfParticipantId = participantPayload.data.participantId;
+      }
+      participantPayloads.push(participantPayload);
     }
 
-    const selfParticipant = participantEvents[input.selfParticipantIndex];
-    if (!selfParticipant) {
+    if (!selfParticipantId) {
       throw new Error('selfParticipantIndex must reference a valid initial participant.');
     }
 
+    const payloads: DomainEventPayload[] = [initPayload, ...participantPayloads];
+
     const secret = generateGroupSecret();
     const keys = await this.getKeysForSecret(secret);
-
-    const payloads: DomainEventPayload[] = [
-      { type: 'group.init', data: initData },
-      ...participantEvents.map((participant) => ({
-        type: 'participant.upsert' as const,
-        data: participant,
-      })),
-    ];
 
     const envelopes: EncryptedEventEnvelope[] = [];
     const pendingDomainEvents: PendingDomainEvent[] = [];
@@ -334,15 +342,16 @@ export class SyncEngine {
       });
     }
 
+    const initialMetadata = extractGroupMetadataPatch(initPayload);
     const record: GroupRecord = {
       groupId: keys.groupId,
       secret,
       status: 'local_pending',
       lastSyncedSeq: 0,
-      cachedName: initData.name,
-      cachedCurrency: initData.currencyCode,
+      cachedName: initialMetadata?.cachedName ?? initPayload.data.name,
+      cachedCurrency: initialMetadata?.cachedCurrency ?? initPayload.data.currencyCode,
       lastOpenedAt: createdDate.getTime(),
-      selfParticipantId: selfParticipant.participantId,
+      selfParticipantId,
     };
 
     await this.storage.createLocalGroup(record, envelopes);
@@ -358,13 +367,17 @@ export class SyncEngine {
   }
 
   /**
-   * Encrypts and appends one or more domain events to a group's local outbox.
-   * Works fully offline and rejects writes to missing or expired groups.
+   * Validates, normalizes, encrypts, and appends one or more domain events to a group's
+   * local outbox. Fails fast before opening any IndexedDB transaction if any payload is
+   * invalid, and rejects writes to missing or expired groups.
    */
   async enqueueGroupEvents(
     groupId: string,
     payloads: readonly DomainEventPayload[],
   ): Promise<StoredOutboxEvent[]> {
+    // Validate and normalize every payload up front before opening IndexedDB or encrypting.
+    const normalizedPayloads = payloads.map((payload) => validateDomainEventPayload(payload));
+
     const group = await this.storage.getGroup(groupId);
     if (!group) {
       throw new StorageError('group_not_found', `Group ${groupId} does not exist`);
@@ -375,24 +388,22 @@ export class SyncEngine {
 
     const keys = await this.getKeysForGroup(group);
 
-    // Encrypt all payloads before opening the IndexedDB write transaction.
+    // Encrypt all normalized payloads before opening the IndexedDB write transaction.
     const envelopes: EncryptedEventEnvelope[] = [];
-    let updatedName: string | undefined;
+    let metadataPatch: CachedGroupMetadataPatch | undefined;
 
-    for (const payload of payloads) {
+    for (const payload of normalizedPayloads) {
       const eventId = this.generateId();
       const envelope = await encryptEvent(keys, eventId, payload);
       envelopes.push(envelope);
-      if (payload.type === 'group.meta.update') {
-        updatedName = payload.data.name.trim();
+
+      const patch = extractGroupMetadataPatch(payload);
+      if (patch) {
+        metadataPatch = { ...metadataPatch, ...patch };
       }
     }
 
-    return this.storage.enqueueOutboxEvents(
-      groupId,
-      envelopes,
-      updatedName && updatedName.length > 0 ? { cachedName: updatedName } : undefined,
-    );
+    return this.storage.enqueueOutboxEvents(groupId, envelopes, metadataPatch);
   }
 
   async enqueueGroupEvent(

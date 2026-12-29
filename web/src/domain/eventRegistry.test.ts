@@ -4,7 +4,14 @@ import {
   isKnownDomainEventType,
   type DomainEventRegistry,
 } from './eventRegistry';
-import { parseDomainEventPayload, parseEntryDeleteData, projectGroupState } from './index';
+import {
+  parseDomainEventPayload,
+  parseEntryDeleteData,
+  projectGroupState,
+  DomainError,
+  extractGroupMetadataPatch,
+  validateDomainEventPayload,
+} from './index';
 
 describe('parseEntryDeleteData', () => {
   it('parses and trims a valid entryId while ignoring extra fields', () => {
@@ -310,5 +317,97 @@ describe('DOMAIN_EVENT_REGISTRY', () => {
     expect(state.initialized).toBe(true);
     expect(state.entries).toEqual([]);
     expect(state.totalExpenses).toBe(0);
+  });
+});
+
+describe('validateDomainEventPayload & extractGroupMetadataPatch', () => {
+  it('validates and normalizes valid payloads via the central registry', () => {
+    const normalized = validateDomainEventPayload({
+      type: 'group.meta.update',
+      data: { name: '  Toskana 2026  ', extraField: 'ignored' },
+    });
+
+    expect(normalized).toEqual({
+      type: 'group.meta.update',
+      data: { name: 'Toskana 2026' },
+    });
+  });
+
+  it('throws DomainError(invalid_event_payload) on malformed payloads or unknown event types', () => {
+    let caught: unknown;
+    try {
+      validateDomainEventPayload({
+        type: 'group.meta.update',
+        data: { name: '   ' },
+      });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(DomainError);
+    expect((caught as DomainError).code).toBe('invalid_event_payload');
+
+    expect(() =>
+      validateDomainEventPayload({
+        type: 'future.unknown',
+        data: {},
+      }),
+    ).toThrow(DomainError);
+  });
+
+  it('extracts normalized cached metadata patches for group.init and group.meta.update', () => {
+    expect(
+      extractGroupMetadataPatch({
+        type: 'group.init',
+        data: {
+          name: '  Italy Trip  ',
+          currencyCode: 'EUR',
+          minorUnitDigits: 2,
+          createdAt: '2026-08-01T10:15:00Z',
+        },
+      }),
+    ).toEqual({
+      cachedName: 'Italy Trip',
+      cachedCurrency: 'EUR',
+    });
+
+    expect(
+      extractGroupMetadataPatch({
+        type: 'group.meta.update',
+        data: { name: '  Rome 2026  ' },
+      }),
+    ).toEqual({
+      cachedName: 'Rome 2026',
+    });
+  });
+
+  it('returns null for non-metadata events, unknown types, and invalid metadata payloads', () => {
+    expect(
+      extractGroupMetadataPatch({
+        type: 'participant.upsert',
+        data: { participantId: 'p1', name: 'Alex' },
+      }),
+    ).toBeNull();
+
+    expect(
+      extractGroupMetadataPatch({
+        type: 'entry.delete',
+        data: { entryId: 'e1' },
+      }),
+    ).toBeNull();
+
+    expect(
+      extractGroupMetadataPatch({
+        type: 'group.meta.update',
+        data: { name: '   ' },
+      }),
+    ).toBeNull();
+
+    expect(
+      extractGroupMetadataPatch({
+        type: 'unknown.event',
+        data: { name: 'Ignored' },
+      }),
+    ).toBeNull();
   });
 });

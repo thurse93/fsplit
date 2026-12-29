@@ -78,7 +78,12 @@ export {
   parseSettlementEntry,
 } from './validation';
 
-export { parseDomainEventPayload } from './eventRegistry';
+export {
+  extractGroupMetadataPatch,
+  parseDomainEventPayload,
+  validateDomainEventPayload,
+  type CachedGroupMetadataPatch,
+} from './eventRegistry';
 
 export {
   createUndoEntryUpsert,

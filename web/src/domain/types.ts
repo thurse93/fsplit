@@ -207,7 +207,8 @@ export interface GroupState {
   readonly settlements: readonly SuggestedTransfer[];
 }
 
-export type DomainErrorCode = 'safe_integer_overflow' | 'invalid_projection';
+export type DomainErrorCode =
+  'safe_integer_overflow' | 'invalid_projection' | 'invalid_event_payload';
 
 /**
  * Typed error raised by the fsplit domain calculation and projection layer.

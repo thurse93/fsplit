@@ -1,6 +1,6 @@
 * **Aktuelle Phase:** Abschluss v1
 * **Aktive Notebook-Quellen:** `snapshots/meta.md`, `snapshots/specs.md`, `snapshots/web_core.md`
-* **Exakter nächster Schritt:** **WP-02** umsetzen – Schreibpfad der `SyncEngine` (`createLocalGroup`, `enqueueGroupEvents`) fail-fast an die zentrale Event-Registry aus WP-01 anbinden und den `group.meta.update`-Sonderfall für `cachedName` zentralisieren (inkl. Unit-Tests in `web/src/sync/sync.test.ts`).
+* **Exakter nächster Schritt:** **WP-03:** Lokale Performance-Optimierungen & inkrementeller Projektionscache (`web_core`)
 
 ---
 
@@ -11,32 +11,14 @@
 | Paket | Status | Spec vor Code? | Abhängig von | Kurzbeschreibung |
 | :--- | :--- | :--- | :--- | :--- |
 | **WP-01** | ✅ Erledigt | Nein *(internes Refactoring, `docs/protocol.md` §3.2 unverändert)* | – | Zentrale Event-Registry in `web/src/domain/` einführen (`parseEntryDeleteData` ergänzen, Parser & Reducer-Handler zentral bündeln, `switch` in `reducer.ts` ablösen) |
-| **WP-02** | 🔜 Nächstes | Nein | WP-01 ✅ | `SyncEngine` (`createLocalGroup`, `enqueueGroupEvents`) fail-fast an die zentrale Event-Validierung anbinden und den `group.meta.update`-Sonderfall für `cachedName` zentralisieren |
-| **WP-03** | Offen | Ja (`docs/protocol.md` §8.2) | WP-02 | Lokale Performance-Optimierungen & unverschlüsselter inkrementeller Projektionscache in `fsplit_db` v1 (`web_core`) |
-| **WP-04** | Offen | Ja (`docs/architecture.md`, `docs/protocol.md`) | – | Konfigurierbares Server-Event-Limit (`FSPLIT_MAX_EVENTS_PER_GROUP`), Read-Only-Durchsetzung (`409` / `limitReached`) & `/api/v1/meta`-Limits (`groupTtlDays`, `maxEventsPerGroup`) (`backend`) |
-| **WP-05PRE** | Offen | Nein *(internes Refactoring, `docs/protocol.md` §8.1 unverändert)* | WP-03 | `runSingleSyncCycle` in klar geschnittene Phasen (Create/Pull/Push/Post-Pull) und eine reine Fehler-/Statusübergangs-Klassifikation zerlegen (`web_core`) |
+| **WP-02** | ✅ Erledigt | Nein | WP-01 ✅ | `SyncEngine` (`createLocalGroup`, `enqueueGroupEvents`) fail-fast an die zentrale Event-Validierung anbinden und den `group.meta.update`-Sonderfall für `cachedName` zentralisieren |
+| **WP-03** | 🔜 Nächstes | Ja (`docs/protocol.md` §8.2) | WP-02 ✅ | Lokale Performance-Optimierungen & unverschlüsselter inkrementeller Projektionscache in `fsplit_db` v1 (`web_core`) |
+| **WP-04** | Offen | Ja (`docs/architecture.md`, `docs/protocol.md`, `README.md`) | – | Konfigurierbares Server-Event-Limit (`FSPLIT_MAX_EVENTS_PER_GROUP`), Read-Only-Durchsetzung (`409` / `limitReached`) & `/api/v1/meta`-Limits (`groupTtlDays`, `maxEventsPerGroup`) (`backend`) |
+| **WP-05PRE** | Offen | Nein *(internes Refactoring, `docs/protocol.md` §8.1 unverändert)* | WP-03 ✅ | `runSingleSyncCycle` in klar geschnittene Phasen (Create/Pull/Push/Post-Pull) und eine reine Fehler-/Statusübergangs-Klassifikation zerlegen (`web_core`) |
 | **WP-05** | Offen | Ja (`docs/protocol.md` §8.1) | WP-04, WP-05PRE | Client-Anbindung für Event-Limit & `/api/v1/meta`-Limits in `web_core` (finaler Pull, Outbox-Bereinigung bei Read-Only, `limitReached`-Erkennung) |
 | **WP-06** | Offen | Ja (`docs/ui.md` §4.3, §5.1, §5.2) | WP-05 | Feed-Windowing im Ausgaben-Tab („Ältere Einträge anzeigen“) & generischere Read-Only-Texte in `en.ts`/`de.ts` inkl. E2E-Abdeckung (`web_ui`) |
 
 ---
-
-#### WP-02: Schreibpfad der `SyncEngine` an die Event-Registry anbinden
-
-* **Spec vor Code:** Nein
-* **Abhängig von:** WP-01 ✅
-* **Ziel:** Verhindern, dass fehlerhafte Payloads verschlüsselt in die Outbox gelangen, und Event-spezifische Metadaten-Logik aus `SyncEngine` herauslösen.
-* **Betroffene Dateien:**
-  * `web/src/sync/engine.ts`
-  * `web/src/sync/sync.test.ts`
-  * *(optional kleiner Metadaten-Helper in `web/src/domain/`)*
-* **Umsetzung:**
-  1. In `SyncEngine.enqueueGroupEvents` jedes übergebene `DomainEventPayload` vor `encryptEvent` über die zentrale Event-Validierung aus WP-01 prüfen und normalisieren (*fail-fast* mit klarem Fehler, bevor eine IndexedDB-Transaktion geöffnet wird).
-  2. `SyncEngine.createLocalGroup` konsistent über dieselbe zentrale Event-Validierung führen, statt Einzelparser parallel zu verdrahten.
-  3. Die Sonderabfrage `payload.type === 'group.meta.update'` für das `cachedName`-Update aus `enqueueGroupEvents` in einen zentralen Helper (z. B. `extractGroupMetadataPatch(payload)`) auslagern.
-* **Akzeptanzkriterien & Tests:**
-  * `enqueueGroupEvents` weist ungültige Payloads vor dem Verschlüsseln ab, ohne Einträge in `outbox` anzulegen oder `cachedName` zu verändern.
-  * Normalisierte Werte (z. B. getrimmter Gruppenname) werden identisch im verschlüsselten Payload und im lokalen `cachedName`-Patch gespeichert.
-  * Alle bestehenden Tests in `web/src/sync/sync.test.ts` sowie neue Tests für Fail-Fast-Validierung und `cachedName`-Patch laufen grün (`make lint` und `make test-web` ohne Fehler).
 
 #### WP-03: Lokale Performance-Optimierungen & inkrementeller Projektionscache (`web_core`)
 
@@ -97,7 +79,7 @@
 #### WP-05PRE: `SyncEngine`-Zyklus in testbare Phasen & Fehlerklassifikation zerlegen (`web_core`)
 
 * **Spec vor Code:** Nein *(reines internes Refactoring; Protokoll und Sync-Vertrag aus `docs/protocol.md` §8.1 bleiben unverändert)*
-* **Abhängig von:** WP-03 *(setzt auf den finalen Umbauten an `engine.ts` aus WP-02/WP-03 auf; unabhängig von WP-04)*
+* **Abhängig von:** WP-03 ✅ *(setzt auf den finalen Umbauten an `engine.ts` aus WP-02/WP-03 auf; unabhängig von WP-04)*
 * **Ziel:** `runSingleSyncCycle` vor der Erweiterung in WP-05 in klar abgegrenzte Phasen und eine reine Fehler-/Statusübergangs-Logik zerlegen, damit Zustandsübergänge isoliert über alle Randfälle testbar sind und WP-05 ohne verflochtenen lokalen Zustand andocken kann.
 * **Betroffene Dateien:**
   * `web/src/sync/engine.ts`
@@ -160,7 +142,6 @@
 ---
 
 ## Abschnitt B: Architektur- & Wartbarkeits-Notizen für Post-v1
-
 
 3. **Gemeinsame Gruppen-Index-Abstraktion für Link-Transfer und Link-Vault**
    - **Betroffene Stellen:** `web/src/storage/linkTransfer.ts`, `web/src/storage/db.ts`, `web/src/crypto/link.ts`, `docs/protocol.md` §8.3, `docs/roadmap.md` Backlog „Verschlüsselter Link-Vault“.
