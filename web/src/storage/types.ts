@@ -1,4 +1,5 @@
 import type { EncryptedEventEnvelope } from '../crypto';
+import type { GroupProjectionSnapshot } from '../domain';
 
 export const DB_NAME = 'fsplit_db';
 export const DB_VERSION = 1;
@@ -37,6 +38,10 @@ export interface StoredConfirmedEvent extends EncryptedEventEnvelope {
 export interface StoredOutboxEvent extends EncryptedEventEnvelope {
   readonly groupId: string;
   readonly localOrder: number;
+}
+
+export interface StoredGroupProjection extends GroupProjectionSnapshot {
+  readonly groupId: string;
 }
 
 export interface AcceptedServerEvent {

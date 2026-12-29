@@ -23,6 +23,7 @@ export {
   type LinksImportValidationResult,
   type StorageErrorCode,
   type StoredConfirmedEvent,
+  type StoredGroupProjection,
   type StoredGroupStatus,
   type StoredOutboxEvent,
 } from './types';

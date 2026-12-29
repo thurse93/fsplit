@@ -9,7 +9,9 @@ import {
   parseAndValidateLinksImport,
   StorageError,
   type GroupRecord,
+  StoredGroupProjection,
 } from './index';
+import { PROJECTION_VERSION } from '../domain';
 
 let dbCounter = 0;
 
@@ -194,10 +196,25 @@ describe('FsplitStorage', () => {
       1,
     );
 
+    await storage.putProjection({
+      groupId: keys.groupId,
+      projectionVersion: PROJECTION_VERSION,
+      projectedSeq: 1,
+      nextOrderIndex: 1,
+      initialized: true,
+      name: 'Delete Me',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      createdAt: '2026-08-01T00:00:00Z',
+      participants: [],
+      entries: [],
+    });
+
     await storage.deleteGroup(keys.groupId);
     expect(await storage.getGroup(keys.groupId)).toBeUndefined();
     expect(await storage.listConfirmedEvents(keys.groupId)).toEqual([]);
     expect(await storage.listOutboxEvents(keys.groupId)).toEqual([]);
+    expect(await storage.getProjection(keys.groupId)).toBeUndefined();
 
     await storage.setAppState('locale', 'de');
     expect(await storage.getAppState('locale')).toBe('de');
@@ -281,6 +298,113 @@ describe('FsplitStorage', () => {
     expect(persisted?.selfParticipantId).toBe('participant-alice');
     expect(persisted?.lastSyncedSeq).toBe(2);
     expect(persisted?.lastOpenedAt).toBe(2_000);
+  });
+
+  it('lists confirmed delta events strictly after afterSeq without leaking other groups', async () => {
+    const groupA = 'group-alpha-0000000001';
+    const groupB = 'group-beta-00000000002';
+
+    await storage.saveOpenedRemoteGroup(
+      {
+        groupId: groupA,
+        secret: 'A'.repeat(43),
+        status: 'active',
+        lastSyncedSeq: 5,
+        cachedName: 'Group A',
+        cachedCurrency: 'EUR',
+        lastOpenedAt: 1000,
+      },
+      [
+        { groupId: groupA, seq: 1, ...makeEnvelope('00000000-0000-4000-8000-000000000001') },
+        { groupId: groupA, seq: 2, ...makeEnvelope('00000000-0000-4000-8000-000000000002') },
+        // Intentional gap at seq 3
+        { groupId: groupA, seq: 4, ...makeEnvelope('00000000-0000-4000-8000-000000000004') },
+        { groupId: groupA, seq: 5, ...makeEnvelope('00000000-0000-4000-8000-000000000005') },
+      ],
+    );
+    await storage.saveOpenedRemoteGroup(
+      {
+        groupId: groupB,
+        secret: 'B'.repeat(43),
+        status: 'active',
+        lastSyncedSeq: 2,
+        cachedName: 'Group B',
+        cachedCurrency: 'USD',
+        lastOpenedAt: 1000,
+      },
+      [
+        { groupId: groupB, seq: 1, ...makeEnvelope('00000000-0000-4000-8000-000000000101') },
+        { groupId: groupB, seq: 2, ...makeEnvelope('00000000-0000-4000-8000-000000000102') },
+      ],
+    );
+
+    expect((await storage.listConfirmedEventsAfter(groupA, 0)).map((e) => e.seq)).toEqual([
+      1, 2, 4, 5,
+    ]);
+    expect((await storage.listConfirmedEventsAfter(groupA, 2)).map((e) => e.seq)).toEqual([4, 5]);
+    expect((await storage.listConfirmedEventsAfter(groupA, 4)).map((e) => e.seq)).toEqual([5]);
+    expect(await storage.listConfirmedEventsAfter(groupA, 5)).toEqual([]);
+    expect(await storage.listConfirmedEventsAfter(groupA, Number.MAX_SAFE_INTEGER)).toEqual([]);
+  });
+
+  it('persists initial projection in saveOpenedRemoteGroup without stale overwrites or outbox leaks', async () => {
+    const groupId = 'group-proj-00000000001';
+    const makeProjection = (projectedSeq: number): StoredGroupProjection => ({
+      groupId,
+      projectionVersion: PROJECTION_VERSION,
+      projectedSeq,
+      nextOrderIndex: projectedSeq,
+      initialized: true,
+      name: `Trip @${projectedSeq}`,
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      createdAt: '2026-08-01T00:00:00Z',
+      participants: [],
+      entries: [],
+    });
+
+    await storage.saveOpenedRemoteGroup(
+      {
+        groupId,
+        secret: 'A'.repeat(43),
+        status: 'active',
+        lastSyncedSeq: 4,
+        cachedName: 'Trip @4',
+        cachedCurrency: 'EUR',
+        lastOpenedAt: 2000,
+      },
+      [
+        { groupId, seq: 1, ...makeEnvelope('00000000-0000-4000-8000-000000000001') },
+        { groupId, seq: 4, ...makeEnvelope('00000000-0000-4000-8000-000000000004') },
+      ],
+      makeProjection(4),
+    );
+
+    const saved = await storage.getProjection(groupId);
+    expect(saved?.projectedSeq).toBe(4);
+    expect(saved?.name).toBe('Trip @4');
+
+    // A stale concurrent saveOpenedRemoteGroup must not overwrite a newer projection.
+    await storage.saveOpenedRemoteGroup(
+      {
+        groupId,
+        secret: 'A'.repeat(43),
+        status: 'active',
+        lastSyncedSeq: 2,
+        cachedName: 'Trip @2',
+        cachedCurrency: 'EUR',
+        lastOpenedAt: 1500,
+      },
+      [{ groupId, seq: 1, ...makeEnvelope('00000000-0000-4000-8000-000000000001') }],
+      makeProjection(2),
+    );
+    expect((await storage.getProjection(groupId))?.projectedSeq).toBe(4);
+
+    // Enqueueing local outbox events must never modify the confirmed projection snapshot.
+    await storage.enqueueOutboxEvents(groupId, [
+      makeEnvelope('00000000-0000-4000-8000-000000000099'),
+    ]);
+    expect(await storage.getProjection(groupId)).toEqual(saved);
   });
 });
 

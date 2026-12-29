@@ -8,22 +8,29 @@ import {
   type GroupKeys,
 } from '../crypto';
 import {
+  applyConfirmedEventsToProjection,
+  createInitialProjectionSnapshot,
   DomainError,
   extractGroupMetadataPatch,
+  finalizeGroupProjection,
+  isValidGroupProjectionSnapshot,
   MAX_ACTIVE_PARTICIPANTS,
   projectGroupState,
   validateDomainEventPayload,
   type CachedGroupMetadataPatch,
   type ConfirmedDomainEvent,
   type DomainEventPayload,
+  type GroupProjectionSnapshot,
   type GroupState,
   type PendingDomainEvent,
 } from '../domain';
 import {
   StorageError,
   type FsplitStorage,
+  type GroupMetadataPatch,
   type GroupRecord,
   type StoredConfirmedEvent,
+  type StoredGroupProjection,
   type StoredOutboxEvent,
 } from '../storage';
 import {
@@ -41,6 +48,8 @@ import { parseSafeHttpUrl } from './safeUrl';
 import { normalizePopularCurrencyCodes, serializePopularCurrencies } from './popularCurrencies';
 
 export const MIN_INITIAL_PARTICIPANTS = 2;
+
+const DECRYPT_CHUNK_SIZE = 64;
 
 export interface CreateLocalGroupInput {
   readonly name: string;
@@ -149,6 +158,25 @@ export interface SyncEngineOptions {
   readonly pushMaxBodyBytes?: number;
 }
 
+interface CachedGroupProjection {
+  readonly secret: string;
+  readonly snapshot: GroupProjectionSnapshot;
+}
+
+type DecryptedBatchItem<T> =
+  | { readonly status: 'valid'; readonly item: T; readonly payload: unknown }
+  | { readonly status: 'unsupported_version'; readonly item: T }
+  | { readonly status: 'corrupt'; readonly item: T; readonly error: unknown };
+
+interface PullAllResult {
+  readonly pulledCount: number;
+  readonly lastSyncedSeq: number;
+  readonly skippedCorruptCount: number;
+  readonly metadataPatch: CachedGroupMetadataPatch | null;
+  readonly metadataPatchSeq: number;
+  readonly hasSeenInit: boolean;
+}
+
 function toWireEnvelope(event: StoredOutboxEvent): EncryptedEventEnvelope {
   return {
     eventId: event.eventId,
@@ -156,6 +184,29 @@ function toWireEnvelope(event: StoredOutboxEvent): EncryptedEventEnvelope {
     iv: event.iv,
     payload: event.payload,
   };
+}
+
+function toDomainProjectionSnapshot(stored: StoredGroupProjection): GroupProjectionSnapshot {
+  return {
+    projectionVersion: stored.projectionVersion,
+    projectedSeq: stored.projectedSeq,
+    nextOrderIndex: stored.nextOrderIndex,
+    initialized: stored.initialized,
+    name: stored.name,
+    currencyCode: stored.currencyCode,
+    minorUnitDigits: stored.minorUnitDigits,
+    createdAt: stored.createdAt,
+    participants: stored.participants,
+    entries: stored.entries,
+  };
+}
+
+function isGroupInitPayload(raw: unknown): boolean {
+  return (
+    typeof raw === 'object' &&
+    raw !== null &&
+    (raw as { readonly type?: unknown }).type === 'group.init'
+  );
 }
 
 /**
@@ -172,6 +223,7 @@ export class SyncEngine {
   private readonly pushMaxBodyBytes: number;
 
   private readonly keysCache = new Map<string, GroupKeys>();
+  private readonly projectionCache = new Map<string, CachedGroupProjection>();
   private readonly inFlightSyncs = new Map<string, Promise<SyncOutcome>>();
   private readonly pendingReruns = new Set<string>();
 
@@ -199,41 +251,57 @@ export class SyncEngine {
     return this.getKeysForSecret(group.secret);
   }
 
-  private async validateConfirmedEvent(
+  private async decryptBatchInChunks<T extends EncryptedEventEnvelope>(
     keys: GroupKeys,
-    event: StoredConfirmedEvent,
-  ): Promise<'valid' | 'unsupported_version' | 'corrupt'> {
-    try {
-      await decryptEvent(keys, event);
-      return 'valid';
-    } catch (error) {
-      // Forward compatibility: preserve envelopes from newer protocol versions without warning.
-      if (error instanceof CryptoError && error.code === 'unsupported_version') {
-        return 'unsupported_version';
-      }
-      return 'corrupt';
+    items: readonly T[],
+  ): Promise<DecryptedBatchItem<T>[]> {
+    const results: DecryptedBatchItem<T>[] = [];
+
+    for (let offset = 0; offset < items.length; offset += DECRYPT_CHUNK_SIZE) {
+      const chunk = items.slice(offset, offset + DECRYPT_CHUNK_SIZE);
+      const settled = await Promise.all(
+        chunk.map(async (item): Promise<DecryptedBatchItem<T>> => {
+          try {
+            const payload = await decryptEvent(keys, item);
+            return { status: 'valid', item, payload };
+          } catch (error) {
+            if (error instanceof CryptoError && error.code === 'unsupported_version') {
+              return { status: 'unsupported_version', item };
+            }
+            return { status: 'corrupt', item, error };
+          }
+        }),
+      );
+      results.push(...settled);
     }
+
+    return results;
   }
 
   private async decryptConfirmed(
     keys: GroupKeys,
     stored: readonly StoredConfirmedEvent[],
   ): Promise<{ readonly events: ConfirmedDomainEvent[]; readonly skippedCorruptCount: number }> {
+    if (stored.length === 0) {
+      return { events: [], skippedCorruptCount: 0 };
+    }
+
+    const settled = await this.decryptBatchInChunks(keys, stored);
     const events: ConfirmedDomainEvent[] = [];
     let skippedCorruptCount = 0;
 
-    for (const ev of stored) {
-      try {
-        const payload = await decryptEvent(keys, ev);
-        events.push({ seq: ev.seq, eventId: ev.eventId, payload });
-      } catch (error) {
-        // Forward compatibility: skip events written by a newer protocol version silently.
-        if (error instanceof CryptoError && error.code === 'unsupported_version') {
-          continue;
-        }
+    for (const outcome of settled) {
+      if (outcome.status === 'valid') {
+        events.push({
+          seq: outcome.item.seq,
+          eventId: outcome.item.eventId,
+          payload: outcome.payload,
+        });
+      } else if (outcome.status === 'corrupt') {
         // Defensive fallback: skip corrupted local entries so the group remains openable.
         skippedCorruptCount += 1;
       }
+      // Forward compatibility: skip unsupported_version envelopes silently.
     }
 
     return { events, skippedCorruptCount };
@@ -355,6 +423,7 @@ export class SyncEngine {
     };
 
     await this.storage.createLocalGroup(record, envelopes);
+    this.projectionCache.delete(keys.groupId);
     const state = projectGroupState([], pendingDomainEvents);
 
     return {
@@ -419,26 +488,112 @@ export class SyncEngine {
   }
 
   /**
-   * Decrypts confirmed and pending events from local storage and returns the projected state.
+   * Incrementally loads and projects group state using the in-memory and IndexedDB
+   * confirmed projection snapshot, decrypting only confirmed delta events with
+   * `seq > projectedSeq` plus local outbox events. Automatically rebuilds from
+   * `events` when a snapshot is missing, outdated, or inconsistent.
    */
   async loadGroupState(groupId: string): Promise<LoadedGroup | undefined> {
     const group = await this.storage.getGroup(groupId);
     if (!group) {
+      this.projectionCache.delete(groupId);
+      this.keysCache.delete(groupId);
       return undefined;
     }
 
     const keys = await this.getKeysForGroup(group);
-    const [confirmedStored, outboxStored] = await Promise.all([
-      this.storage.listConfirmedEvents(groupId),
+
+    let baseSnapshot: GroupProjectionSnapshot = createInitialProjectionSnapshot();
+    let needsRebuild = false;
+    let cacheWarm = false;
+
+    if (group.lastSyncedSeq > 0) {
+      const memCached = this.projectionCache.get(groupId);
+      if (
+        memCached &&
+        memCached.secret === group.secret &&
+        isValidGroupProjectionSnapshot(memCached.snapshot) &&
+        memCached.snapshot.projectedSeq <= group.lastSyncedSeq
+      ) {
+        baseSnapshot = memCached.snapshot;
+        cacheWarm = true;
+      } else {
+        this.projectionCache.delete(groupId);
+        const storedProjection = await this.storage.getProjection(groupId);
+        if (
+          storedProjection &&
+          storedProjection.groupId === groupId &&
+          isValidGroupProjectionSnapshot(storedProjection) &&
+          storedProjection.projectedSeq <= group.lastSyncedSeq
+        ) {
+          baseSnapshot = toDomainProjectionSnapshot(storedProjection);
+        } else {
+          needsRebuild = true;
+        }
+      }
+    } else {
+      this.projectionCache.delete(groupId);
+    }
+
+    const [confirmedDeltaStored, outboxStored] = await Promise.all([
+      needsRebuild
+        ? this.storage.listConfirmedEvents(groupId)
+        : this.storage.listConfirmedEventsAfter(groupId, baseSnapshot.projectedSeq),
       this.storage.listOutboxEvents(groupId),
     ]);
 
     const [confirmedResult, pending] = await Promise.all([
-      this.decryptConfirmed(keys, confirmedStored),
+      this.decryptConfirmed(keys, confirmedDeltaStored),
       this.decryptOutbox(keys, outboxStored),
     ]);
 
-    const state = projectGroupState(confirmedResult.events, pending);
+    // Never bake events beyond `group.lastSyncedSeq` into the persisted snapshot so an
+    // interrupted push+postPull gap can still be filled cleanly in canonical seq order.
+    const contiguousDelta: ConfirmedDomainEvent[] = [];
+    const beyondSyncedDelta: ConfirmedDomainEvent[] = [];
+    for (const ev of confirmedResult.events) {
+      if (ev.seq <= group.lastSyncedSeq) {
+        contiguousDelta.push(ev);
+      } else {
+        beyondSyncedDelta.push(ev);
+      }
+    }
+
+    let confirmedSnapshot = baseSnapshot;
+    if (group.lastSyncedSeq > 0) {
+      const shouldUpdateSnapshot =
+        needsRebuild ||
+        contiguousDelta.length > 0 ||
+        baseSnapshot.projectedSeq < group.lastSyncedSeq;
+
+      if (shouldUpdateSnapshot) {
+        confirmedSnapshot = applyConfirmedEventsToProjection(
+          baseSnapshot,
+          contiguousDelta,
+          group.lastSyncedSeq,
+        );
+        await this.storage.putProjection({
+          groupId,
+          ...confirmedSnapshot,
+        });
+        this.projectionCache.set(groupId, {
+          secret: group.secret,
+          snapshot: confirmedSnapshot,
+        });
+      } else if (!cacheWarm) {
+        this.projectionCache.set(groupId, {
+          secret: group.secret,
+          snapshot: confirmedSnapshot,
+        });
+      }
+    }
+
+    const effectiveBase =
+      beyondSyncedDelta.length > 0
+        ? applyConfirmedEventsToProjection(confirmedSnapshot, beyondSyncedDelta)
+        : confirmedSnapshot;
+
+    const state = finalizeGroupProjection(effectiveBase, pending);
     return {
       group,
       state,
@@ -450,9 +605,9 @@ export class SyncEngine {
   /**
    * Resolves a shared group link secret:
    * - If already stored locally, updates lastOpenedAt and returns immediately.
-   * - Otherwise pulls from the server, validates and decrypts events before persistence,
-   *   skips individual corrupt follow-up events while advancing lastSyncedSeq, and rejects
-   *   with `corrupted` (without persisting) if no valid group.init can be decrypted.
+   * - Otherwise pulls from the server, validates and decrypts events in chunks before
+   *   persistence, skips individual corrupt follow-up events while advancing lastSyncedSeq,
+   *   and rejects with `corrupted` (without persisting) if no valid group.init can be decrypted.
    */
   async openGroupFromSecret(secret: string): Promise<OpenGroupFromSecretResult> {
     const keys = await this.getKeysForSecret(secret);
@@ -487,6 +642,8 @@ export class SyncEngine {
         lastSeq = Math.max(lastSeq, page.lastSeq);
 
         let pageMaxSeq = afterSeq;
+        const pageCandidates: StoredConfirmedEvent[] = [];
+
         for (const ev of page.events) {
           if (ev.seq > pageMaxSeq) {
             pageMaxSeq = ev.seq;
@@ -494,29 +651,32 @@ export class SyncEngine {
           if (ev.seq > highestPulledSeq) {
             highestPulledSeq = ev.seq;
           }
-
-          const storedEvent: StoredConfirmedEvent = {
+          pageCandidates.push({
             groupId: keys.groupId,
             seq: ev.seq,
             eventId: ev.eventId,
             v: ev.v,
             iv: ev.iv,
             payload: ev.payload,
-          };
+          });
+        }
 
-          try {
-            const payload = await decryptEvent(keys, storedEvent);
-            validToStore.push(storedEvent);
-            decrypted.push({ seq: storedEvent.seq, eventId: storedEvent.eventId, payload });
-          } catch (error) {
-            if (error instanceof CryptoError && error.code === 'unsupported_version') {
-              // Forward compatibility: persist newer-version envelopes, skip during projection.
-              validToStore.push(storedEvent);
-              continue;
-            }
+        const settled = await this.decryptBatchInChunks(keys, pageCandidates);
+        for (const outcome of settled) {
+          if (outcome.status === 'valid') {
+            validToStore.push(outcome.item);
+            decrypted.push({
+              seq: outcome.item.seq,
+              eventId: outcome.item.eventId,
+              payload: outcome.payload,
+            });
+          } else if (outcome.status === 'unsupported_version') {
+            // Forward compatibility: persist newer-version envelopes, skip during projection.
+            validToStore.push(outcome.item);
+          } else {
             skippedCorruptCount += 1;
             if (firstCorruptError === null) {
-              firstCorruptError = error;
+              firstCorruptError = outcome.error;
             }
           }
         }
@@ -536,9 +696,17 @@ export class SyncEngine {
       throw error;
     }
 
+    const finalLastSeq = Math.max(highestPulledSeq, lastSeq);
+
+    let baseSnapshot: GroupProjectionSnapshot;
     let state: GroupState;
     try {
-      state = projectGroupState(decrypted, []);
+      baseSnapshot = applyConfirmedEventsToProjection(
+        createInitialProjectionSnapshot(),
+        decrypted,
+        finalLastSeq,
+      );
+      state = finalizeGroupProjection(baseSnapshot, []);
     } catch (error) {
       return {
         status: 'corrupted',
@@ -555,8 +723,6 @@ export class SyncEngine {
       };
     }
 
-    const finalLastSeq = Math.max(highestPulledSeq, lastSeq);
-
     const record: GroupRecord = {
       groupId: keys.groupId,
       secret,
@@ -567,7 +733,26 @@ export class SyncEngine {
       lastOpenedAt: this.now(),
     };
 
-    const savedGroup = await this.storage.saveOpenedRemoteGroup(record, validToStore);
+    const initialProjection: StoredGroupProjection | undefined =
+      finalLastSeq > 0
+        ? {
+            groupId: keys.groupId,
+            ...baseSnapshot,
+          }
+        : undefined;
+
+    const savedGroup = await this.storage.saveOpenedRemoteGroup(
+      record,
+      validToStore,
+      initialProjection,
+    );
+
+    if (finalLastSeq > 0 && baseSnapshot.projectedSeq <= savedGroup.lastSyncedSeq) {
+      this.projectionCache.set(keys.groupId, {
+        secret,
+        snapshot: baseSnapshot,
+      });
+    }
 
     return {
       status: 'opened',
@@ -636,9 +821,13 @@ export class SyncEngine {
     const keys = await this.getKeysForGroup(group);
     let currentStatus = group.status;
     let lastSyncedSeq = group.lastSyncedSeq;
+    let hasSeenInit = lastSyncedSeq > 0;
     let pulledCount = 0;
     let pushedCount = 0;
     let skippedCorruptCount = 0;
+    let pulledMetadataPatch: CachedGroupMetadataPatch | null = null;
+    let pulledMetadataSeq = 0;
+    let highestPushedSeq = 0;
     let needsPostPull = false;
     let effectiveMaxBodyBytes = this.pushMaxBodyBytes;
 
@@ -683,17 +872,28 @@ export class SyncEngine {
         );
         currentStatus = 'active';
         lastSyncedSeq = committed.lastSyncedSeq;
+        hasSeenInit = lastSyncedSeq > 0;
         pushedCount += committed.committedCount;
+        for (const entry of createRes.accepted) {
+          if (entry.seq > highestPushedSeq) {
+            highestPushedSeq = entry.seq;
+          }
+        }
 
         if (createRes.lastSeq > lastSyncedSeq) {
           needsPostPull = true;
         }
       } else {
         // Lifecycle 2 Step 1 (Pull): fetch remote events before pushing local outbox.
-        const pullRes = await this.pullAll(groupId, keys, lastSyncedSeq);
+        const pullRes = await this.pullAll(groupId, keys, lastSyncedSeq, hasSeenInit);
         pulledCount += pullRes.pulledCount;
         skippedCorruptCount += pullRes.skippedCorruptCount;
         lastSyncedSeq = pullRes.lastSyncedSeq;
+        hasSeenInit = pullRes.hasSeenInit;
+        if (pullRes.metadataPatch) {
+          pulledMetadataPatch = { ...(pulledMetadataPatch ?? {}), ...pullRes.metadataPatch };
+          pulledMetadataSeq = Math.max(pulledMetadataSeq, pullRes.metadataPatchSeq);
+        }
       }
 
       // Lifecycle 2 Step 2 (Push): drain remaining outbox within count and serialized byte limits.
@@ -720,7 +920,15 @@ export class SyncEngine {
           appendRes.accepted,
         );
         lastSyncedSeq = committed.lastSyncedSeq;
+        if (lastSyncedSeq > 0) {
+          hasSeenInit = true;
+        }
         pushedCount += committed.committedCount;
+        for (const entry of appendRes.accepted) {
+          if (entry.seq > highestPushedSeq) {
+            highestPushedSeq = entry.seq;
+          }
+        }
 
         if (appendRes.lastSeq > lastSyncedSeq) {
           needsPostPull = true;
@@ -734,14 +942,25 @@ export class SyncEngine {
 
       // Lifecycle 2 Step 3 (Post-Pull): close sequence gaps caused by concurrent remote writes.
       if (needsPostPull) {
-        const postPullRes = await this.pullAll(groupId, keys, lastSyncedSeq);
+        const postPullRes = await this.pullAll(groupId, keys, lastSyncedSeq, hasSeenInit);
         pulledCount += postPullRes.pulledCount;
         skippedCorruptCount += postPullRes.skippedCorruptCount;
         lastSyncedSeq = postPullRes.lastSyncedSeq;
+        hasSeenInit = postPullRes.hasSeenInit;
+        if (postPullRes.metadataPatch) {
+          pulledMetadataPatch = { ...pulledMetadataPatch, ...postPullRes.metadataPatch };
+          pulledMetadataSeq = Math.max(pulledMetadataSeq, postPullRes.metadataPatchSeq);
+        }
       }
 
-      if (pulledCount > 0) {
-        await this.refreshCachedGroupMeta(groupId);
+      if (pulledCount > 0 && pulledMetadataPatch !== null) {
+        if (highestPushedSeq > pulledMetadataSeq) {
+          // A local push landed after the pulled metadata update; resolve the exact LWW
+          // winner via the incremental projection without re-decrypting old confirmed events.
+          await this.refreshCachedGroupMeta(groupId);
+        } else {
+          await this.applyCachedGroupMetaPatch(groupId, pulledMetadataPatch);
+        }
       }
 
       return {
@@ -789,38 +1008,62 @@ export class SyncEngine {
     groupId: string,
     keys: GroupKeys,
     initialAfterSeq: number,
-  ): Promise<{ pulledCount: number; lastSyncedSeq: number; skippedCorruptCount: number }> {
+    initialHasSeenInit: boolean,
+  ): Promise<PullAllResult> {
     let afterSeq = initialAfterSeq;
     let pulledCount = 0;
     let skippedCorruptCount = 0;
+    let metadataPatch: CachedGroupMetadataPatch | null = null;
+    let metadataPatchSeq = 0;
+    let hasSeenInit = initialHasSeenInit;
 
     while (true) {
       const page = await this.api.listEvents(groupId, keys.accessToken, afterSeq, this.pullLimit);
 
-      const storedBatch: StoredConfirmedEvent[] = [];
+      const orderedEvents = [...page.events].sort((a, b) => a.seq - b.seq);
+      const candidates: StoredConfirmedEvent[] = [];
       let pageMaxSeq = afterSeq;
 
-      for (const ev of page.events) {
+      for (const ev of orderedEvents) {
         if (ev.seq > pageMaxSeq) {
           pageMaxSeq = ev.seq;
         }
-
-        const candidate: StoredConfirmedEvent = {
+        candidates.push({
           groupId,
           seq: ev.seq,
           eventId: ev.eventId,
           v: ev.v,
           iv: ev.iv,
           payload: ev.payload,
-        };
+        });
+      }
 
-        const validation = await this.validateConfirmedEvent(keys, candidate);
-        if (validation === 'corrupt') {
+      const settled = await this.decryptBatchInChunks(keys, candidates);
+      const storedBatch: StoredConfirmedEvent[] = [];
+
+      for (const outcome of settled) {
+        if (outcome.status === 'corrupt') {
           skippedCorruptCount += 1;
           continue;
         }
 
-        storedBatch.push(candidate);
+        storedBatch.push(outcome.item);
+
+        if (outcome.status === 'valid') {
+          const patch = extractGroupMetadataPatch(outcome.payload);
+          if (patch) {
+            if (isGroupInitPayload(outcome.payload)) {
+              if (!hasSeenInit) {
+                hasSeenInit = true;
+                metadataPatch = { ...(metadataPatch ?? {}), ...patch };
+                metadataPatchSeq = Math.max(metadataPatchSeq, outcome.item.seq);
+              }
+            } else {
+              metadataPatch = { ...(metadataPatch ?? {}), ...patch };
+              metadataPatchSeq = Math.max(metadataPatchSeq, outcome.item.seq);
+            }
+          }
+        }
       }
 
       const nextSyncedSeq = page.hasMore ? pageMaxSeq : Math.max(pageMaxSeq, page.lastSeq);
@@ -839,7 +1082,14 @@ export class SyncEngine {
       }
     }
 
-    return { pulledCount, lastSyncedSeq: afterSeq, skippedCorruptCount };
+    return {
+      pulledCount,
+      lastSyncedSeq: afterSeq,
+      skippedCorruptCount,
+      metadataPatch,
+      metadataPatchSeq,
+      hasSeenInit,
+    };
   }
 
   private async pushWith413Split<T>(
@@ -863,6 +1113,27 @@ export class SyncEngine {
         }
         throw error;
       }
+    }
+  }
+
+  private async applyCachedGroupMetaPatch(
+    groupId: string,
+    patch: CachedGroupMetadataPatch,
+  ): Promise<void> {
+    const group = await this.storage.getGroup(groupId);
+    if (!group) {
+      return;
+    }
+
+    const nextName = patch.cachedName ?? group.cachedName;
+    const nextCurrency = patch.cachedCurrency ?? group.cachedCurrency;
+
+    if (nextName !== group.cachedName || nextCurrency !== group.cachedCurrency) {
+      const update: GroupMetadataPatch = {
+        ...(nextName !== group.cachedName ? { cachedName: nextName } : {}),
+        ...(nextCurrency !== group.cachedCurrency ? { cachedCurrency: nextCurrency } : {}),
+      };
+      await this.storage.updateGroup(groupId, update);
     }
   }
 

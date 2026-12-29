@@ -11,6 +11,7 @@ import {
   type GroupRecord,
   type GroupSummary,
   type StoredConfirmedEvent,
+  type StoredGroupProjection,
   type StoredGroupStatus,
   type StoredOutboxEvent,
 } from './types';
@@ -28,6 +29,10 @@ interface FsplitDBSchema extends DBSchema {
     key: [string, number];
     value: StoredOutboxEvent;
   };
+  projections: {
+    key: string;
+    value: StoredGroupProjection;
+  };
   appState: {
     key: AppStateKey;
     value: AppStateRecord;
@@ -36,6 +41,13 @@ interface FsplitDBSchema extends DBSchema {
 
 function groupSeqRange(groupId: string): IDBKeyRange {
   return IDBKeyRange.bound([groupId, 0], [groupId, Number.MAX_SAFE_INTEGER]);
+}
+
+function groupSeqAfterRange(groupId: string, afterSeq: number): IDBKeyRange {
+  if (afterSeq < 0) {
+    return groupSeqRange(groupId);
+  }
+  return IDBKeyRange.bound([groupId, afterSeq], [groupId, Number.MAX_SAFE_INTEGER], true, false);
 }
 
 /**
@@ -93,7 +105,8 @@ export interface CommitPushedEventsResult {
 
 /**
  * IndexedDB persistence repository for fsplit groups, confirmed event logs,
- * unsynced offline outbox events, and local app state.
+ * unsynced offline outbox events, incremental confirmed projection snapshots,
+ * and local app state.
  */
 export class FsplitStorage {
   private readonly db: IDBPDatabase<FsplitDBSchema>;
@@ -189,9 +202,9 @@ export class FsplitStorage {
       throw new StorageError('group_already_exists', `Group ${record.groupId} already exists`);
     }
 
-    await groupStore.put(record);
-
+    const writes: Promise<unknown>[] = [groupStore.put(record)];
     const stored: StoredOutboxEvent[] = [];
+
     for (let i = 0; i < initialOutboxEvents.length; i += 1) {
       const envelope = initialOutboxEvents[i];
       if (!envelope) continue;
@@ -203,28 +216,35 @@ export class FsplitStorage {
         iv: envelope.iv,
         payload: envelope.payload,
       };
-      await outboxStore.put(item);
+      writes.push(outboxStore.put(item));
       stored.push(item);
     }
 
+    await Promise.all(writes);
     await tx.done;
     return stored;
   }
 
   /**
-   * Persists a newly opened remote group together with its confirmed events.
-   * Uses a transactional read-modify-write so local metadata (such as
-   * `selfParticipantId` written concurrently by another tab) is preserved.
+   * Persists a newly opened remote group together with its confirmed events and optional
+   * initial confirmed projection snapshot. Uses a transactional read-modify-write so local
+   * metadata (such as `selfParticipantId` written concurrently by another tab) is preserved.
    */
   async saveOpenedRemoteGroup(
     group: GroupRecord,
     confirmedEvents: readonly StoredConfirmedEvent[],
+    initialProjection?: StoredGroupProjection,
   ): Promise<GroupRecord> {
-    const tx = this.db.transaction(['groups', 'events'], 'readwrite');
+    const tx = this.db.transaction(['groups', 'events', 'projections'], 'readwrite');
     const groupStore = tx.objectStore('groups');
     const eventsStore = tx.objectStore('events');
+    const projectionsStore = tx.objectStore('projections');
 
-    const existing = await groupStore.get(group.groupId);
+    const [existing, existingProjection] = await Promise.all([
+      groupStore.get(group.groupId),
+      initialProjection ? projectionsStore.get(group.groupId) : Promise.resolve(undefined),
+    ]);
+
     const merged: GroupRecord = existing
       ? {
           ...group,
@@ -238,29 +258,57 @@ export class FsplitStorage {
         }
       : group;
 
-    await groupStore.put(merged);
+    const writes: Promise<unknown>[] = [groupStore.put(merged)];
     for (const ev of confirmedEvents) {
-      await eventsStore.put(ev);
+      writes.push(eventsStore.put(ev));
     }
+
+    const shouldPutProjection =
+      initialProjection !== undefined &&
+      initialProjection.groupId === group.groupId &&
+      initialProjection.projectedSeq <= merged.lastSyncedSeq &&
+      (existingProjection === undefined ||
+        existingProjection.projectionVersion !== initialProjection.projectionVersion ||
+        existingProjection.projectedSeq < initialProjection.projectedSeq);
+
+    if (shouldPutProjection && initialProjection) {
+      writes.push(projectionsStore.put(initialProjection));
+    }
+
+    await Promise.all(writes);
     await tx.done;
 
     return merged;
   }
 
   /**
-   * Atomically removes a group and all its confirmed and outbox events from local storage.
+   * Atomically removes a group, its confirmed and outbox events, and its cached
+   * projection snapshot from local storage.
    */
   async deleteGroup(groupId: string): Promise<void> {
-    const tx = this.db.transaction(['groups', 'events', 'outbox'], 'readwrite');
+    const tx = this.db.transaction(['groups', 'events', 'outbox', 'projections'], 'readwrite');
     const range = groupSeqRange(groupId);
-    await tx.objectStore('groups').delete(groupId);
-    await tx.objectStore('events').delete(range);
-    await tx.objectStore('outbox').delete(range);
+    await Promise.all([
+      tx.objectStore('groups').delete(groupId),
+      tx.objectStore('events').delete(range),
+      tx.objectStore('outbox').delete(range),
+      tx.objectStore('projections').delete(groupId),
+    ]);
     await tx.done;
   }
 
   async listConfirmedEvents(groupId: string): Promise<StoredConfirmedEvent[]> {
     return this.db.getAll('events', groupSeqRange(groupId));
+  }
+
+  async listConfirmedEventsAfter(
+    groupId: string,
+    afterSeq: number,
+  ): Promise<StoredConfirmedEvent[]> {
+    if (afterSeq >= Number.MAX_SAFE_INTEGER) {
+      return [];
+    }
+    return this.db.getAll('events', groupSeqAfterRange(groupId, afterSeq));
   }
 
   async listOutboxEvents(groupId: string): Promise<StoredOutboxEvent[]> {
@@ -269,6 +317,18 @@ export class FsplitStorage {
 
   async countOutboxEvents(groupId: string): Promise<number> {
     return this.db.count('outbox', groupSeqRange(groupId));
+  }
+
+  async getProjection(groupId: string): Promise<StoredGroupProjection | undefined> {
+    return this.db.get('projections', groupId);
+  }
+
+  async putProjection(record: StoredGroupProjection): Promise<void> {
+    await this.db.put('projections', record);
+  }
+
+  async deleteProjection(groupId: string): Promise<void> {
+    await this.db.delete('projections', groupId);
   }
 
   /**
@@ -300,6 +360,7 @@ export class FsplitStorage {
     const lastCursor = await outboxStore.openCursor(groupSeqRange(groupId), 'prev');
     let nextOrder = lastCursor ? lastCursor.value.localOrder + 1 : 1;
 
+    const writes: Promise<unknown>[] = [];
     const stored: StoredOutboxEvent[] = [];
     for (const envelope of envelopes) {
       const item: StoredOutboxEvent = {
@@ -311,14 +372,15 @@ export class FsplitStorage {
         payload: envelope.payload,
       };
       nextOrder += 1;
-      await outboxStore.put(item);
+      writes.push(outboxStore.put(item));
       stored.push(item);
     }
 
     if (metadataPatch) {
-      await groupStore.put(applyMetadataPatch(group, metadataPatch));
+      writes.push(groupStore.put(applyMetadataPatch(group, metadataPatch)));
     }
 
+    await Promise.all(writes);
     await tx.done;
     return stored;
   }
@@ -345,34 +407,49 @@ export class FsplitStorage {
 
     const confirmedIds = new Set<string>();
     let highestEventSeq = group.lastSyncedSeq;
-    let newlyStoredCount = 0;
 
     for (const ev of events) {
-      const existing = await eventsStore.get([groupId, ev.seq]);
-      if (!existing) {
-        newlyStoredCount += 1;
-      }
-      await eventsStore.put(ev);
       confirmedIds.add(ev.eventId);
       if (ev.seq > highestEventSeq) {
         highestEventSeq = ev.seq;
       }
     }
 
-    if (confirmedIds.size > 0) {
-      const pending = await outboxStore.getAll(groupSeqRange(groupId));
-      for (const item of pending) {
-        if (confirmedIds.has(item.eventId)) {
-          await outboxStore.delete([groupId, item.localOrder]);
-        }
+    const [existingKeys, pending] = await Promise.all([
+      events.length > 0
+        ? Promise.all(events.map((ev) => eventsStore.getKey([groupId, ev.seq])))
+        : Promise.resolve<Array<[string, number] | undefined>>([]),
+      confirmedIds.size > 0
+        ? outboxStore.getAll(groupSeqRange(groupId))
+        : Promise.resolve<StoredOutboxEvent[]>([]),
+    ]);
+
+    const newlySeenSeqs = new Set<number>();
+    const writes: Promise<unknown>[] = [];
+    let newlyStoredCount = 0;
+
+    for (let i = 0; i < events.length; i += 1) {
+      const ev = events[i];
+      if (!ev) continue;
+      if (existingKeys[i] === undefined && !newlySeenSeqs.has(ev.seq)) {
+        newlySeenSeqs.add(ev.seq);
+        newlyStoredCount += 1;
+      }
+      writes.push(eventsStore.put(ev));
+    }
+
+    for (const item of pending) {
+      if (confirmedIds.has(item.eventId)) {
+        writes.push(outboxStore.delete([groupId, item.localOrder]));
       }
     }
 
     const resolvedLastSeq = Math.max(group.lastSyncedSeq, highestEventSeq, nextLastSyncedSeq);
     if (resolvedLastSeq !== group.lastSyncedSeq) {
-      await groupStore.put(applyMetadataPatch(group, { lastSyncedSeq: resolvedLastSeq }));
+      writes.push(groupStore.put(applyMetadataPatch(group, { lastSyncedSeq: resolvedLastSeq })));
     }
 
+    await Promise.all(writes);
     await tx.done;
     return newlyStoredCount;
   }
@@ -405,6 +482,7 @@ export class FsplitStorage {
     }
 
     const confirmedSeqs: number[] = [];
+    const writes: Promise<unknown>[] = [];
     let committedCount = 0;
 
     for (const entry of accepted) {
@@ -419,8 +497,8 @@ export class FsplitStorage {
         iv: outboxItem.iv,
         payload: outboxItem.payload,
       };
-      await eventsStore.put(confirmed);
-      await outboxStore.delete([groupId, outboxItem.localOrder]);
+      writes.push(eventsStore.put(confirmed));
+      writes.push(outboxStore.delete([groupId, outboxItem.localOrder]));
       confirmedSeqs.push(entry.seq);
       committedCount += 1;
     }
@@ -430,8 +508,9 @@ export class FsplitStorage {
       lastSyncedSeq: nextLastSyncedSeq,
       ...(nextStatus !== undefined ? { status: nextStatus } : {}),
     };
-    await groupStore.put(applyMetadataPatch(group, patch));
+    writes.push(groupStore.put(applyMetadataPatch(group, patch)));
 
+    await Promise.all(writes);
     await tx.done;
     return { lastSyncedSeq: nextLastSyncedSeq, committedCount };
   }
@@ -464,6 +543,9 @@ export async function openFsplitStorage(dbName: string = DB_NAME): Promise<Fspli
       }
       if (!database.objectStoreNames.contains('outbox')) {
         database.createObjectStore('outbox', { keyPath: ['groupId', 'localOrder'] });
+      }
+      if (!database.objectStoreNames.contains('projections')) {
+        database.createObjectStore('projections', { keyPath: 'groupId' });
       }
       if (!database.objectStoreNames.contains('appState')) {
         database.createObjectStore('appState', { keyPath: 'key' });

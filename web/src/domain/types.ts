@@ -191,6 +191,21 @@ export interface SuggestedTransfer {
   readonly amount: number;
 }
 
+export const PROJECTION_VERSION = 1 as const;
+
+export interface GroupProjectionSnapshot {
+  readonly projectionVersion: number;
+  readonly projectedSeq: number;
+  readonly nextOrderIndex: number;
+  readonly initialized: boolean;
+  readonly name: string;
+  readonly currencyCode: string;
+  readonly minorUnitDigits: number;
+  readonly createdAt: string;
+  readonly participants: readonly Participant[];
+  readonly entries: readonly ProjectedEntry[];
+}
+
 export interface GroupState {
   readonly initialized: boolean;
   readonly name: string;

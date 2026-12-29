@@ -680,9 +680,26 @@ Die konkrete Steuerung des Sync-Lifecycles in den Ansichten, Sheets und bei Rout
   Event-Envelopes (`groupId`, `seq`, `eventId`, `v`, `iv`, `payload`). Durch übersprungene beschädigte Server-Events
   können bewusste Lücken in den gespeicherten `seq`-Werten entstehen; `groups.lastSyncedSeq` spiegelt dennoch den
   vollständig verarbeiteten Server-Fortschritt (inkl. übersprungener Events) wider. Es existiert bewusst kein
-  Quarantäne-Store und keine Schema-Änderung an `fsplit_db` Version 1.
+  Quarantäne-Store.
 * **`outbox`** (Key: `[groupId, localOrder]`): Noch nicht synchronisierte lokale Events (`groupId`, `localOrder`,
   `eventId`, `v`, `iv`, `payload`)
+* **`projections`** (Key: `groupId`): Unverschlüsselter, abgeleiteter Projektionscache auf Basis bestätigter
+  Server-Events:
+  `{ groupId, projectionVersion, projectedSeq, nextOrderIndex, initialized, name, currencyCode, minorUnitDigits, createdAt, participants, entries }`
+    * **Zweck & Abgrenzung:** Beschleunigt Kaltstarts und laufende Interaktionen in großen Gruppen, indem beim Laden
+      nur bestätigte Delta-Events mit `seq > projectedSeq` sowie die lokale `outbox` entschlüsselt und angewendet
+      werden müssen. Abgeleitete Kennzahlen (Gesamtausgaben, Salden, Ausgleichsvorschläge) werden nicht persistiert,
+      sondern nach dem Aufsetzen der `outbox` deterministisch neu berechnet.
+    * **Strikt ohne Outbox-Daten:** Unbestätigte Events aus `outbox` werden niemals in `projections` gespeichert; sie
+      werden beim Laden ausschließlich im Arbeitsspeicher auf die bestätigte Basisprojektion aufgesetzt.
+    * **Selbstheilung & Source of Truth:** `events` bleibt die alleinige lokale Datenquelle. Fehlt ein Snapshot,
+      weicht `projectionVersion` von der aktuellen Reducer-Version ab oder liegt eine Inkonsistenz vor (z. B.
+      `projectedSeq > groups.lastSyncedSeq`), baut der Client die Projektion automatisch vollständig aus `events` neu
+      auf.
+    * **Sicherheitsmodell & Lebenszyklus:** Da `groups.secret` lokal ohnehin im Klartext in derselben IndexedDB liegt,
+      ändert die unverschlüsselte Ablage lokal abgeleiteter Projektionsdaten das lokale Bedrohungsmodell nicht; der
+      Server bleibt unverändert Zero-Knowledge. Beim Entfernen einer Gruppe wird der zugehörige Eintrag in `projections`
+      atomar mitgelöscht.
 * **`appState`** (Key: `key`): Lokale App-Einstellungen (`locale`, `dismissedAnnouncementId`, `popularCurrencies`)
     * Key **`popularCurrencies`**: JSON-serialisiertes String-Array der zuletzt über `GET /api/v1/meta` empfangenen
       ISO-4217-Codes (z. B. `["CHF","EUR","USD"]`). Wird beim App-Start geladen und bei erfolgreichem Meta-Fetch

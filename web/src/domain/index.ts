@@ -12,6 +12,7 @@ export {
   MIN_MINOR_UNIT_DIGITS,
   MIN_PARTICIPANT_NAME_LENGTH,
   MIN_POSITIVE_AMOUNT,
+  PROJECTION_VERSION,
   type ConfirmedDomainEvent,
   type DomainErrorCode,
   type DomainEventByType,
@@ -33,6 +34,7 @@ export {
   type GroupInitEvent,
   type GroupMetaUpdateData,
   type GroupMetaUpdateEvent,
+  type GroupProjectionSnapshot,
   type GroupState,
   type Participant,
   type ParticipantBalance,
@@ -86,8 +88,12 @@ export {
 } from './eventRegistry';
 
 export {
+  applyConfirmedEventsToProjection,
+  createInitialProjectionSnapshot,
   createUndoEntryUpsert,
+  finalizeGroupProjection,
   getReferencedParticipantIds,
   isParticipantReferenced,
+  isValidGroupProjectionSnapshot,
   projectGroupState,
 } from './reducer';

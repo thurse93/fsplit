@@ -1,6 +1,6 @@
 * **Aktuelle Phase:** Abschluss v1
-* **Aktive Notebook-Quellen:** `snapshots/meta.md`, `snapshots/specs.md`, `snapshots/web_core.md`
-* **Exakter nächster Schritt:** **WP-03:** Lokale Performance-Optimierungen & inkrementeller Projektionscache (`web_core`)
+* **Aktive Notebook-Quellen:** `snapshots/meta.md`, `snapshots/specs.md`, `snapshots/backend.md`
+* **Exakter nächster Schritt:** **WP-04:** Konfigurierbares Event-Limit pro Gruppe & `/api/v1/meta`-Limits (`backend`)
 
 ---
 
@@ -12,42 +12,13 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **WP-01** | ✅ Erledigt | Nein *(internes Refactoring, `docs/protocol.md` §3.2 unverändert)* | – | Zentrale Event-Registry in `web/src/domain/` einführen (`parseEntryDeleteData` ergänzen, Parser & Reducer-Handler zentral bündeln, `switch` in `reducer.ts` ablösen) |
 | **WP-02** | ✅ Erledigt | Nein | WP-01 ✅ | `SyncEngine` (`createLocalGroup`, `enqueueGroupEvents`) fail-fast an die zentrale Event-Validierung anbinden und den `group.meta.update`-Sonderfall für `cachedName` zentralisieren |
-| **WP-03** | 🔜 Nächstes | Ja (`docs/protocol.md` §8.2) | WP-02 ✅ | Lokale Performance-Optimierungen & unverschlüsselter inkrementeller Projektionscache in `fsplit_db` v1 (`web_core`) |
-| **WP-04** | Offen | Ja (`docs/architecture.md`, `docs/protocol.md`, `README.md`) | – | Konfigurierbares Server-Event-Limit (`FSPLIT_MAX_EVENTS_PER_GROUP`), Read-Only-Durchsetzung (`409` / `limitReached`) & `/api/v1/meta`-Limits (`groupTtlDays`, `maxEventsPerGroup`) (`backend`) |
-| **WP-05PRE** | Offen | Nein *(internes Refactoring, `docs/protocol.md` §8.1 unverändert)* | WP-03 ✅ | `runSingleSyncCycle` in klar geschnittene Phasen (Create/Pull/Push/Post-Pull) und eine reine Fehler-/Statusübergangs-Klassifikation zerlegen (`web_core`) |
+| **WP-03** | ✅ Erledigt| Ja (`docs/protocol.md` §8.2) | WP-02 ✅ | Lokale Performance-Optimierungen & unverschlüsselter inkrementeller Projektionscache in `fsplit_db` v1 (`web_core`) |
+| **WP-04** | 🔜 Nächstes | Ja (`docs/architecture.md`, `docs/protocol.md`, `README.md`) | – | Konfigurierbares Server-Event-Limit (`FSPLIT_MAX_EVENTS_PER_GROUP`), Read-Only-Durchsetzung (`409` / `limitReached`) & `/api/v1/meta`-Limits (`groupTtlDays`, `maxEventsPerGroup`) (`backend`) |
+| **WP-05PRE** | Offen | Nein *(internes Refactoring, `docs/protocol.md` §8.1 unverändert)* | WP-03 ✅| `runSingleSyncCycle` in klar geschnittene Phasen (Create/Pull/Push/Post-Pull) und eine reine Fehler-/Statusübergangs-Klassifikation zerlegen (`web_core`) |
 | **WP-05** | Offen | Ja (`docs/protocol.md` §8.1) | WP-04, WP-05PRE | Client-Anbindung für Event-Limit & `/api/v1/meta`-Limits in `web_core` (finaler Pull, Outbox-Bereinigung bei Read-Only, `limitReached`-Erkennung) |
 | **WP-06** | Offen | Ja (`docs/ui.md` §4.3, §5.1, §5.2) | WP-05 | Feed-Windowing im Ausgaben-Tab („Ältere Einträge anzeigen“) & generischere Read-Only-Texte in `en.ts`/`de.ts` inkl. E2E-Abdeckung (`web_ui`) |
 
 ---
-
-#### WP-03: Lokale Performance-Optimierungen & inkrementeller Projektionscache (`web_core`)
-
-* **Spec vor Code:** Ja – `docs/protocol.md` §8.2 um den unverschlüsselten Object-Store `projections` in `fsplit_db` Version 1 ergänzen.
-* **Abhängig von:** WP-02 *(nutzt Event-Registry aus WP-01 und `extractGroupMetadataPatch` aus WP-02)*
-* **Ziel:** Kaltstarts und laufende Interaktionen in Gruppen mit mehreren tausend Events verzögerungsfrei halten, indem wiederholte Voll-Entschlüsselungen und Vollscans eliminiert werden.
-* **Betroffene Dateien:**
-  * `docs/protocol.md` (§8.2)
-  * `web/src/domain/types.ts`, `web/src/domain/reducer.ts`, `web/src/domain/index.ts`
-  * `web/src/storage/types.ts`, `web/src/storage/db.ts`, `web/src/storage/index.ts`
-  * `web/src/sync/engine.ts`
-  * Unit-Tests in `web/src/domain/domain.test.ts`, `web/src/storage/storage.test.ts`, `web/src/sync/sync.test.ts`
-* **Umsetzung:**
-  1. **Inkrementeller Reducer (`web/src/domain/`):** Serialisierbare Basisprojektion (`GroupProjectionSnapshot` mit `projectionVersion`, `projectedSeq`, `nextOrderIndex`, Gruppen-Stammdaten, `participants`, `entries`) und reine Funktionen für das inkrementelle Anwenden bestätigter Delta-Events sowie das Aufsetzen unbestätigter Outbox-Events (inkl. Salden-/Settlement-Berechnung) einführen. `projectGroupState(confirmed, pending)` bleibt als kompatible Fassade erhalten.
-  2. **IndexedDB-Store `projections` & Bulk-Writes (`web/src/storage/`):**
-     * Unverschlüsselten Store `projections` (Key: `groupId`) in `fsplit_db` Version 1 ergänzen (`getProjection`, `putProjection`, `deleteProjection`).
-     * Range-Abfrage `listConfirmedEventsAfter(groupId, afterSeq)` ergänzen.
-     * `deleteGroup` löscht den Eintrag in `projections` atomar mit.
-     * In `saveOpenedRemoteGroup` und `applyPulledEvents` die `eventsStore.put`-Aufrufe innerhalb der Transaktion parallel anstoßen (`Promise.all` + `await tx.done`); `saveOpenedRemoteGroup` nimmt optional direkt den initialen Snapshot entgegen.
-  3. **SyncEngine-Optimierungen (`web/src/sync/engine.ts`):**
-     * `decryptConfirmed` und `openGroupFromSecret` in geordneten Chunks (z. B. 64 Events per `Promise.all`) statt streng sequentiell entschlüsseln.
-     * `loadGroupState` nutzt einen In-Memory-Cache für die letzte bestätigte Basisprojektion + den IndexedDB-Snapshot in `projections` und lädt/entschlüsselt nur Events mit `seq > projectedSeq` sowie die Outbox. Bei fehlendem Snapshot, `projectionVersion`-Mismatch oder Inkonsistenz (`projectedSeq > group.lastSyncedSeq`) erfolgt automatisch ein vollständiger Neuaufbau aus `events`. Outbox-Events landen **niemals** im persistierten Snapshot.
-     * `refreshCachedGroupMeta` vom Vollscan über `loadGroupState` entkoppeln: beim Pull ohnehin entschlüsselte Payloads direkt mit dem Metadaten-Helper aus WP-02 auswerten (bzw. bei Bedarf aus dem inkrementellen Projektionsstand aktualisieren).
-* **Akzeptanzkriterien & Tests:**
-  * Inkrementelle Projektion (Snapshot + Delta + Outbox) liefert in Tests für alle Eventtypen, LWW-Konflikte, Teilnehmer-Löschkonflikte und `unsupported_version`-Lücken exakt denselben `GroupState` wie ein Vollscan über `projectGroupState`.
-  * `projectionVersion`-Mismatch löst einen transparenten Neuaufbau aus dem unveränderten `events`-Store aus.
-  * Eigene Outbox-Schreibvorgänge verändern den gespeicherten `projections`-Snapshot nicht; `deleteGroup` entfernt ihn vollständig.
-  * Ein Sync mit neuen Remote-Events entschlüsselt die bereits bestätigten Alt-Events nicht erneut.
-  * `make lint` und `make test-web` laufen fehlerfrei durch.
 
 #### WP-04: Konfigurierbares Event-Limit pro Gruppe & `/api/v1/meta`-Limits (`backend`)
 

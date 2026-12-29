@@ -1,7 +1,13 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { generateGroupSecret, type EncryptedEventEnvelope, decryptEvent } from '../crypto';
-import { DomainError, DomainEventPayload } from '../domain';
+import {
+  ConfirmedDomainEvent,
+  DomainError,
+  DomainEventPayload,
+  projectGroupState,
+  PROJECTION_VERSION,
+} from '../domain';
 import {
   FsplitStorage,
   importLinksIntoStorage,
@@ -302,6 +308,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     storageA.close();
     storageB.close();
   });
@@ -583,6 +590,18 @@ describe('SyncEngine lifecycle & synchronization', () => {
       expect(openedB.state.name).toBe('Final Rename 157');
     }
     expect(server.recordedPullLimits).toEqual([200, 200]);
+
+    expect((await storageB.getProjection(created.group.groupId))?.projectedSeq).toBe(201);
+
+    // Cold reload after openGroupFromSecret hits the persisted snapshot with zero decryptions.
+    const decryptSpy = vi.spyOn(crypto.subtle, 'decrypt');
+    const coldEngineB = new SyncEngine({
+      storage: storageB,
+      api: new FetchApiClient({ fetchFn: server.fetchFn, baseUrl: 'https://fsplit.test' }),
+    });
+    const coldLoadedB = await coldEngineB.loadGroupState(created.group.groupId);
+    expect(decryptSpy).toHaveBeenCalledTimes(0);
+    expect(coldLoadedB?.state.name).toBe('Final Rename 157');
   });
 
   it('splits push batches below the 128 KiB body limit', async () => {
@@ -915,6 +934,12 @@ describe('SyncEngine lifecycle & synchronization', () => {
 
     const confirmedB = await storageB.listConfirmedEvents(created.group.groupId);
     expect(confirmedB.map((e) => e.seq)).toEqual([1, 2, 3, 4, 5]);
+
+    // Device B's pushed rename (seq 5) won LWW over Device A's post-pulled rename (seq 4).
+    expect((await storageB.getGroup(created.group.groupId))?.cachedName).toBe('Renamed By B');
+    expect((await raceEngineB.loadGroupState(created.group.groupId))?.state.name).toBe(
+      'Renamed By B',
+    );
   });
 
   it('fetches, dismisses, and re-shows operator announcements when the announcement ID changes', async () => {
@@ -1341,6 +1366,221 @@ describe('SyncEngine lifecycle & synchronization', () => {
     expect(persisted?.selfParticipantId).toBe(samId);
     expect(persisted?.lastOpenedAt).toBe(2_000);
   });
+
+  it('avoids re-decrypting confirmed events on sync/reload and updates cachedName directly from pull delta', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Original Trip',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    const groupId = created.group.groupId;
+    const [alex, sam] = created.state.activeParticipants;
+    expect(alex).toBeDefined();
+    expect(sam).toBeDefined();
+    if (!alex || !sam) return;
+
+    const expensePayloads: DomainEventPayload[] = Array.from({ length: 5 }, (_, idx) => ({
+      type: 'entry.upsert',
+      data: {
+        entryId: crypto.randomUUID(),
+        kind: 'expense',
+        description: `Expense ${idx + 1}`,
+        date: '2026-08-10',
+        amount: 1000,
+        payers: [{ participantId: alex.participantId, amount: 1000 }],
+        split: {
+          mode: 'equal',
+          participants: [
+            { participantId: alex.participantId },
+            { participantId: sam.participantId },
+          ],
+        },
+        updatedAt: '2026-08-10T12:00:00Z',
+      },
+    }));
+    await engineA.enqueueGroupEvents(groupId, expensePayloads);
+    expect((await engineA.syncGroup(groupId)).status).toBe('synced');
+
+    // Warm confirmed projection snapshot on Device A up to seq 8.
+    const warmLoaded = await engineA.loadGroupState(groupId);
+    expect(warmLoaded?.state.entries).toHaveLength(5);
+    expect((await storageA.getProjection(groupId))?.projectedSeq).toBe(8);
+
+    // Device B opens the group and pushes 2 remote events (seq 9: rename, seq 10: expense).
+    expect((await engineB.openGroupFromSecret(created.keys.secret)).status).toBe('opened');
+    await engineB.enqueueGroupEvents(groupId, [
+      { type: 'group.meta.update', data: { name: 'Remote Renamed Trip' } },
+      {
+        type: 'entry.upsert',
+        data: {
+          entryId: crypto.randomUUID(),
+          kind: 'expense',
+          description: 'Remote Taxi',
+          date: '2026-08-11',
+          amount: 2400,
+          payers: [{ participantId: sam.participantId, amount: 2400 }],
+          split: {
+            mode: 'equal',
+            participants: [
+              { participantId: alex.participantId },
+              { participantId: sam.participantId },
+            ],
+          },
+          updatedAt: '2026-08-11T09:00:00Z',
+        },
+      },
+    ]);
+    expect((await engineB.syncGroup(groupId)).status).toBe('synced');
+
+    const decryptSpy = vi.spyOn(crypto.subtle, 'decrypt');
+
+    // Sync on Device A decrypts only the 2 pulled events and updates cachedName without full reload.
+    const syncOutcome = await engineA.syncGroup(groupId);
+    expect(syncOutcome).toEqual({
+      status: 'synced',
+      groupStatus: 'active',
+      pulledCount: 2,
+      pushedCount: 0,
+      lastSyncedSeq: 10,
+    });
+    expect(decryptSpy).toHaveBeenCalledTimes(2);
+    expect((await storageA.getGroup(groupId))?.cachedName).toBe('Remote Renamed Trip');
+
+    // Incremental loadGroupState decrypts only delta seq 9..10 (not seq 1..8).
+    decryptSpy.mockClear();
+    const afterDelta = await engineA.loadGroupState(groupId);
+    expect(decryptSpy).toHaveBeenCalledTimes(2);
+    expect(afterDelta?.state.name).toBe('Remote Renamed Trip');
+    expect(afterDelta?.state.entries).toHaveLength(6);
+    expect((await storageA.getProjection(groupId))?.projectedSeq).toBe(10);
+
+    // Cold restart (fresh SyncEngine instance) uses IndexedDB snapshot with 0 decrypts.
+    decryptSpy.mockClear();
+    const coldEngineA = new SyncEngine({
+      storage: storageA,
+      api: new FetchApiClient({ fetchFn: server.fetchFn, baseUrl: 'https://fsplit.test' }),
+    });
+    const coldLoaded = await coldEngineA.loadGroupState(groupId);
+    expect(decryptSpy).toHaveBeenCalledTimes(0);
+    expect(coldLoaded?.state.name).toBe('Remote Renamed Trip');
+    expect(coldLoaded?.state.entries).toHaveLength(6);
+
+    // Parity check against a full decrypt + projectGroupState over all confirmed events.
+    const allStored = await storageA.listConfirmedEvents(groupId);
+    const allDecrypted: ConfirmedDomainEvent[] = await Promise.all(
+      allStored.map(async (ev) => ({
+        seq: ev.seq,
+        eventId: ev.eventId,
+        payload: await decryptEvent(created.keys, ev),
+      })),
+    );
+    const fullState = projectGroupState(allDecrypted, []);
+    expect(coldLoaded?.state.entries).toEqual(fullState.entries);
+    expect(coldLoaded?.state.balances).toEqual(fullState.balances);
+    expect(coldLoaded?.state.settlements).toEqual(fullState.settlements);
+    expect(coldLoaded?.state.totalExpenses).toBe(fullState.totalExpenses);
+  });
+
+  it('keeps outbox out of projections, advances across unsupported_version gaps, and self-heals invalid snapshots', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Self-Heal Group',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    const groupId = created.group.groupId;
+    const [alex, sam] = created.state.activeParticipants;
+    if (!alex || !sam) return;
+
+    await engineA.syncGroup(groupId);
+    await engineA.loadGroupState(groupId);
+
+    const snapshotBeforeOutbox = await storageA.getProjection(groupId);
+    expect(snapshotBeforeOutbox?.projectedSeq).toBe(3);
+
+    // Local outbox write must show up in state but never be persisted into projections.
+    await engineA.enqueueGroupEvent(groupId, {
+      type: 'entry.upsert',
+      data: {
+        entryId: crypto.randomUUID(),
+        kind: 'expense',
+        description: 'Offline Lunch',
+        date: '2026-08-12',
+        amount: 1800,
+        payers: [{ participantId: alex.participantId, amount: 1800 }],
+        split: {
+          mode: 'equal',
+          participants: [
+            { participantId: alex.participantId },
+            { participantId: sam.participantId },
+          ],
+        },
+        updatedAt: '2026-08-12T12:00:00Z',
+      },
+    });
+    const loadedWithOutbox = await engineA.loadGroupState(groupId);
+    expect(loadedWithOutbox?.pendingCount).toBe(1);
+    expect(loadedWithOutbox?.state.entries).toHaveLength(1);
+    expect(await storageA.getProjection(groupId)).toEqual(snapshotBeforeOutbox);
+
+    // A future protocol version envelope (v=2) advances projectedSeq silently without warning.
+    server.groups.get(groupId)?.events.push({
+      seq: 4,
+      eventId: crypto.randomUUID(),
+      v: 2,
+      iv: 'AAAAAAAAAAAAAAAA',
+      payload: 'AAAAAAAAAAAAAAAAAAAAAA',
+    });
+    const syncWithV2 = await engineA.syncGroup(groupId);
+    expect(syncWithV2.status).toBe('synced');
+    if (syncWithV2.status === 'synced') {
+      expect(syncWithV2.skippedCorruptCount).toBeUndefined();
+      // seq 4 (v2) + seq 5 (pushed offline lunch)
+      expect(syncWithV2.lastSyncedSeq).toBe(5);
+    }
+    const afterV2 = await engineA.loadGroupState(groupId);
+    expect(afterV2?.skippedCorruptCount).toBe(0);
+    expect(afterV2?.state.entries).toHaveLength(1);
+    const healthySnapshot = await storageA.getProjection(groupId);
+    expect(healthySnapshot?.projectedSeq).toBe(5);
+
+    const makeColdEngine = () =>
+      new SyncEngine({
+        storage: storageA,
+        api: new FetchApiClient({ fetchFn: server.fetchFn, baseUrl: 'https://fsplit.test' }),
+      });
+
+    // 1) projectionVersion mismatch triggers transparent rebuild from `events`.
+    await storageA.putProjection({
+      ...healthySnapshot!,
+      projectionVersion: PROJECTION_VERSION + 1,
+      name: 'Corrupted Old Version',
+    });
+    const rebuiltVersion = await makeColdEngine().loadGroupState(groupId);
+    expect(rebuiltVersion?.state.name).toBe('Self-Heal Group');
+    expect(rebuiltVersion?.state.entries).toHaveLength(1);
+    expect((await storageA.getProjection(groupId))?.projectionVersion).toBe(PROJECTION_VERSION);
+    expect((await storageA.getProjection(groupId))?.name).toBe('Self-Heal Group');
+
+    // 2) Inconsistent projectedSeq > lastSyncedSeq triggers full rebuild from `events`.
+    await storageA.putProjection({
+      ...healthySnapshot!,
+      projectedSeq: 999,
+      name: 'Impossible Future Seq',
+    });
+    const rebuiltInconsistent = await makeColdEngine().loadGroupState(groupId);
+    expect(rebuiltInconsistent?.state.name).toBe('Self-Heal Group');
+    expect((await storageA.getProjection(groupId))?.projectedSeq).toBe(5);
+
+    // 3) Missing snapshot is transparently rebuilt from `events`.
+    await storageA.deleteProjection(groupId);
+    const rebuiltMissing = await makeColdEngine().loadGroupState(groupId);
+    expect(rebuiltMissing?.state.name).toBe('Self-Heal Group');
+    expect((await storageA.getProjection(groupId))?.projectedSeq).toBe(5);
+  });
 });
 
 describe('parseAnnouncementText (XSS-safe token parser)', () => {
@@ -1410,7 +1650,7 @@ describe('parseSafeHttpUrl', () => {
   });
 });
 
-describe('SyncEngine write-path validation & metadata patching (WP-02)', () => {
+describe('SyncEngine write-path validation & metadata patching', () => {
   const unusedApi: FsplitApiClient = {
     async createGroup() {
       throw new Error('Unexpected createGroup call');

@@ -10,7 +10,10 @@ import {
   type ParticipantBalance,
   type PendingDomainEvent,
   type SuggestedTransfer,
+  GroupProjectionSnapshot,
+  PROJECTION_VERSION,
 } from './types';
+import { isValidMinorUnitDigits } from './money';
 
 /**
  * Collects all participant IDs referenced by at least one active entry.
@@ -133,58 +136,158 @@ export function createUndoEntryUpsert(entry: Entry, updatedAt: string): EntryUps
   };
 }
 
-interface OrderedEvent {
-  readonly eventId: string;
-  readonly seq: number | null;
-  readonly payload: unknown;
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hydrateProjectionAccumulator(snapshot: GroupProjectionSnapshot) {
+  const draft = createInitialGroupProjection();
+  draft.initialized = snapshot.initialized;
+  draft.name = snapshot.name;
+  draft.currencyCode = snapshot.currencyCode;
+  draft.minorUnitDigits = snapshot.minorUnitDigits;
+  draft.createdAt = snapshot.createdAt;
+
+  for (const participant of snapshot.participants) {
+    draft.participantsById.set(participant.participantId, participant);
+  }
+  for (const entry of snapshot.entries) {
+    draft.entriesById.set(entry.entryId, entry);
+  }
+
+  return draft;
 }
 
 /**
- * Deterministically projects group state from confirmed server events (sorted by seq ASC)
- * followed by unsynced local outbox events (sorted by localOrder ASC).
- *
- * Guarantees:
- * - Last-Write-Wins (LWW) per entryId in event arrival order.
- * - Offline participant deletion conflicts retain deleted participants with their name
- *   as fallback as long as they are referenced by active entries.
- * - Forward compatibility: unknown event types and extra fields are safely ignored.
- * - Throws DomainError (never a raw RangeError) if cumulative totals or balances overflow
- *   the IEEE-754 safe integer range.
+ * Creates an empty confirmed projection snapshot at sequence 0.
  */
-export function projectGroupState(
+export function createInitialProjectionSnapshot(): GroupProjectionSnapshot {
+  return {
+    projectionVersion: PROJECTION_VERSION,
+    projectedSeq: 0,
+    nextOrderIndex: 0,
+    initialized: false,
+    name: '',
+    currencyCode: '',
+    minorUnitDigits: 2,
+    createdAt: '',
+    participants: [],
+    entries: [],
+  };
+}
+
+/**
+ * Validates that an unknown persisted record is structurally valid and matches
+ * the current `PROJECTION_VERSION`.
+ */
+export function isValidGroupProjectionSnapshot(value: unknown): value is GroupProjectionSnapshot {
+  if (!isRecord(value)) {
+    return false;
+  }
+
+  return (
+    value.projectionVersion === PROJECTION_VERSION &&
+    typeof value.projectedSeq === 'number' &&
+    Number.isSafeInteger(value.projectedSeq) &&
+    value.projectedSeq >= 0 &&
+    typeof value.nextOrderIndex === 'number' &&
+    Number.isSafeInteger(value.nextOrderIndex) &&
+    value.nextOrderIndex >= 0 &&
+    typeof value.initialized === 'boolean' &&
+    typeof value.name === 'string' &&
+    typeof value.currencyCode === 'string' &&
+    typeof value.minorUnitDigits === 'number' &&
+    isValidMinorUnitDigits(value.minorUnitDigits) &&
+    typeof value.createdAt === 'string' &&
+    Array.isArray(value.participants) &&
+    Array.isArray(value.entries)
+  );
+}
+
+/**
+ * Incrementally folds confirmed server events (sorted by `seq` ASC) onto an existing
+ * confirmed projection snapshot without mutating `base`.
+ *
+ * Confirmed events with `seq <= base.projectedSeq` (when `base.projectedSeq > 0`) are
+ * skipped. Passing `targetProjectedSeq` advances `projectedSeq` across skipped
+ * `unsupported_version` or corrupt gaps while never regressing below `base.projectedSeq`.
+ */
+export function applyConfirmedEventsToProjection(
+  base: GroupProjectionSnapshot,
   confirmedEvents: readonly ConfirmedDomainEvent[],
+  targetProjectedSeq?: number,
+): GroupProjectionSnapshot {
+  const draft = hydrateProjectionAccumulator(base);
+  const sortedConfirmed = [...confirmedEvents].sort((a, b) => a.seq - b.seq);
+
+  const seenEventIds = new Set<string>();
+  let nextOrderIndex = base.nextOrderIndex;
+  let projectedSeq = base.projectedSeq;
+
+  for (const ev of sortedConfirmed) {
+    if (base.projectedSeq > 0 && ev.seq <= base.projectedSeq) {
+      continue;
+    }
+    if (seenEventIds.has(ev.eventId)) {
+      continue;
+    }
+    seenEventIds.add(ev.eventId);
+
+    applyRawDomainEvent(draft, ev.payload, {
+      seq: ev.seq,
+      orderIndex: nextOrderIndex,
+    });
+    nextOrderIndex += 1;
+
+    if (ev.seq > projectedSeq) {
+      projectedSeq = ev.seq;
+    }
+  }
+
+  if (targetProjectedSeq !== undefined && targetProjectedSeq > projectedSeq) {
+    projectedSeq = targetProjectedSeq;
+  }
+
+  return {
+    projectionVersion: PROJECTION_VERSION,
+    projectedSeq,
+    nextOrderIndex,
+    initialized: draft.initialized,
+    name: draft.name,
+    currencyCode: draft.currencyCode,
+    minorUnitDigits: draft.minorUnitDigits,
+    createdAt: draft.createdAt,
+    participants: Array.from(draft.participantsById.values()),
+    entries: Array.from(draft.entriesById.values()),
+  };
+}
+
+/**
+ * Applies unsynced local outbox events on top of a confirmed projection snapshot
+ * purely in memory (never mutating `snapshot`) and computes all derived state
+ * (feed sorting, participant visibility, totals, balances, minimal settlements).
+ */
+export function finalizeGroupProjection(
+  snapshot: GroupProjectionSnapshot,
   pendingEvents: readonly PendingDomainEvent[] = [],
 ): GroupState {
-  const sortedConfirmed = [...confirmedEvents].sort((a, b) => a.seq - b.seq);
+  const draft = hydrateProjectionAccumulator(snapshot);
   const sortedPending = [...pendingEvents].sort((a, b) => a.localOrder - b.localOrder);
 
   const seenEventIds = new Set<string>();
-  const stream: OrderedEvent[] = [];
-
-  for (const ev of sortedConfirmed) {
-    if (seenEventIds.has(ev.eventId)) continue;
-    seenEventIds.add(ev.eventId);
-    stream.push({ eventId: ev.eventId, seq: ev.seq, payload: ev.payload });
-  }
+  let nextOrderIndex = snapshot.nextOrderIndex;
 
   for (const ev of sortedPending) {
-    if (seenEventIds.has(ev.eventId)) continue;
-    seenEventIds.add(ev.eventId);
-    stream.push({ eventId: ev.eventId, seq: null, payload: ev.payload });
-  }
-
-  const draft = createInitialGroupProjection();
-
-  for (let orderIndex = 0; orderIndex < stream.length; orderIndex++) {
-    const item = stream[orderIndex];
-    if (!item) {
+    if (seenEventIds.has(ev.eventId)) {
       continue;
     }
+    seenEventIds.add(ev.eventId);
 
-    applyRawDomainEvent(draft, item.payload, {
-      seq: item.seq,
-      orderIndex,
+    applyRawDomainEvent(draft, ev.payload, {
+      seq: null,
+      orderIndex: nextOrderIndex,
     });
+    nextOrderIndex += 1;
   }
 
   // Feed order: date descending, then updatedAt descending, then event order descending.
@@ -241,4 +344,38 @@ export function projectGroupState(
     balances,
     settlements,
   };
+}
+
+/**
+ * Deterministically projects group state from confirmed server events (sorted by seq ASC)
+ * followed by unsynced local outbox events (sorted by localOrder ASC).
+ *
+ * Guarantees:
+ * - Last-Write-Wins (LWW) per entryId in event arrival order.
+ * - Offline participant deletion conflicts retain deleted participants with their name
+ *   as fallback as long as they are referenced by active entries.
+ * - Forward compatibility: unknown event types and extra fields are safely ignored.
+ * - Throws DomainError (never a raw RangeError) if cumulative totals or balances overflow
+ *   the IEEE-754 safe integer range.
+ */
+export function projectGroupState(
+  confirmedEvents: readonly ConfirmedDomainEvent[],
+  pendingEvents: readonly PendingDomainEvent[] = [],
+): GroupState {
+  const confirmedIds = new Set<string>();
+  for (const ev of confirmedEvents) {
+    confirmedIds.add(ev.eventId);
+  }
+
+  const filteredPending =
+    confirmedIds.size > 0
+      ? pendingEvents.filter((ev) => !confirmedIds.has(ev.eventId))
+      : pendingEvents;
+
+  const baseSnapshot = applyConfirmedEventsToProjection(
+    createInitialProjectionSnapshot(),
+    confirmedEvents,
+  );
+
+  return finalizeGroupProjection(baseSnapshot, filteredPending);
 }
