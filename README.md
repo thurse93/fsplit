@@ -388,30 +388,43 @@ make dev-web
 
 ### Testing & Code Quality
 
-| Command         | Description                                                                            |
-|:----------------|:---------------------------------------------------------------------------------------|
-| `make build`    | Builds `web/dist` and compiles the single binary to `./build/fsplit`.                  |
-| `make format`   | Formats Go (`gofmt`) and frontend files, including auto-fixable lint rules.            |
-| `make lint`     | Runs `gofmt` check, `go vet`, frontend format/lint checks, and TypeScript `typecheck`. |
-| `make test-go`  | Runs Go tests with `-race`.                                                            |
-| `make test-web` | Runs Vitest unit and component tests.                                                  |
-| `make test-e2e` | Builds `./build/fsplit` and runs the Playwright E2E test suite.                        |
-| `make test`     | Runs all test suites (`test-go`, `test-web`, `test-e2e`).                              |
-| `make clean`    | Removes `build/`, `web/dist/*`, and Playwright test artifacts.                         |
+| Command                 | Description                                                                                                                       |
+|:------------------------|:----------------------------------------------------------------------------------------------------------------------------------|
+| `make build`            | Builds `web/dist` and compiles the single binary to `./build/fsplit`.                                                             |
+| `make format`           | Formats Go (`gofmt`) and frontend files, including auto-fixable lint rules.                                                       |
+| `make lint`             | Runs `gofmt` check, `go vet`, frontend format/lint checks, and TypeScript `typecheck`.                                            |
+| `make test-go`          | Runs Go tests with `-race` (skips PostgreSQL integration tests unless `FSPLIT_TEST_POSTGRES_DSN` is set).                         |
+| `make test-go-postgres` | Runs the PostgreSQL tests with `-race` against an ephemeral container (or an existing DSN).   |
+| `make test-web`         | Runs Vitest unit and component tests.                                                                                             |
+| `make test-e2e`         | Builds `./build/fsplit` and runs the Playwright E2E test suite.                                                                   |
+| `make test`             | Runs the default test suites (`test-go`, `test-web`, `test-e2e`). Run `make test-go-postgres` separately to verify PostgreSQL.    |
+| `make clean`            | Removes `build/`, `web/dist/*`, and Playwright test artifacts.                                                                    |
 
 ### Developing & Testing with Local PostgreSQL
 
-Use `scripts/dev-postgres.sh` to spin up an ephemeral `postgres:18-alpine` container on `127.0.0.1:5432` with an
-unprivileged `fsplit` role confined to its own schema:
+To run the PostgreSQL store contract and schema hardening tests in one step with automatic container cleanup:
+
+```bash
+# Starts an ephemeral postgres:18-alpine container (default port 15432), runs tests with -race, and removes it
+make test-go-postgres
+
+# Or run against an already running PostgreSQL database without Docker
+FSPLIT_TEST_POSTGRES_DSN="postgres://fsplit:fsplit-dev-pw@127.0.0.1:5432/fsplit?sslmode=disable" make test-go-postgres
+```
+
+When starting an ephemeral container, `make test-go-postgres` delegates to `scripts/dev-postgres.sh` using an isolated
+container name (`fsplit-pg-test-<pid>`) and default host port `15432`, so it does not interfere with a running
+`fsplit-pg-dev` container on port `5432`. You can override defaults via `PG_PORT`, `POSTGRES_IMAGE`,
+`FSPLIT_PG_CONTAINER`, `FSPLIT_PG_DB`, `FSPLIT_PG_USER`, `FSPLIT_PG_SCHEMA`, and `FSPLIT_PG_PASSWORD`.
+
+For interactive API server development, manage the container manually with `scripts/dev-postgres.sh` (unprivileged
+`fsplit` role confined to its own schema on `127.0.0.1:5432`):
 
 ```bash
 # Start local PostgreSQL
 ./scripts/dev-postgres.sh up
 
-# Run Go tests including PostgreSQL store contract tests
-FSPLIT_TEST_POSTGRES_DSN="postgres://fsplit:fsplit-dev-pw@127.0.0.1:5432/fsplit?sslmode=disable" make test-go
-
-# Or run the API server against local PostgreSQL
+# Run the API server against local PostgreSQL
 FSPLIT_POSTGRES_DSN="postgres://fsplit@127.0.0.1:5432/fsplit?sslmode=disable" \
 FSPLIT_POSTGRES_PASSWORD="fsplit-dev-pw" \
 make dev-api

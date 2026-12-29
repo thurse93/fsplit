@@ -1,6 +1,6 @@
 * **Aktuelle Phase:** Abschluss v1
-* **Aktive Notebook-Quellen:** `meta.md`, `specs.md`, `backend.md`
-* **Exakter nächster Schritt:** WP-09: PostgreSQL-Contract-Suite über Make-Target reproduzierbar ausführen
+* **Aktive Notebook-Quellen:** `meta.md`, `e2e.md`, `web_core.md`, `web_ui_shared`
+* **Exakter nächster Schritt:** WP-10: Verbleibende Testlücken: 409-Konflikt, Netzabbruch, WebKit, SW-Update
 
 ---
 
@@ -10,27 +10,11 @@
 
 | Paket | Priorität | Findings | Spec vor Code? | Abhängig von | Kurzbeschreibung |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| WP-09 | P1 | F-10 | Nein | — | PostgreSQL-Contract-Suite über Make-Target reproduzierbar ausführen |
 | WP-10 | P1 | F-11 | Nein | WP-07 | Verbleibende Testlücken: 409, Netzabbruch, WebKit, SW-Update |
 | WP-11 | P2 | F-13, F-14, F-16 | Nein | — | Doku-Widersprüche in `architecture.md`, `roadmap.md` und `ui.md` bereinigen |
 | WP-12 | P2 | F-15 | Nein | — | Physische Gradient-Richtung in `ShareGroupSheet` durch logische ersetzen |
 
 ### Arbeitspakete
-
-#### WP-09: PostgreSQL-Contract-Suite über Make-Target reproduzierbar ausführen
-*(Priorität: P1 | Findings: F-10)*
-
-- **Spec vor Code?:** Nein – `docs/protocol.md` §7.2 definiert PostgreSQL-Verhalten bereits; Tests sichern es ab.
-- **Betroffene Dateien:**
-  - Build/Betrieb: `Makefile` (neues Target `test-go-postgres`)
-  - Doku: `README.md` (Testkommando dokumentieren)
-  - Tests: keine Änderung; bestehende `internal/store/postgres_test.go` und `internal/store/contract_test.go` werden ausgeführt
-- **Benötigte Notebook-Quellen:**
-  - Snapshot-Profile: `meta`, `backend`, `specs`
-  - `web_ui_focus`: nicht benötigt
-  - Manuell im Chat: `internal/store/postgres_test.go`, `internal/store/contract_test.go`
-- **Start-Briefing für den Umsetzungs-Chat:** Arbeitspaket WP-09 (F-10): Die PostgreSQL-Contract-Tests werden ohne `FSPLIT_TEST_POSTGRES_DSN` still übersprungen und sind nicht in den Standard-Workflow eingebunden. Ergänze im `Makefile` ein reproduzierbares Target `test-go-postgres`, das eine ephemere PostgreSQL-Instanz startet (oder eine vorhandene DSN nutzt), die Contract-Suite ausführt und aufräumt; dokumentiere es in `README.md`. Bestehende Tests in `internal/store/postgres_test.go`/`contract_test.go` bleiben die Verifikation. Nicht Teil des Pakets: CI-Konfiguration oder Schemaänderungen.
-- **Verifikation (Definition of Done):** `make lint`, `make test-go`, `make test-go-postgres`. Bestehende Contract-Suite (`TestContract*`) läuft erstmals standardmäßig gegen PostgreSQL; keine neuen Testfälle erforderlich.
 
 #### WP-10: Verbleibende Testlücken: 409-Konflikt, Netzabbruch, WebKit, SW-Update
 *(Priorität: P1 | Findings: F-11)*

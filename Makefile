@@ -1,4 +1,4 @@
-.PHONY: setup hooks build-web build licenses dev-api dev-web format lint test-go test-web test-e2e test clean
+.PHONY: setup hooks build-web build licenses dev-api dev-web format lint test-go test-go-postgres test-web test-e2e test clean
 
 setup:
 	npm --prefix web install
@@ -41,6 +41,43 @@ lint:
 
 test-go:
 	go test -race ./cmd/... ./internal/... ./web
+
+test-go-postgres:
+	@set -eu; \
+	if [ -n "$$(printf '%s' "$${FSPLIT_TEST_POSTGRES_DSN:-}" | tr -d '[:space:]')" ]; then \
+		echo "Running PostgreSQL store tests against provided FSPLIT_TEST_POSTGRES_DSN..."; \
+		go test -race -count=1 -v -run '^TestPostgres' ./internal/store; \
+		exit 0; \
+	fi; \
+	if ! command -v docker >/dev/null 2>&1; then \
+		echo "Error: docker is required when FSPLIT_TEST_POSTGRES_DSN is not set." >&2; \
+		echo "Install/start Docker or set FSPLIT_TEST_POSTGRES_DSN." >&2; \
+		exit 1; \
+	fi; \
+	container="$${FSPLIT_PG_CONTAINER:-fsplit-pg-test-$$$$}"; \
+	port="$${PG_PORT:-15432}"; \
+	db="$${FSPLIT_PG_DB:-fsplit}"; \
+	user="$${FSPLIT_PG_USER:-fsplit}"; \
+	pw="$${FSPLIT_PG_PASSWORD:-fsplit-dev-pw}"; \
+	cleanup() { \
+		rc=$$?; \
+		trap - EXIT INT TERM; \
+		FSPLIT_PG_CONTAINER="$$container" ./scripts/dev-postgres.sh down >/dev/null 2>&1 || true; \
+		exit "$$rc"; \
+	}; \
+	trap cleanup EXIT; \
+	trap 'exit 130' INT; \
+	trap 'exit 143' TERM; \
+	echo "Starting ephemeral PostgreSQL container '$$container' on 127.0.0.1:$$port..."; \
+	FSPLIT_PG_CONTAINER="$$container" \
+	PG_PORT="$$port" \
+	FSPLIT_PG_DB="$$db" \
+	FSPLIT_PG_USER="$$user" \
+	FSPLIT_PG_PASSWORD="$$pw" \
+	./scripts/dev-postgres.sh up >/dev/null; \
+	echo "Running PostgreSQL store tests..."; \
+	FSPLIT_TEST_POSTGRES_DSN="postgres://$${user}:$${pw}@127.0.0.1:$${port}/$${db}?sslmode=disable" \
+		go test -race -count=1 -v -run '^TestPostgres' ./internal/store
 
 test-web:
 	npm --prefix web run test
