@@ -9,7 +9,7 @@ lightweight container or Go binary.
 ## Features
 
 - **Zero accounts, zero sign-up:** Share a group via link or QR code; no logins, passwords, or email addresses.
-- **End-to-end encrypted ("Blind Peer"):** Group names, participants, expenses, and balances are encrypted client-side
+- **End-to-end encrypted ("Blind Server"):** Group names, participants, expenses, and balances are encrypted client-side
   with AES-256-GCM before syncing.
 - **Local-first PWA:** Works completely offline using IndexedDB and a local outbox; syncs automatically when back online
   and updates silently in the background.
@@ -36,7 +36,7 @@ lightweight container or Go binary.
     - `encKey` — non-extractable `AES-256-GCM` key for encrypting and decrypting event payloads (bound via AAD to
       protocol version, `groupId`, and `eventId`).
     - `accessToken` — sent as a Bearer token; the server stores only its `SHA-256` hash.
-3. **Blind-Peer server:** The server stores only an append-only log of opaque encrypted event envelopes and sequence
+3. **Blind server:** The server stores only an append-only log of opaque encrypted event envelopes and sequence
    numbers. It cannot read group names, participants, currencies, or amounts.
 
 ### Intentional Trade-offs
@@ -353,7 +353,7 @@ make setup
 cmd/fsplit/          # Entrypoint, CLI flags (-healthcheck), HTTP server & shutdown
 internal/
   config/            # Environment variable parsing & fail-fast validation
-  server/            # HTTP router, Blind-Peer API, security headers, logging, SPA handler
+  server/            # HTTP router, API, security headers, logging, SPA handler
   store/             # Store interface, SQLite & PostgreSQL backends, TTL cleanup worker
 web/
   embed.go           # Embeds web/dist into the Go binary (//go:embed all:dist)
@@ -361,7 +361,7 @@ web/
     crypto/          # HKDF-SHA-256 key derivation & AES-256-GCM envelope crypto
     domain/          # Event reducer, split math & minimal debt settlement
     storage/         # IndexedDB persistence & local outbox
-    sync/            # Blind-Peer API client & sync engine
+    sync/            # API client & sync engine
     screens/         # Home, Group, and error views
     components/      # Shared UI, bottom sheets & modals
     i18n/            # Translations (en, de)

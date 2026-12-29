@@ -10,7 +10,7 @@ export const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 export type ApiErrorKind = 'network' | 'timeout' | 'http';
 
 /**
- * Typed error representing network, timeout, or HTTP status failures from the Blind-Peer API.
+ * Typed error representing network, timeout, or HTTP status failures from the Server API.
  */
 export class ApiError extends Error {
   readonly kind: ApiErrorKind;
@@ -234,7 +234,7 @@ async function parseErrorResponse(response: Response): Promise<ApiError> {
 }
 
 /**
- * Same-origin HTTP client for the fsplit v1 Blind-Peer API.
+ * Same-origin HTTP client for the fsplit v1 Server API.
  */
 export class FetchApiClient implements FsplitApiClient {
   private readonly fetchFn: typeof fetch;

@@ -56,7 +56,7 @@ test('skips undecryptable confirmed events during sync and first open with a non
   const eventsUrl = new URL(capturedReq.url());
   eventsUrl.search = '';
 
-  // Push a syntactically valid but undecryptable envelope to the real Blind-Peer server.
+  // Push a syntactically valid but undecryptable envelope to the real Zero-Knowledge-Server.
   const injectRes = await pageA.request.post(eventsUrl.toString(), {
     headers: { Authorization: authHeader! },
     data: {

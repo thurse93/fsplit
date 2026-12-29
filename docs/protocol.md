@@ -8,7 +8,7 @@ und bildet den Vertrag zwischen Backend und Client.
 
 ## 1. Tech-Stack
 
-### 1.1 Backend (Blind-Peer-Server)
+### 1.1 Backend (Zero-Knowledge-Server)
 
 * **Sprache & Runtime:** Go (aktuelle stabile Version, ≥ 1.27), ausgeliefert als einzelnes statisches Binary.
 * **HTTP-Server:** Go-Standardbibliothek (`net/http` inkl. Method-/Pattern-Routing). Das gebaute Frontend wird über

@@ -241,7 +241,7 @@ function isGroupInitPayload(raw: unknown): boolean {
 
 /**
  * Coordinates client cryptography, domain projection, local IndexedDB persistence,
- * and synchronization with the Blind-Peer server across all four group lifecycle states.
+ * and synchronization with the zero-knowledge server across all four group lifecycle states.
  */
 export class SyncEngine {
   private readonly storage: FsplitStorage;

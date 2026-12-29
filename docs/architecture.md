@@ -13,7 +13,7 @@ Ein geteilter Link dient gleichzeitig als Einladung und kryptografischer Schlüs
 1. **Radikale Einfachheit:** Jede Funktion, Ansicht und technische Komponente muss ihren Platz gegen das Risiko zusätzlicher Komplexität rechtfertigen. Der 90-%-Alltagsfall bestimmt das Design.
 2. **Hohe Robustheit im Alltag:** Zuverlässigkeit im wackeligen Mobilfunknetz, im Flugmodus, auf älteren Geräten und unter iOS-PWA-Einschränkungen hat Vorrang vor Komfort-Features wie Echtzeit-Live-Updates.
 3. **Local-First:** Der lokale Gerätespeicher ist die primäre Arbeitsbasis. Die App startet, zeigt Daten an und nimmt Eingaben jederzeit ohne Netzwerkverbindung entgegen.
-4. **Zero-Knowledge-Server („Blind Peer“):** Der Server dient ausschließlich als verschlüsselter Synchronisationspuffer und Ausfallschutz gegen lokalen Browser-Datenverlust. Klartext-Daten (Gruppennamen, Personen, Beträge, Beschreibungen) verlassen das Endgerät niemals unverschlüsselt.
+4. **Zero-Knowledge-Server:** Der Server dient ausschließlich als verschlüsselter Synchronisationspuffer und Ausfallschutz gegen lokalen Browser-Datenverlust. Klartext-Daten (Gruppennamen, Personen, Beträge, Beschreibungen) verlassen das Endgerät niemals unverschlüsselt.
 5. **Langfristige Datenkompatibilität:** Neuere App-Versionen müssen historische Daten dauerhaft lesen können, sodass auch mehrjährige Gruppen über Software-Updates hinweg funktionsfähig bleiben.
 
 ---

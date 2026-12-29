@@ -55,9 +55,9 @@ const SERVER_MAX_BODY_BYTES = 128 * 1024;
 const utf8Encoder = new TextEncoder();
 
 /**
- * In-memory simulation of the Go Blind-Peer HTTP API matching docs/protocol.md.
+ * In-memory simulation of the Go HTTP API matching docs/protocol.md.
  */
-class MockBlindPeerServer {
+class MockServer {
   readonly groups = new Map<string, MockServerGroup>();
   announcement: ServerAnnouncement | null = null;
   popularCurrencies: readonly string[] = ['USD', 'EUR', 'GBP'];
@@ -289,14 +289,14 @@ class MockBlindPeerServer {
 }
 
 describe('SyncEngine lifecycle & synchronization', () => {
-  let server: MockBlindPeerServer;
+  let server: MockServer;
   let storageA: FsplitStorage;
   let storageB: FsplitStorage;
   let engineA: SyncEngine;
   let engineB: SyncEngine;
 
   beforeEach(async () => {
-    server = new MockBlindPeerServer();
+    server = new MockServer();
     storageA = await openFsplitStorage(nextDbName());
     storageB = await openFsplitStorage(nextDbName());
 
