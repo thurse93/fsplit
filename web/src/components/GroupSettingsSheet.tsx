@@ -68,6 +68,7 @@ export function GroupSettingsSheet({
   const groupNameInputRef = useRef<HTMLInputElement>(null);
   const addParticipantInputRef = useRef<HTMLInputElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
+  const removeGroupButtonRef = useRef<HTMLButtonElement>(null);
 
   const [groupNameDraft, setGroupNameDraft] = useState(state.name);
   const [groupNameError, setGroupNameError] = useState<GroupNameValidationError | null>(null);
@@ -307,7 +308,12 @@ export function GroupSettingsSheet({
 
   return (
     <>
-      <BottomSheet open={open} onClose={onClose} title={t('groupSettings.title')}>
+      <BottomSheet
+        open={open}
+        onClose={onClose}
+        suspended={confirmRemoveOpen}
+        title={t('groupSettings.title')}
+      >
         <div class="space-y-6 text-start">
           {actionError ? (
             <div
@@ -677,6 +683,7 @@ export function GroupSettingsSheet({
               {t('groupSettings.removeGroupHint')}
             </p>
             <button
+              ref={removeGroupButtonRef}
               type="button"
               disabled={busy}
               onClick={() => setConfirmRemoveOpen(true)}
@@ -693,6 +700,7 @@ export function GroupSettingsSheet({
         open={confirmRemoveOpen}
         groupName={displayGroupName}
         groupStatus={group.status}
+        returnFocusRef={removeGroupButtonRef}
         onCancel={() => setConfirmRemoveOpen(false)}
         onConfirm={onRemoveGroup}
       />

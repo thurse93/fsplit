@@ -50,6 +50,8 @@ export interface GroupScreenProps {
 
 type GroupTab = 'expenses' | 'balances';
 
+const GROUP_TABS: readonly GroupTab[] = ['expenses', 'balances'];
+
 /**
  * Main group screen with sticky header & tappable sync status, expired read-only banner,
  * mandatory "Who are you?" modal, Expenses/Balances tabs, and group settings sheet.
@@ -68,6 +70,9 @@ export function GroupScreen({
   const balancesTabId = useId();
   const expensesPanelId = useId();
   const balancesPanelId = useId();
+
+  const expensesTabRef = useRef<HTMLButtonElement>(null);
+  const balancesTabRef = useRef<HTMLButtonElement>(null);
 
   const [loaded, setLoaded] = useState<LoadedGroup>(initialLoaded);
   const [activeTab, setActiveTab] = useState<GroupTab>('expenses');
@@ -516,11 +521,32 @@ export function GroupScreen({
       </li>
     );
   };
+  const selectTabAndFocus = (nextTab: GroupTab) => {
+    setActiveTab(nextTab);
+    const targetRef = nextTab === 'expenses' ? expensesTabRef : balancesTabRef;
+    targetRef.current?.focus();
+  };
+
   const handleTabKeyDown = (event: KeyboardEvent) => {
-    if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
-      event.preventDefault();
-      setActiveTab((prev) => (prev === 'expenses' ? 'balances' : 'expenses'));
+    const currentIndex = GROUP_TABS.indexOf(activeTab);
+    let nextTab: GroupTab | null = null;
+
+    if (event.key === 'ArrowRight') {
+      nextTab = GROUP_TABS[(currentIndex + 1) % GROUP_TABS.length] ?? null;
+    } else if (event.key === 'ArrowLeft') {
+      nextTab = GROUP_TABS[(currentIndex - 1 + GROUP_TABS.length) % GROUP_TABS.length] ?? null;
+    } else if (event.key === 'Home') {
+      nextTab = GROUP_TABS[0] ?? null;
+    } else if (event.key === 'End') {
+      nextTab = GROUP_TABS[GROUP_TABS.length - 1] ?? null;
     }
+
+    if (!nextTab) {
+      return;
+    }
+
+    event.preventDefault();
+    selectTabAndFocus(nextTab);
   };
 
   return (
@@ -647,11 +673,13 @@ export function GroupScreen({
             class="grid grid-cols-2 gap-1 rounded-2xl border border-zinc-200 bg-zinc-100 p-1 dark:border-zinc-800 dark:bg-zinc-950/70"
           >
             <button
+              ref={expensesTabRef}
               id={expensesTabId}
               type="button"
               role="tab"
               aria-selected={activeTab === 'expenses'}
               aria-controls={expensesPanelId}
+              tabIndex={activeTab === 'expenses' ? 0 : -1}
               onClick={() => setActiveTab('expenses')}
               class={`min-h-11 rounded-xl px-3 py-2 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 ${
                 activeTab === 'expenses'
@@ -663,11 +691,13 @@ export function GroupScreen({
             </button>
 
             <button
+              ref={balancesTabRef}
               id={balancesTabId}
               type="button"
               role="tab"
               aria-selected={activeTab === 'balances'}
               aria-controls={balancesPanelId}
+              tabIndex={activeTab === 'balances' ? 0 : -1}
               onClick={() => setActiveTab('balances')}
               class={`min-h-11 rounded-xl px-3 py-2 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 ${
                 activeTab === 'balances'

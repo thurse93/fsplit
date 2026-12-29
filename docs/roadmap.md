@@ -1,6 +1,6 @@
 * **Aktuelle Phase:** Abschluss v1
-* **Aktive Notebook-Quellen:** `meta.md`, `spec_ui.md`, `web_ui_shared.md`, `web_ui_focus.md`, `e2e.md` *(für WP-04)*
-* **Exakter nächster Schritt:** WP-04 (F-04, F-12) – Fokus-Trap/Escape im Bestätigungsdialog und Fokusführung der Gruppen-Tabs
+* **Aktive Notebook-Quellen:** `meta.md`, `spec_ui.md`, `web_ui_shared.md`, `web_ui_focus.md`, `e2e.md` *(für WP-05)*
+* **Exakter nächster Schritt:** WP-05 (F-05, F-06) – 44-px-Touch-Targets und Safe-Area-Padding des Sticky-Headers
 
 ---
 
@@ -10,7 +10,6 @@
 
 | Paket | Priorität | Findings | Spec vor Code? | Abhängig von | Kurzbeschreibung |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| WP-04 | P1 | F-04, F-12 | Ja – `docs/ui.md` §6.5 | — | Fokus-Trap/Escape im Bestätigungsdialog und Fokusführung der Tabs |
 | WP-05 | P1 | F-05, F-06 | Nein | WP-04 | 44-px-Touch-Targets und Safe-Area-Padding des Sticky-Headers |
 | WP-06 | P1 | F-07 | Nein | WP-05 | IdentityModal bei parallel gelöschtem Teilnehmer nicht blockieren |
 | WP-07 | P1 | F-08 | Nein | WP-03 | `selfParticipantId` beim Öffnen einer Remote-Gruppe im Multi-Tab-Kontext erhalten |
@@ -21,21 +20,6 @@
 | WP-12 | P2 | F-15 | Nein | — | Physische Gradient-Richtung in `ShareGroupSheet` durch logische ersetzen |
 
 ### Arbeitspakete
-
-#### WP-04: Fokus-Trap/Escape im Bestätigungsdialog und Fokusführung der Gruppen-Tabs
-*(Priorität: P1 | Findings: F-04, F-12)*
-
-- **Spec vor Code?:** Ja – zuerst `docs/ui.md` (Abschnitt 6.5) um das ARIA-Tabs-Tastaturmuster ergänzen.
-- **Betroffene Dateien:**
-  - Produktion: `web/src/components/ConfirmRemoveGroupDialog.tsx`, `web/src/components/GroupSettingsSheet.tsx`, `web/src/components/BottomSheet.tsx`, `web/src/screens/GroupScreen.tsx` (`handleTabKeyDown`)
-  - Doku: `docs/ui.md` (§6.5)
-  - Tests: `web/e2e/accessibility.spec.ts` (neu)
-- **Benötigte Notebook-Quellen:**
-  - Snapshot-Profile: `meta`, `spec_ui`, `web_ui_shared`, `web_ui_focus`, `e2e`
-  - `web_ui_focus`: `UI_FOCUS_INCLUDE="web/src/components/ConfirmRemoveGroupDialog.tsx,web/src/components/GroupSettingsSheet.tsx,web/src/screens/GroupScreen.tsx"`
-  - Manuell im Chat: keine (neue E2E-Datei; bestehende Muster über `e2e`-Profil)
-- **Start-Briefing für den Umsetzungs-Chat:** Arbeitspaket WP-04 (F-04, F-12): Der Bestätigungsdialog „Gruppe entfernen“ hat keine Fokus-Trap und Escape schließt Dialog plus Settings-Sheet; außerdem bewegt die Tab-Tastaturnavigation den Fokus nicht mit. Implementiere Fokus-Trap/Escape-Isolation im Dialog mit Fokus-Restoration und ein Roving-`tabIndex`/Fokusführung für die Gruppen-Tabs. Ergänze zuerst das ARIA-Tabs-Muster in `docs/ui.md` §6.5 und sichere beides in `web/e2e/accessibility.spec.ts`. Nicht Teil des Pakets: Touch-Targets oder Safe-Area-Anpassungen.
-- **Verifikation (Definition of Done):** `make lint`, `make test-e2e`, `make build`. Neue Tests: `accessibility.spec.ts` → „Escape closes only the confirm dialog and restores focus“, „Arrow keys move focus between group tabs“.
 
 #### WP-05: 44-px-Touch-Targets und Safe-Area-Padding des Sticky-Headers
 *(Priorität: P1 | Findings: F-05, F-06)*

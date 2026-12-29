@@ -404,13 +404,15 @@ Prinzip **„Spät warnen, früh entwarnen“**:
 
 ### 6.5 Mobile- & PWA-Ergonomie
 
-* **Touch-Ziele:** Mindestens `44 × 44 px` für alle interaktiven Elemente.
+* **Touch-Ziele:** Mindestens `44 × 44 px` für alle interaktiven Elemente. Einzige Außnahme: Betreiber-Footer
 * **Safe-Areas & Tastatur:** Berücksichtigung von `env(safe-area-inset-top/bottom)`. Bottom-Sheets nutzen dynamische
   Viewport-Höhen (`dvh`) mit fixierter Kopf-/Aktionsleiste und scrollbarem Formularbereich, sodass mobile
   Bildschirmtastaturen den Speichern-Button nicht verdecken.
-* **Tastatur & Screenreader:** Semantische Landmarken (`header`, `main`, optional `footer` auf der Startseite),
-  Fokus-Trap und `Escape`-Schließen in allen Sheets/Dialogen (`role="dialog"`, `aria-modal="true"`), Kontrast mindestens
-  WCAG AA.
+* **Tastatur & Screenreader:** Semantische Landmarken (`header`, `main`, optional `footer` auf der Startseite) und
+  Kontrast mindestens WCAG AA. Alle Sheets und Bestätigungsdialoge (`role="dialog"`/`alertdialog`, `aria-modal="true"`)
+  führen eine Fokus-Trap mit Fokus-Wiederherstellung beim Schließen; bei verschachtelten Dialogen schließt `Escape`
+  ausschließlich die oberste Ebene. Tab-Leisten folgen dem WAI-ARIA-Tabs-Muster (Roving `tabIndex`; Pfeiltasten, `Home`
+  und `End` wechseln Tab und Fokus synchron).
 * **Stille PWA-Updates:** Kein Update-Banner und kein manueller Reload-Dialog; neue Versionen werden beim App-Start
   sowie bei Rückkehr aus dem Hintergrund (`visibilitychange`) still geprüft, im Hintergrund geladen und spätestens beim
   nächsten App-Start aktiv.

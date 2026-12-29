@@ -8,6 +8,8 @@ export interface BottomSheetProps {
   readonly onClose: () => void;
   /** Optional override for Escape handling (defaults to `onClose`). */
   readonly onEscape?: () => void;
+  /** Suspends keyboard trapping and backdrop dismissal while a nested modal dialog is open above this sheet. */
+  readonly suspended?: boolean;
   readonly title: string;
   /** Optional leading control rendered before the sheet title (e.g. drill-in back button). */
   readonly headerStart?: ComponentChildren;
@@ -40,6 +42,7 @@ export function BottomSheet({
   open,
   onClose,
   onEscape,
+  suspended = false,
   title,
   headerStart,
   subHeader,
@@ -54,6 +57,8 @@ export function BottomSheet({
   const dialogRef = useRef<HTMLDivElement>(null);
   const onEscapeRef = useRef(onEscape ?? onClose);
   onEscapeRef.current = onEscape ?? onClose;
+  const suspendedRef = useRef(suspended);
+  suspendedRef.current = suspended;
 
   useEffect(() => {
     if (!open) return;
@@ -78,6 +83,10 @@ export function BottomSheet({
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (suspendedRef.current) {
+        return;
+      }
+
       if (event.key === 'Escape') {
         event.preventDefault();
         onEscapeRef.current();
@@ -96,13 +105,21 @@ export function BottomSheet({
 
       if (!first || !last) {
         event.preventDefault();
+        dialogRef.current.focus();
         return;
       }
 
-      if (event.shiftKey && document.activeElement === first) {
+      const active = document.activeElement;
+      if (!dialogRef.current.contains(active)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+        return;
+      }
+
+      if (event.shiftKey && active === first) {
         event.preventDefault();
         last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
+      } else if (!event.shiftKey && active === last) {
         event.preventDefault();
         first.focus();
       }
@@ -113,7 +130,9 @@ export function BottomSheet({
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
       document.body.style.overflow = prevOverflow;
-      previouslyFocused?.focus();
+      if (previouslyFocused?.isConnected) {
+        previouslyFocused.focus();
+      }
     };
   }, [open, initialFocusRef]);
 
@@ -123,9 +142,10 @@ export function BottomSheet({
 
   return (
     <div
+      aria-hidden={suspended ? 'true' : undefined}
       class="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-[1px]"
       onClick={(event) => {
-        if (event.target === event.currentTarget) {
+        if (!suspended && event.target === event.currentTarget) {
           onClose();
         }
       }}
