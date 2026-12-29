@@ -31,16 +31,33 @@ describe('i18n core', () => {
     expect(getLocaleDirection('de')).toBe('ltr');
   });
 
-  it('keeps identical message keys and interpolation placeholders across en and de', () => {
+  it('keeps identical, non-empty messages and valid placeholders across en and de', () => {
     const enKeys = Object.keys(en).sort();
     const deKeys = Object.keys(de).sort();
     expect(deKeys).toEqual(enKeys);
 
+    const validPlaceholderRe = /\{\{(\w+)\}\}/g;
+    // Flag unclosed/malformed `{{...}}` tokens and accidental single-brace `{token}` typos,
+    // while allowing literal JSON examples like `{"format":"fsplit-links",…}`.
+    const malformedPlaceholderRe = /\{\{|\}\}|\{\w+\}/;
     const extractPlaceholders = (text: string) =>
-      Array.from(text.matchAll(/\{\{(\w+)\}\}/g), (m) => m[1]).sort();
+      Array.from(text.matchAll(validPlaceholderRe), (m) => m[1]).sort();
 
     for (const key of enKeys as MessageKey[]) {
-      expect(extractPlaceholders(de[key])).toEqual(extractPlaceholders(en[key]));
+      for (const [locale, text] of [
+        ['en', en[key]],
+        ['de', de[key]],
+      ] as const) {
+        expect(text.trim().length, `${locale}.${key} must not be empty`).toBeGreaterThan(0);
+        const stripped = text.replace(validPlaceholderRe, '');
+        expect(stripped, `${locale}.${key} has malformed placeholder syntax`).not.toMatch(
+          malformedPlaceholderRe,
+        );
+      }
+
+      expect(extractPlaceholders(de[key]), `placeholders mismatch for ${key}`).toEqual(
+        extractPlaceholders(en[key]),
+      );
     }
   });
 
