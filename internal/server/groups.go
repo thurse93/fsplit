@@ -16,12 +16,12 @@ import (
 )
 
 const (
-	maxRequestBodyBytes      = 256 << 10 // 256 KiB
-	maxEventsPerPush         = 50
-	minEventPayloadBytes     = 17       // Minimum 1 byte ciphertext + 16-byte AES-GCM auth tag
-	maxEventPayloadBytes     = 16 << 10 // 16 KiB decoded ciphertext + auth tag
-	defaultListEventsLimit   = 500
-	maxListEventsLimit       = 500
+	maxRequestBodyBytes      = 128 << 10 // 128 KiB
+	maxEventsPerPush         = 40
+	minEventPayloadBytes     = 17      // Minimum 1 byte ciphertext + 16-byte AES-GCM auth tag
+	maxEventPayloadBytes     = 8 << 10 // 8 KiB decoded ciphertext + auth tag
+	defaultListEventsLimit   = 200
+	maxListEventsLimit       = 200
 	supportedProtocolVersion = 1
 
 	groupIDBytes          = 16
@@ -35,7 +35,7 @@ const (
 var (
 	errTrailingJSON    = errors.New("request body must contain a single JSON object")
 	errInvalidEvent    = errors.New("invalid event envelope")
-	errPayloadTooLarge = errors.New("event payload exceeds 16 KiB limit")
+	errPayloadTooLarge = errors.New("event payload exceeds 8 KiB limit")
 )
 
 type incomingEventRequest struct {
@@ -388,7 +388,7 @@ func writeDecodeErrorWithLogger(logger *slog.Logger, w http.ResponseWriter, r *h
 	var maxBytesErr *http.MaxBytesError
 	if errors.As(err, &maxBytesErr) {
 		setRequestRejectReason(r, "request_body_too_large")
-		writeErrorWithLogger(logger, w, http.StatusRequestEntityTooLarge, "payload_too_large", "Request body exceeds maximum size of 256 KiB.")
+		writeErrorWithLogger(logger, w, http.StatusRequestEntityTooLarge, "payload_too_large", "Request body exceeds maximum size of 128 KiB.")
 		return
 	}
 	setRequestRejectReason(r, "malformed_json")
@@ -417,7 +417,7 @@ func parseListEventsQuery(r *http.Request) (int64, int, error) {
 		}
 		parsed, err := strconv.Atoi(vals[0])
 		if err != nil || parsed < 1 || parsed > maxListEventsLimit {
-			return 0, 0, withRejectReason("invalid_query_limit", errors.New("Query parameter 'limit' must be an integer between 1 and 500."))
+			return 0, 0, withRejectReason("invalid_query_limit", errors.New("Query parameter 'limit' must be an integer between 1 and 200."))
 		}
 		limit = parsed
 	}
@@ -427,7 +427,7 @@ func parseListEventsQuery(r *http.Request) (int64, int, error) {
 
 func validateIncomingEvents(in []incomingEventRequest) ([]store.NewEvent, error) {
 	if len(in) < 1 || len(in) > maxEventsPerPush {
-		return nil, withRejectReason("invalid_events_count", errors.New("events must contain between 1 and 50 items."))
+		return nil, withRejectReason("invalid_events_count", errors.New("events must contain between 1 and 40 items."))
 	}
 
 	out := make([]store.NewEvent, 0, len(in))

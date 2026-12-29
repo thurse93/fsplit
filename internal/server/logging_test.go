@@ -230,7 +230,7 @@ func TestLoggingWarnOnNotableAPIClientErrorsWithoutGroupTag(t *testing.T) {
 	req409.Header.Set("Content-Type", "application/json")
 	h.ServeHTTP(httptest.NewRecorder(), req409)
 
-	// 413 Payload Too Large (> 256 KiB)
+	// 413 Payload Too Large (> 128 KiB)
 	oversized := strings.Repeat("a", maxRequestBodyBytes+100)
 	req413 := httptest.NewRequest(http.MethodPost, "/api/v1/groups/"+groupID+"/events", strings.NewReader(`{"events":[{"payload":"`+oversized+`"}]}`))
 	req413.Header.Set("Authorization", "Bearer "+tokenA)

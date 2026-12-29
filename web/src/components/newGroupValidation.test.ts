@@ -70,7 +70,7 @@ describe('newGroupValidation', () => {
     });
   });
 
-  it('rejects submissions exceeding 49 other participants (50 total including self)', () => {
+  it('rejects submissions exceeding 31 other participants (50 total including self)', () => {
     const fortyNine = Array.from({ length: MAX_OTHER_PARTICIPANTS }, (_, i) => ({
       id: `p-${i}`,
       name: `P${i + 1}`,
@@ -84,7 +84,7 @@ describe('newGroupValidation', () => {
     });
     expect(atLimit.ok).toBe(true);
     if (atLimit.ok) {
-      expect(atLimit.value.participantNames).toHaveLength(50);
+      expect(atLimit.value.participantNames).toHaveLength(32);
       expect(atLimit.value.selfParticipantIndex).toBe(0);
     }
 

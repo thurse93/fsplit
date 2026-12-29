@@ -88,7 +88,7 @@ export function validateOtherParticipantAddition(
  * Validates the complete "New group" form submission:
  * - Group name (1..100 chars)
  * - Creator's own name (1..60 chars, becomes participant index 0 / selfParticipantId)
- * - Other participants (1..49 entries, auto-including a valid non-empty draft input)
+ * - Other participants (1..31 entries, auto-including a valid non-empty draft input)
  */
 export function validateNewGroupSubmission(
   input: NewGroupSubmissionInput,

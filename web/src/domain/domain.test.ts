@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   MAX_AMOUNT,
+  MAX_ACTIVE_PARTICIPANTS,
   calculateBalances,
   calculateExpenseSplit,
   calculateMinimalSettlements,
@@ -646,6 +647,10 @@ describe('projectGroupState (event reducer)', () => {
 });
 
 describe('validation helpers', () => {
+  it('exposes the protocol active participant limit of 32', () => {
+    expect(MAX_ACTIVE_PARTICIPANTS).toBe(32);
+  });
+
   it('validates ISO calendar dates and ISO-4217 currency codes strictly', () => {
     expect(isValidIsoDate('2026-08-02')).toBe(true);
     expect(isValidIsoDate('2024-02-29')).toBe(true);

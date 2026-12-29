@@ -323,16 +323,17 @@ Ziel ist die minimale Anzahl an Transfers zur vollständigen Begleichung aller S
 
 ## 5. Leitplanken & Technische Limits
 
-| Parameter                             | Limit                       | Durchsetzung & Begründung                                                                                            |
-|:--------------------------------------|:----------------------------|:---------------------------------------------------------------------------------------------------------------------|
-| **Max. aktive Teilnehmer pro Gruppe** | **50**                      | Clientseitig erzwungen; schützt Bedienung und Event-Größe                                                            |
-| **Max. Ciphertext-Größe pro Event**   | **16 KiB (16.384 Bytes)**   | Server prüft dekodierte `payload`-Größe; voll belegter 50-Personen-Eintrag liegt bei ~4–5 KiB (> 3× Puffer)          |
-| **Max. Events pro Push-Request**      | **50 Events**               | Server lehnt größere Batches mit `400 Bad Request` ab; Client teilt Batches zusätzlich anhand des Byte-Budgets       |
-| **Max. HTTP-Request-Body**            | **256 KiB (262.144 Bytes)** | Server erzwingt Limit via `http.MaxBytesReader` (`413 Payload Too Large`)                                            |
-| **Client-Push-Byte-Budget**           | **192 KiB (196.608 Bytes)** | Client begrenzt serialisierte Push-Request-Bodies (`POST /api/v1/groups` & `POST .../events`) deutlich unter 256 KiB |
-| **Max. Events pro Pull-Seite**        | **500 Events**              | Server-Pagination über `hasMore: true`                                                                               |
-| **Max. Einträge pro Gruppe**          | **Kein fachliches Limit**   | Bewusst unbegrenzt für langlebige Gruppen                                                                            |
+## 5. Leitplanken & Technische Limits
 
+| Parameter                             | Limit                       | Durchsetzung & Begründung                                                                                                                                            |
+|:--------------------------------------|:----------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Max. aktive Teilnehmer pro Gruppe** | **32**                      | Clientseitig erzwungen; schützt Bedienung und Event-Größe                                                                                                            |
+| **Max. Ciphertext-Größe pro Event**   | **8 KiB (8.192 Bytes)**     | Server prüft dekodierte `payload`-Größe; 32-Personen-`exact`-Eintrag liegt bei ~2,8–3 KiB (1 Zahler) bzw. ~5,3–5,9 KiB (32 Zahler inkl. max. Beschreibung)           |
+| **Max. Events pro Push-Request**      | **40 Events**               | Server lehnt größere Batches mit `400 Bad Request` ab; Client teilt Batches zusätzlich anhand des Byte-Budgets                                                       |
+| **Max. HTTP-Request-Body**            | **128 KiB (131.072 Bytes)** | Server erzwingt Limit via `http.MaxBytesReader` (`413 Payload Too Large`)                                                                                            |
+| **Client-Push-Byte-Budget**           | **96 KiB (98.304 Bytes)**   | Client begrenzt serialisierte Push-Request-Bodies (`POST /api/v1/groups` & `POST .../events`) deutlich unter 128 KiB (`32 KiB` Headroom)                            |
+| **Max. Events pro Pull-Seite**        | **200 Events**              | Server-Pagination über `hasMore: true`                                                                                                                               |
+| **Max. Einträge pro Gruppe**          | **Kein fachliches Limit**   | Bewusst unbegrenzt für langlebige Gruppen                                                                                                                            |
 ---
 
 ## 6. HTTP-API Spezifikation (`/api/v1`)
@@ -381,7 +382,7 @@ Wird ausschließlich von Clients im Zustand `local_pending` aufgerufen.
     ]
   }
   ```
-  *(Mindestens 1 Event, maximal 50 Events; das erste Event ist das `group.init`-Event.)*
+  *(Mindestens 1 Event, maximal 40 Events; das erste Event ist das `group.init`-Event.)*
 * **Verhalten:**
     * Legt die Gruppe atomar mit `access_token_hash`, `created_at = now`, `last_activity_at = now` und den initialen
       Events (`seq = 1..N`) an → **`201 Created`**.
@@ -402,7 +403,7 @@ Wird ausschließlich von Clients im Zustand `local_pending` aufgerufen.
 
 #### `GET /api/v1/groups/{groupId}/events` — Events nachladen (Pull)
 
-* **Query-Parameter:** `after` (Ganzzahl `>= 0`, Default `0`), `limit` (Ganzzahl `1..500`, Default `500`).
+* **Query-Parameter:** `after` (Ganzzahl `>= 0`, Default `0`), `limit` (Ganzzahl `1..200`, Default `200`).
 * **Verhalten:**
     * Setzt `last_activity_at` ausdrücklich **nicht** zurück (reiner Lesezugriff).
     * Fehlt die Gruppe oder ist ihre Inaktivitäts-TTL überschritten → **`404 Not Found`**.
@@ -427,7 +428,7 @@ Wird ausschließlich von Clients im Zustand `local_pending` aufgerufen.
     ]
   }
   ```
-  *(1..50 Events)*
+  *(1..40 Events)*
 * **Verhalten:**
     * **Zombie-Gruppen-Schutz:** Fehlt die Gruppe oder ist ihre TTL abgelaufen, liefert der Server strikt *
       *`404 Not Found`** und legt die Gruppe niemals implizit neu an.
@@ -693,8 +694,8 @@ CREATE TABLE IF NOT EXISTS events
 
 Die vier Zustände aus `docs/architecture.md` werden clientseitig wie folgt gesteuert:
 
-1. **`local_pending`:** Offline neu angelegte Gruppe. Beim Sync sendet der Client den ersten Outbox-Batch (max. 50
-   Events und max. 192 KiB serialisierter UTF-8-JSON-Body; mindestens 1 Event) an `POST /api/v1/groups`. Bei
+1. **`local_pending`:** Offline neu angelegte Gruppe. Beim Sync sendet der Client den ersten Outbox-Batch (max. 40
+   Events und max. 96 KiB serialisierter UTF-8-JSON-Body; mindestens 1 Event) an `POST /api/v1/groups`. Bei
    `201`/`200` wechselt der Zustand auf `active`; weitere Outbox-Batches folgen über
    `POST /api/v1/groups/{groupId}/events`.
 2. **`active`:** Synchronisationszyklus pro Trigger (Öffnen, Sichtbarkeitswechsel/`visibilitychange`, nach eigener
@@ -706,7 +707,7 @@ Die vier Zustände aus `docs/architecture.md` werden clientseitig wie folgt gest
       übersprungen und für einen nicht-blockierenden UI-Warnhinweis gezählt. `lastSyncedSeq` wird dennoch über alle vom
       Server gelieferten Sequenznummern (inkl. übersprungener Events) fortgeschrieben, sodass nachfolgende Sync-Zyklen
       nicht in einer Endlosschleife hängen bleiben.
-    * **Schritt 2 (Push):** Vorhandene Outbox-Events in Batches zu max. 50 Events und max. 192 KiB serialisiertem
+    * **Schritt 2 (Push):** Vorhandene Outbox-Events in Batches zu max. 40 Events und max. 96 KiB serialisiertem
       UTF-8-JSON-Body (mindestens 1 Event) an `POST .../events` senden; bestätigte Events aus der Outbox ins lokale
       Event-Log übernehmen.
     * **Schritt 3 (Nach-Pull):** Hat sich `lastSeq` beim Push über die eigene erwartete Sequenz hinaus erhöht (parallele

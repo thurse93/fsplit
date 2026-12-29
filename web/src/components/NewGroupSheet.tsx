@@ -38,7 +38,7 @@ const PARTICIPANT_NAME_COUNTER_THRESHOLD = Math.floor(MAX_PARTICIPANT_NAME_LENGT
 /**
  * Bottom sheet for creating a new group offline-first (name, immutable ISO-4217
  * currency via an in-sheet drill-in picker, required creator name as participant #1 /
- * selfParticipantId, and 1..49 additional participants).
+ * selfParticipantId, and 1..31 additional participants).
  */
 export function NewGroupSheet({
   open,
@@ -500,7 +500,7 @@ export function NewGroupSheet({
             ) : null}
           </div>
 
-          {/* 4. Other participants (1..49; total 2..50 including creator) */}
+          {/* 4. Other participants (1..31; total 2..32 including creator) */}
           <div class="space-y-2.5 text-start">
             <div class="flex items-baseline justify-between gap-2">
               <label

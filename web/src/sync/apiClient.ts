@@ -1,10 +1,10 @@
 import type { EncryptedEventEnvelope } from '../crypto';
 import type { AcceptedServerEvent } from '../storage';
 
-export const MAX_EVENTS_PER_PUSH = 50;
-// Stay well below the 256 KiB server request body limit (64 KiB safety headroom).
-export const MAX_PUSH_BODY_BYTES = 192 * 1024;
-export const DEFAULT_PULL_LIMIT = 500;
+export const MAX_EVENTS_PER_PUSH = 40;
+// Stay well below the 128 KiB server request body limit (32 KiB safety headroom).
+export const MAX_PUSH_BODY_BYTES = 96 * 1024;
+export const DEFAULT_PULL_LIMIT = 200;
 export const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 
 export type ApiErrorKind = 'network' | 'timeout' | 'http';

@@ -240,7 +240,7 @@ func TestCreateGroupIdempotencyAndConflict(t *testing.T) {
 	}
 }
 
-func TestAppendEventsRejectsBodyOver256KiB(t *testing.T) {
+func TestAppendEventsRejectsBodyOver128KiB(t *testing.T) {
 	clk := newFakeClock(time.Unix(1_700_000_000, 0))
 	h := newTestServerWithSQLite(t, 24*time.Hour, clk)
 
@@ -256,19 +256,19 @@ func TestAppendEventsRejectsBodyOver256KiB(t *testing.T) {
 		t.Fatalf("create status = %d, want %d; body = %s", createRec.Code, http.StatusCreated, createRec.Body.String())
 	}
 
-	// Build a batch of 15 individually valid 16 KiB events (<= 50 events) whose serialized JSON body exceeds 256 KiB.
-	const oversizedBatchCount = 15
+	// Build a batch of 13 individually valid 8 KiB events (<= 40 events) whose serialized JSON body exceeds 128 KiB.
+	const oversizedBatchCount = 13
 	oversizedEvents := make([]any, oversizedBatchCount)
 	for i := range oversizedBatchCount {
-		oversizedEvents[i] = makeEventMap(i+2, 16384)
+		oversizedEvents[i] = makeEventMap(i+2, 8192)
 	}
 	oversizedPayload := map[string]any{"events": oversizedEvents}
 	rawOversized, err := json.Marshal(oversizedPayload)
 	if err != nil {
 		t.Fatalf("marshal oversized batch: %v", err)
 	}
-	if len(rawOversized) <= 256<<10 {
-		t.Fatalf("serialized batch size = %d bytes, want > %d bytes", len(rawOversized), 256<<10)
+	if len(rawOversized) <= 128<<10 {
+		t.Fatalf("serialized batch size = %d bytes, want > %d bytes", len(rawOversized), 128<<10)
 	}
 
 	rec413 := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups/"+groupID+"/events", token, string(rawOversized))
@@ -295,7 +295,7 @@ func TestAppendEventsRejectsBodyOver256KiB(t *testing.T) {
 		t.Fatalf("after 413 listResp = %+v, want LastSeq=1 and 1 event", listResp)
 	}
 
-	// A smaller split of the same 16 KiB events (<= 192 KiB client budget) succeeds.
+	// A smaller split of the same 8 KiB events (<= 96 KiB client budget) succeeds.
 	splitRec := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups/"+groupID+"/events", token, map[string]any{
 		"events": oversizedEvents[:8],
 	})
@@ -556,7 +556,7 @@ func TestListEventsPaginationAndQueryValidation(t *testing.T) {
 		"?after=0&after=1",
 		"?limit=0",
 		"?limit=-5",
-		"?limit=501",
+		"?limit=201",
 		"?limit=abc",
 		"?limit=",
 		"?limit=10&limit=20",
@@ -569,6 +569,70 @@ func TestListEventsPaginationAndQueryValidation(t *testing.T) {
 		if code, _ := decodeAPIError(t, rec); code != "invalid_request" {
 			t.Fatalf("query %q error code = %q, want invalid_request", q, code)
 		}
+	}
+}
+
+func TestListEventsDefaultAndMaxLimit200(t *testing.T) {
+	clk := newFakeClock(time.Unix(1_700_000_000, 0))
+	h := newTestServerWithSQLite(t, 24*time.Hour, clk)
+
+	groupID := makeGroupID(11)
+	token := makeAccessToken(22)
+
+	// Seed 201 events (1 initial + 5 batches of 40) to test the 200-event pull boundary.
+	if rec := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups", token, map[string]any{
+		"groupId": groupID,
+		"events":  []any{makeEventMap(1, 24)},
+	}); rec.Code != http.StatusCreated {
+		t.Fatalf("create status = %d, want %d", rec.Code, http.StatusCreated)
+	}
+
+	nextID := 2
+	for range 5 {
+		batch := make([]any, 40)
+		for i := range 40 {
+			batch[i] = makeEventMap(nextID, 24)
+			nextID++
+		}
+		if rec := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups/"+groupID+"/events", token, map[string]any{
+			"events": batch,
+		}); rec.Code != http.StatusOK {
+			t.Fatalf("append batch status = %d, want %d; body = %s", rec.Code, http.StatusOK, rec.Body.String())
+		}
+	}
+
+	type listResp struct {
+		Events []struct {
+			Seq int64 `json:"seq"`
+		} `json:"events"`
+		LastSeq int64 `json:"lastSeq"`
+		HasMore bool  `json:"hasMore"`
+	}
+
+	// Default limit returns exactly 200 events with hasMore=true.
+	defaultRec := doJSONRequest(t, h, http.MethodGet, "/api/v1/groups/"+groupID+"/events?after=0", token, nil)
+	if defaultRec.Code != http.StatusOK {
+		t.Fatalf("default list status = %d, want %d", defaultRec.Code, http.StatusOK)
+	}
+	var p1 listResp
+	if err := json.Unmarshal(defaultRec.Body.Bytes(), &p1); err != nil {
+		t.Fatalf("decode default page: %v", err)
+	}
+	if len(p1.Events) != 200 || !p1.HasMore || p1.LastSeq != 201 || p1.Events[0].Seq != 1 || p1.Events[199].Seq != 200 {
+		t.Fatalf("default page = len:%d hasMore:%v lastSeq:%d", len(p1.Events), p1.HasMore, p1.LastSeq)
+	}
+
+	// Explicit limit=200 succeeds and drains the final event.
+	maxRec := doJSONRequest(t, h, http.MethodGet, "/api/v1/groups/"+groupID+"/events?after=200&limit=200", token, nil)
+	if maxRec.Code != http.StatusOK {
+		t.Fatalf("limit=200 status = %d, want %d", maxRec.Code, http.StatusOK)
+	}
+	var p2 listResp
+	if err := json.Unmarshal(maxRec.Body.Bytes(), &p2); err != nil {
+		t.Fatalf("decode second page: %v", err)
+	}
+	if len(p2.Events) != 1 || p2.HasMore || p2.LastSeq != 201 || p2.Events[0].Seq != 201 {
+		t.Fatalf("second page = %+v", p2)
 	}
 }
 
@@ -596,8 +660,8 @@ func TestRequestLimitsAndValidation(t *testing.T) {
 		}
 	}
 
-	// Request body exceeding 256 KiB returns 413 Payload Too Large.
-	oversizedBody := `{"groupId":"` + groupID + `","events":[{"eventId":"` + makeUUIDv4(1) + `","v":1,"iv":"` + makeIV(1) + `","payload":"` + strings.Repeat("A", 262145) + `"}]}`
+	// Request body exceeding 128 KiB returns 413 Payload Too Large.
+	oversizedBody := `{"groupId":"` + groupID + `","events":[{"eventId":"` + makeUUIDv4(1) + `","v":1,"iv":"` + makeIV(1) + `","payload":"` + strings.Repeat("A", 131073) + `"}]}`
 	rec413 := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups", token, oversizedBody)
 	if rec413.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversized create status = %d, want %d", rec413.Code, http.StatusRequestEntityTooLarge)
@@ -606,31 +670,31 @@ func TestRequestLimitsAndValidation(t *testing.T) {
 		t.Fatalf("error code = %q, want payload_too_large", code)
 	}
 
-	// Boundary: single event with exact 16 KiB (16384 bytes) decoded payload succeeds.
+	// Boundary: single event with exact 8 KiB (8192 bytes) decoded payload succeeds.
 	maxPayloadGroupID := makeGroupID(8)
 	recMaxPayload := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups", token, map[string]any{
 		"groupId": maxPayloadGroupID,
-		"events":  []any{makeEventMap(1, 16384)},
+		"events":  []any{makeEventMap(1, 8192)},
 	})
 	if recMaxPayload.Code != http.StatusCreated {
-		t.Fatalf("exact 16 KiB payload status = %d, want %d; body = %s", recMaxPayload.Code, http.StatusCreated, recMaxPayload.Body.String())
+		t.Fatalf("exact 8 KiB payload status = %d, want %d; body = %s", recMaxPayload.Code, http.StatusCreated, recMaxPayload.Body.String())
 	}
 
-	// Boundary: 50 events in a single batch succeeds.
-	fiftyEvents := make([]any, 50)
-	for i := range 50 {
-		fiftyEvents[i] = makeEventMap(i+1, 32)
+	// Boundary: 40 events in a single batch succeeds.
+	fortyEvents := make([]any, 40)
+	for i := range 40 {
+		fortyEvents[i] = makeEventMap(i+1, 32)
 	}
-	rec50 := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups", token, map[string]any{
+	rec40 := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups", token, map[string]any{
 		"groupId": groupID,
-		"events":  fiftyEvents,
+		"events":  fortyEvents,
 	})
-	if rec50.Code != http.StatusCreated {
-		t.Fatalf("50-event batch status = %d, want %d; body = %s", rec50.Code, http.StatusCreated, rec50.Body.String())
+	if rec40.Code != http.StatusCreated {
+		t.Fatalf("40-event batch status = %d, want %d; body = %s", rec40.Code, http.StatusCreated, rec40.Body.String())
 	}
 
 	// Oversized body on append endpoint also returns 413.
-	oversizedAppend := `{"events":[{"eventId":"` + makeUUIDv4(99) + `","v":1,"iv":"` + makeIV(1) + `","payload":"` + strings.Repeat("A", 262145) + `"}]}`
+	oversizedAppend := `{"events":[{"eventId":"` + makeUUIDv4(99) + `","v":1,"iv":"` + makeIV(1) + `","payload":"` + strings.Repeat("A", 131073) + `"}]}`
 	recAppend413 := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups/"+groupID+"/events", token, oversizedAppend)
 	if recAppend413.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversized append status = %d, want %d", recAppend413.Code, http.StatusRequestEntityTooLarge)
@@ -639,10 +703,10 @@ func TestRequestLimitsAndValidation(t *testing.T) {
 		t.Fatalf("error code = %q, want payload_too_large", code)
 	}
 
-	// 51 events in a single batch is rejected with 400 Bad Request.
-	fiftyOneEvents := make([]any, 51)
-	for i := range 51 {
-		fiftyOneEvents[i] = makeEventMap(i+100, 32)
+	// 41 events in a single batch is rejected with 400 Bad Request.
+	fortyOneEvents := make([]any, 41)
+	for i := range 41 {
+		fortyOneEvents[i] = makeEventMap(i+100, 32)
 	}
 
 	// Validation failure cases -> 400 Bad Request.
@@ -662,8 +726,8 @@ func TestRequestLimitsAndValidation(t *testing.T) {
 		{"invalid groupId in GET path", http.MethodGet, "/api/v1/groups/not-valid/events", nil},
 		{"invalid groupId in POST path", http.MethodPost, "/api/v1/groups/not-valid/events", map[string]any{"events": []any{makeEventMap(1, 32)}}},
 		{"0 events", http.MethodPost, "/api/v1/groups/" + groupID + "/events", map[string]any{"events": []any{}}},
-		{"51 events", http.MethodPost, "/api/v1/groups/" + groupID + "/events", map[string]any{"events": fiftyOneEvents}},
-		{"payload 16385 bytes", http.MethodPost, "/api/v1/groups/" + groupID + "/events", map[string]any{"events": []any{makeEventMap(200, 16385)}}},
+		{"41 events", http.MethodPost, "/api/v1/groups/" + groupID + "/events", map[string]any{"events": fortyOneEvents}},
+		{"payload 8193 bytes", http.MethodPost, "/api/v1/groups/" + groupID + "/events", map[string]any{"events": []any{makeEventMap(200, 8193)}}},
 		{"payload too short (16 bytes)", http.MethodPost, "/api/v1/groups/" + groupID + "/events", map[string]any{"events": []any{makeEventMap(201, 16)}}},
 		{"payload invalid base64url", http.MethodPost, "/api/v1/groups/" + groupID + "/events", map[string]any{"events": []any{map[string]any{"eventId": makeUUIDv4(202), "v": 1, "iv": makeIV(1), "payload": makePayload(32, 1) + "="}}}},
 		{"uppercase eventId", http.MethodPost, "/api/v1/groups/" + groupID + "/events", map[string]any{"events": []any{map[string]any{"eventId": strings.ToUpper(makeUUIDv4(203)), "v": 1, "iv": makeIV(1), "payload": makePayload(32, 1)}}}},

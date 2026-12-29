@@ -7,7 +7,7 @@ export const AES_GCM_IV_BYTES = 12;
 export const AES_GCM_IV_B64_LENGTH = 16;
 export const AES_GCM_TAG_BYTES = 16;
 export const AES_GCM_TAG_BITS = AES_GCM_TAG_BYTES * 8;
-export const MAX_EVENT_PAYLOAD_BYTES = 16 * 1024;
+export const MAX_EVENT_PAYLOAD_BYTES = 8 * 1024;
 
 const LOWERCASE_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 

@@ -1,4 +1,4 @@
-export const MAX_ACTIVE_PARTICIPANTS = 50;
+export const MAX_ACTIVE_PARTICIPANTS = 32;
 
 export const MIN_GROUP_NAME_LENGTH = 1;
 export const MAX_GROUP_NAME_LENGTH = 100;

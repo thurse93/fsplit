@@ -352,8 +352,18 @@ describe('AES-256-GCM event encryption & decryption', () => {
       'invalid_envelope',
     );
 
-    // Oversized outgoing payload (> 16 KiB ciphertext including 16-byte tag)
-    const oversized = { pad: 'x'.repeat(MAX_EVENT_PAYLOAD_BYTES) };
+    // Exact 8 KiB boundary (8192 bytes ciphertext including 16-byte AES-GCM auth tag)
+    expect(MAX_EVENT_PAYLOAD_BYTES).toBe(8 * 1024);
+    const wrapperBytes = textEncoder.encode(JSON.stringify({ pad: '' })).byteLength;
+    const maxPadLength = MAX_EVENT_PAYLOAD_BYTES - 16 - wrapperBytes;
+
+    const exactLimitEnvelope = await encryptEvent(keys, eventId, {
+      pad: 'x'.repeat(maxPadLength),
+    });
+    expect(decodeBase64Url(exactLimitEnvelope.payload)).toHaveLength(MAX_EVENT_PAYLOAD_BYTES);
+
+    // Oversized outgoing payload (> 8 KiB ciphertext including 16-byte tag)
+    const oversized = { pad: 'x'.repeat(maxPadLength + 1) };
     await expectCryptoError(encryptEvent(keys, eventId, oversized), 'payload_too_large');
 
     // Non-JSON plaintext encrypted with valid key and AAD

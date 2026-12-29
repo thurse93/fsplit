@@ -93,7 +93,7 @@ Dieses Dokument spezifiziert die Benutzeroberfläche, Screen-Architektur, Intera
            das gesamte Sheet).
     3. **Dein Name** *(Pflicht, 1–60 Zeichen)*: Legt automatisch den ersten Teilnehmer der Gruppe an und speichert
        dessen ID lokal als `selfParticipantId`.
-    4. **Weitere Teilnehmer** *(Pflicht, mindestens 1 weiterer Teilnehmer; insgesamt 2–50 Teilnehmer inkl. eigenem
+    4. **Weitere Teilnehmer** *(Pflicht, mindestens 1 weiterer Teilnehmer; insgesamt 2–32 Teilnehmer inkl. eigenem
        Namen)*: Eingabezeile (`Name` + Enter/`+`). Angelegte Personen erscheinen als Zeilen mit Entfernen-Button.
 * **Ablauf nach „Erstellen“:**
     * Die Gruppe wird sofort lokal im Zustand `local_pending` gespeichert (inkl. `group.init`, `participant.upsert`
@@ -197,7 +197,7 @@ auf Protokoll, Sync oder Berechtigungen):
     * **Bestehenden Namen wählen:** Alle aktiven Teilnehmer zur direkten Auswahl (setzt lokal `selfParticipantId` und
       schließt den Dialog).
     * **Sich selbst neu hinzufügen:** Eingabefeld + Aktion, um sich direkt als neuen Teilnehmer anzulegen
-      (`participant.upsert` + `selfParticipantId`). Ist das Limit von 50 aktiven Teilnehmern erreicht, ist das
+      (`participant.upsert` + `selfParticipantId`). Ist das Limit von 32 aktiven Teilnehmern erreicht, ist das
       Hinzufügen deaktiviert und es bleibt nur die Auswahl bestehender Teilnehmer.
     * **Kein Überspringen:** Der Dialog lässt sich nicht per Backdrop-Klick oder `Escape` in die Gruppe hinein
       schließen; eine **„Zur Übersicht“**-Aktion ermöglicht jederzeit die Rückkehr zur Startseite.
@@ -263,12 +263,12 @@ Erreichbar über `⚙` im Gruppen-Header, gegliedert in drei Abschnitte:
 
 1. **Gruppe:** Gruppenname ändern (`group.meta.update`, im Zustand `expired` schreibgeschützt), feste Währung nur
    lesbar.
-2. **Teilnehmer (`X / 50`):**
+2. **Teilnehmer (`X / 32`):**
     * **Eigene Identität („Du bist“):** Einzelnes Auswahlfeld (`<select>`) direkt am Anfang des Abschnitts mit allen
       aktiven Teilnehmern und dezentem Hinweis (*„Nur auf diesem Gerät – hebt deinen Saldo hervor und wählt dich als
       Zahler vor.“*). Ein Wechsel aktualisiert rein lokal `selfParticipantId` (nicht ersatzlos abwählbar; im Zustand
       `expired` ausgeblendet).
-    * Neuen Teilnehmer hinzufügen (deaktiviert bei Erreichen von 50 aktiven Teilnehmern).
+    * Neuen Teilnehmer hinzufügen (deaktiviert bei Erreichen von 32 aktiven Teilnehmern).
     * **Teilnehmerliste:** Zeigt ausschließlich das **`Du`**-Badge am aktuell gewählten Teilnehmer sowie pro Zeile
       Umbenennen (`participant.upsert` mit stabiler `participantId`) und Löschen – kein wiederholter Identitäts-Button
       pro Zeile.
