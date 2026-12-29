@@ -123,7 +123,6 @@ Ein geteilter Link dient gleichzeitig als Einladung und kryptografischer Schlüs
 
 * **Weiterführende Auswertungen und Diagramme** (über die Gesamtausgaben hinaus, z. B. Ausgaben pro Person oder zeitlicher Verlauf – später rein clientseitig aus den bestehenden Daten ableitbar).
 * **Mehrere Zahler in der Benutzeroberfläche** (im Datenmodell bereits ab v1 vorgesehen).
-* **Zusätzliche Datenbank-Backends wie PostgreSQL** (über die interne Speicherschnittstelle später anbindbar).
 * **Aktive Sprachpakete für Rechts-nach-Links-Sprachen (RTL)** (durch richtungsneutrale Layouts vorbereitet).
 
 ---

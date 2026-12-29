@@ -1,6 +1,6 @@
 * **Aktuelle Phase:** Abschluss v1
-* **Aktive Notebook-Quellen:** `meta.md`, `specs.md`
-* **Exakter nächster Schritt:** WP-11: Doku-Widersprüche in `architecture.md`, `roadmap.md` und `ui.md` bereinigen
+* **Aktive Notebook-Quellen:** `meta.md`, `spec_ui.md`, `web_ui_shared.md`, `web_ui_focus.md`
+* **Exakter nächster Schritt:** WP-12: Physische Gradient-Richtung in `ShareGroupSheet` durch logische ersetzen
 
 ---
 
@@ -10,24 +10,9 @@
 
 | Paket | Priorität | Findings | Spec vor Code? | Abhängig von | Kurzbeschreibung |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| WP-11 | P2 | F-13, F-14, F-16 | Nein | — | Doku-Widersprüche in `architecture.md`, `roadmap.md` und `ui.md` bereinigen |
 | WP-12 | P2 | F-15 | Nein | — | Physische Gradient-Richtung in `ShareGroupSheet` durch logische ersetzen |
 
 ### Arbeitspakete
-
-#### WP-11: Doku-Widersprüche in `architecture.md`, `roadmap.md` und `ui.md` bereinigen
-*(Priorität: P2 | Findings: F-13, F-14, F-16)*
-
-- **Spec vor Code?:** Nein – die Doku-Korrektur ist das Paket selbst.
-- **Betroffene Dateien:**
-  - Doku: `docs/architecture.md` (§8.2), `docs/roadmap.md` (Phase 4), `docs/ui.md` (§5.1)
-  - Produktion/Tests: keine
-- **Benötigte Notebook-Quellen:**
-  - Snapshot-Profile: `meta`, `specs`
-  - `web_ui_focus`: nicht benötigt
-  - Manuell im Chat: keine
-- **Start-Briefing für den Umsetzungs-Chat:** Arbeitspaket WP-11 (F-13, F-14, F-16): Drei Doku-Widersprüche: `architecture.md` §8.2 führt PostgreSQL als nicht-v1, `roadmap.md` Phase 4 erlaubt ein isoliertes Link-Fragment, und `ui.md` §5.1 nennt „Sync fehlgeschlagen“, obwohl der Code alle Fehler als „Offline“ zeigt. Korrigiere die drei Stellen so, dass sie den implementierten v1-Stand beschreiben; für F-16 wird bewusst die Doku an das aktuelle Verhalten angepasst (kein neuer `sync_failed`-Status). Keine Code- oder Teständerungen. Nicht Teil des Pakets: Produktentscheidung für einen eigenen Sync-Fehlerstatus (Post-v1).
-- **Verifikation (Definition of Done):** Doku-Review der drei Abschnitte; kein Test-Target erforderlich (optional `make lint` als Sanity). Keine neuen Tests.
 
 #### WP-12: Physische Gradient-Richtung in `ShareGroupSheet` durch logische ersetzen
 *(Priorität: P2 | Findings: F-15)*
@@ -73,6 +58,12 @@
    - **Warum es später wehtut:** Jede Ansicht projiziert alle Events neu; mit „kein fachliches Limit“ für Einträge und späteren Diagrammen wird der Vollscan zum Performance-Engpass.
    - **Sinnvoller Zeitpunkt/Hebel nach v1:** Vor den ersten Auswertungen einen inkrementellen Projektions-Cache oder materialisierten Gruppenstand in IndexedDB einführen.
 
+
+---
+
+## Bugs & offene Punkte
+
+* [ ] Aktuell zeigt die UI als Status statt eines "Sync failed" o.ä. an. 1. Validieren, ob das so stimmt nach den ganzen umbauarbeiten? -> Falls ja, überlegen, ob sich so ein status lohnt
 
 ---
 
