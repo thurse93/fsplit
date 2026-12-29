@@ -1,6 +1,6 @@
 * **Aktuelle Phase:** Abschluss v1
-* **Aktive Notebook-Quellen:** <Pause zum Füllen von Abschnitt A>
-* **Exakter nächster Schritt:** <Pause zum Füllen von Abschnitt A>
+* **Aktive Notebook-Quellen:** `snapshots/meta.md`, `snapshots/specs.md`, `snapshots/web_core.md`
+* **Exakter nächster Schritt:** **WP-02** umsetzen – Schreibpfad der `SyncEngine` (`createLocalGroup`, `enqueueGroupEvents`) fail-fast an die zentrale Event-Registry aus WP-01 anbinden und den `group.meta.update`-Sonderfall für `cachedName` zentralisieren (inkl. Unit-Tests in `web/src/sync/sync.test.ts`).
 
 ---
 
@@ -8,44 +8,22 @@
 
 ### Übersichtstabelle
 
-| Paket | Spec vor Code? | Abhängig von | Kurzbeschreibung |
-| :--- | :--- | :--- | :--- |
-| **WP-01** | Nein *(internes Refactoring, `docs/protocol.md` §3.2 unverändert)* | – | Zentrale Event-Registry in `web/src/domain/` einführen (`parseEntryDeleteData` ergänzen, Parser & Reducer-Handler zentral bündeln, `switch` in `reducer.ts` ablösen) |
-| **WP-02** | Nein | WP-01 | `SyncEngine` (`createLocalGroup`, `enqueueGroupEvents`) fail-fast an die zentrale Event-Validierung anbinden und den `group.meta.update`-Sonderfall für `cachedName` zentralisieren |
-| **WP-03** | Ja (`docs/protocol.md` §8.2) | WP-02 | Lokale Performance-Optimierungen & unverschlüsselter inkrementeller Projektionscache in `fsplit_db` v1 (`web_core`) |
-| **WP-04** | Ja (`docs/architecture.md`, `docs/protocol.md`) | – | Konfigurierbares Server-Event-Limit (`FSPLIT_MAX_EVENTS_PER_GROUP`), Read-Only-Durchsetzung (`409` / `limitReached`) & `/api/v1/meta`-Limits (`groupTtlDays`, `maxEventsPerGroup`) (`backend`) |
-| **WP-05PRE** | Nein *(internes Refactoring, `docs/protocol.md` §8.1 unverändert)* | WP-03 | `runSingleSyncCycle` in klar geschnittene Phasen (Create/Pull/Push/Post-Pull) und eine reine Fehler-/Statusübergangs-Klassifikation zerlegen (`web_core`) |
-| **WP-05** | Ja (`docs/protocol.md` §8.1) | WP-04, WP-05PRE | Client-Anbindung für Event-Limit & `/api/v1/meta`-Limits in `web_core` (finaler Pull, Outbox-Bereinigung bei Read-Only, `limitReached`-Erkennung) |
-| **WP-06** | Ja (`docs/ui.md` §4.3, §5.1, §5.2) | WP-05 | Feed-Windowing im Ausgaben-Tab („Ältere Einträge anzeigen“) & generischere Read-Only-Texte in `en.ts`/`de.ts` inkl. E2E-Abdeckung (`web_ui`) |
+| Paket | Status | Spec vor Code? | Abhängig von | Kurzbeschreibung |
+| :--- | :--- | :--- | :--- | :--- |
+| **WP-01** | ✅ Erledigt | Nein *(internes Refactoring, `docs/protocol.md` §3.2 unverändert)* | – | Zentrale Event-Registry in `web/src/domain/` einführen (`parseEntryDeleteData` ergänzen, Parser & Reducer-Handler zentral bündeln, `switch` in `reducer.ts` ablösen) |
+| **WP-02** | 🔜 Nächstes | Nein | WP-01 ✅ | `SyncEngine` (`createLocalGroup`, `enqueueGroupEvents`) fail-fast an die zentrale Event-Validierung anbinden und den `group.meta.update`-Sonderfall für `cachedName` zentralisieren |
+| **WP-03** | Offen | Ja (`docs/protocol.md` §8.2) | WP-02 | Lokale Performance-Optimierungen & unverschlüsselter inkrementeller Projektionscache in `fsplit_db` v1 (`web_core`) |
+| **WP-04** | Offen | Ja (`docs/architecture.md`, `docs/protocol.md`) | – | Konfigurierbares Server-Event-Limit (`FSPLIT_MAX_EVENTS_PER_GROUP`), Read-Only-Durchsetzung (`409` / `limitReached`) & `/api/v1/meta`-Limits (`groupTtlDays`, `maxEventsPerGroup`) (`backend`) |
+| **WP-05PRE** | Offen | Nein *(internes Refactoring, `docs/protocol.md` §8.1 unverändert)* | WP-03 | `runSingleSyncCycle` in klar geschnittene Phasen (Create/Pull/Push/Post-Pull) und eine reine Fehler-/Statusübergangs-Klassifikation zerlegen (`web_core`) |
+| **WP-05** | Offen | Ja (`docs/protocol.md` §8.1) | WP-04, WP-05PRE | Client-Anbindung für Event-Limit & `/api/v1/meta`-Limits in `web_core` (finaler Pull, Outbox-Bereinigung bei Read-Only, `limitReached`-Erkennung) |
+| **WP-06** | Offen | Ja (`docs/ui.md` §4.3, §5.1, §5.2) | WP-05 | Feed-Windowing im Ausgaben-Tab („Ältere Einträge anzeigen“) & generischere Read-Only-Texte in `en.ts`/`de.ts` inkl. E2E-Abdeckung (`web_ui`) |
 
 ---
-
-#### WP-01: Zentrale Event-Registry im Domänenkern
-
-* **Spec vor Code:** Nein *(Protokoll und Event-Format aus `docs/protocol.md` §3.2 bleiben unverändert)*
-* **Abhängig von:** –
-* **Ziel:** Alle v1-Eventtypen (`group.init`, `group.meta.update`, `participant.upsert`, `participant.delete`, `entry.upsert`, `entry.delete`) an einer einzigen Stelle in `web/src/domain/` registrieren, sodass Typen, Validierung und Projektions-Handler nicht mehr auseinanderdriften.
-* **Betroffene Dateien:**
-  * `web/src/domain/types.ts`
-  * `web/src/domain/validation.ts`
-  * `web/src/domain/reducer.ts`
-  * `web/src/domain/index.ts`
-  * *(optional neu)* `web/src/domain/eventRegistry.ts`
-  * Domain-Unit-Tests in `web/src/domain/`
-* **Umsetzung:**
-  1. `parseEntryDeleteData` in `web/src/domain/validation.ts` ergänzen (analog zu `parseParticipantDeleteData`) und die Inline-Prüfung aus `reducer.ts` entfernen.
-  2. Schlanke, abhängigkeitsfreie, typisierte Event-Registry einführen, die pro `DomainEventPayload['type']` Parser und Reducer-Handler bündelt und Vollständigkeit gegen `DomainEventPayload` zur Compile-Zeit erzwingt.
-  3. Zentralen Einstiegspunkt `parseDomainEventPayload(raw: unknown): DomainEventPayload | null` aus `web/src/domain/index.ts` exportieren.
-  4. Den manuellen `switch (eventType)` in `projectGroupState` (`reducer.ts`) durch den Registry-Lookup ersetzen; unbekannte Eventtypen und unbekannte Zusatzfelder werden weiterhin still ignoriert (Forward-Compatibility).
-* **Akzeptanzkriterien & Tests:**
-  * Alle bestehenden Reducer-, LWW-, Konflikt- und Forward-Compatibility-Tests bleiben ohne Anpassung der Fachlogik grün.
-  * Neue Unit-Tests decken `parseEntryDeleteData` und `parseDomainEventPayload` ab (gültige Payloads, ungültige Felder, unbekannter `type`, Zusatzfelder).
-  * Ein fehlender Registry-Eintrag für einen Eventtyp aus `DomainEventPayload` wird von `tsc --noEmit` als Compile-Fehler gemeldet.
 
 #### WP-02: Schreibpfad der `SyncEngine` an die Event-Registry anbinden
 
 * **Spec vor Code:** Nein
-* **Abhängig von:** WP-01
+* **Abhängig von:** WP-01 ✅
 * **Ziel:** Verhindern, dass fehlerhafte Payloads verschlüsselt in die Outbox gelangen, und Event-spezifische Metadaten-Logik aus `SyncEngine` herauslösen.
 * **Betroffene Dateien:**
   * `web/src/sync/engine.ts`
@@ -58,7 +36,7 @@
 * **Akzeptanzkriterien & Tests:**
   * `enqueueGroupEvents` weist ungültige Payloads vor dem Verschlüsseln ab, ohne Einträge in `outbox` anzulegen oder `cachedName` zu verändern.
   * Normalisierte Werte (z. B. getrimmter Gruppenname) werden identisch im verschlüsselten Payload und im lokalen `cachedName`-Patch gespeichert.
-  * Alle bestehenden Tests in `web/src/sync/sync.test.ts` sowie neue Tests für Fail-Fast-Validierung und `cachedName`-Patch laufen grün (`npx tsc --noEmit`, ESLint und Vitest ohne Fehler).
+  * Alle bestehenden Tests in `web/src/sync/sync.test.ts` sowie neue Tests für Fail-Fast-Validierung und `cachedName`-Patch laufen grün (`make lint` und `make test-web` ohne Fehler).
 
 #### WP-03: Lokale Performance-Optimierungen & inkrementeller Projektionscache (`web_core`)
 

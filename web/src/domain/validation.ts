@@ -10,6 +10,7 @@ import {
   MIN_PARTICIPANT_NAME_LENGTH,
   MIN_POSITIVE_AMOUNT,
   type Entry,
+  type EntryDeleteData,
   type EqualSplitParticipant,
   type ExactSplitParticipant,
   type ExpenseEntry,
@@ -288,4 +289,11 @@ export function parseEntry(raw: unknown): Entry | null {
   if (raw.kind === 'expense') return parseExpenseEntry(raw);
   if (raw.kind === 'settlement') return parseSettlementEntry(raw);
   return null;
+}
+
+export function parseEntryDeleteData(raw: unknown): EntryDeleteData | null {
+  if (!isRecord(raw)) return null;
+  const entryId = parseTrimmedString(raw.entryId, 1, 128);
+  if (entryId === null) return null;
+  return { entryId };
 }

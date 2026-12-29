@@ -139,6 +139,15 @@ export type DomainEventPayload =
   | EntryUpsertEvent
   | EntryDeleteEvent;
 
+export type DomainEventType = DomainEventPayload['type'];
+
+export type DomainEventByType<T extends DomainEventType> = Extract<
+  DomainEventPayload,
+  { readonly type: T }
+>;
+
+export type DomainEventDataByType<T extends DomainEventType> = DomainEventByType<T>['data'];
+
 export interface ConfirmedDomainEvent {
   readonly seq: number;
   readonly eventId: string;

@@ -1,4 +1,5 @@
 import { calculateBalances, calculateMinimalSettlements, calculateTotalExpenses } from './balances';
+import { applyRawDomainEvent, createInitialGroupProjection } from './eventRegistry';
 import { compareIds } from './split';
 import {
   DomainError,
@@ -6,23 +7,10 @@ import {
   type Entry,
   type EntryUpsertEvent,
   type GroupState,
-  type Participant,
   type ParticipantBalance,
   type PendingDomainEvent,
-  type ProjectedEntry,
   type SuggestedTransfer,
 } from './types';
-import {
-  parseEntry,
-  parseGroupInitData,
-  parseGroupMetaUpdateData,
-  parseParticipantDeleteData,
-  parseParticipantUpsertData,
-} from './validation';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 /**
  * Collects all participant IDs referenced by at least one active entry.
@@ -185,98 +173,22 @@ export function projectGroupState(
     stream.push({ eventId: ev.eventId, seq: null, payload: ev.payload });
   }
 
-  let initialized = false;
-  let name = '';
-  let currencyCode = '';
-  let minorUnitDigits = 2;
-  let createdAt = '';
-
-  const participantsById = new Map<string, Participant>();
-  const entriesById = new Map<string, ProjectedEntry>();
+  const draft = createInitialGroupProjection();
 
   for (let orderIndex = 0; orderIndex < stream.length; orderIndex++) {
     const item = stream[orderIndex];
-    if (!item || !isRecord(item.payload) || typeof item.payload.type !== 'string') {
+    if (!item) {
       continue;
     }
 
-    const eventType = item.payload.type;
-    const data = item.payload.data;
-
-    switch (eventType) {
-      case 'group.init': {
-        // Group currency and minorUnitDigits are immutable after initial creation.
-        if (initialized) break;
-        const parsed = parseGroupInitData(data);
-        if (!parsed) break;
-        initialized = true;
-        name = parsed.name;
-        currencyCode = parsed.currencyCode;
-        minorUnitDigits = parsed.minorUnitDigits;
-        createdAt = parsed.createdAt;
-        break;
-      }
-
-      case 'group.meta.update': {
-        const parsed = parseGroupMetaUpdateData(data);
-        if (!parsed) break;
-        name = parsed.name;
-        break;
-      }
-
-      case 'participant.upsert': {
-        const parsed = parseParticipantUpsertData(data);
-        if (!parsed) break;
-        participantsById.set(parsed.participantId, {
-          participantId: parsed.participantId,
-          name: parsed.name,
-          deleted: false,
-        });
-        break;
-      }
-
-      case 'participant.delete': {
-        const parsed = parseParticipantDeleteData(data);
-        if (!parsed) break;
-        const existing = participantsById.get(parsed.participantId);
-        if (existing) {
-          participantsById.set(parsed.participantId, {
-            participantId: existing.participantId,
-            name: existing.name,
-            deleted: true,
-          });
-        }
-        break;
-      }
-
-      case 'entry.upsert': {
-        const parsed = parseEntry(data);
-        if (!parsed) break;
-        entriesById.set(parsed.entryId, {
-          ...parsed,
-          lastSeq: item.seq,
-          orderIndex,
-        });
-        break;
-      }
-
-      case 'entry.delete': {
-        if (!isRecord(data) || typeof data.entryId !== 'string') break;
-        const entryId = data.entryId.trim();
-        if (entryId.length > 0) {
-          entriesById.delete(entryId);
-        }
-        break;
-      }
-
-      default:
-        // Forward compatibility: ignore unknown event types without failing projection.
-        break;
-    }
+    applyRawDomainEvent(draft, item.payload, {
+      seq: item.seq,
+      orderIndex,
+    });
   }
 
   // Feed order: date descending, then updatedAt descending, then event order descending.
-  const entries = Array.from(entriesById.values()).sort((a, b) => {
+  const entries = Array.from(draft.entriesById.values()).sort((a, b) => {
     const dateCmp = compareIds(b.date, a.date);
     if (dateCmp !== 0) return dateCmp;
     const updatedCmp = compareIds(b.updatedAt, a.updatedAt);
@@ -287,10 +199,10 @@ export function projectGroupState(
 
   const referencedParticipantIds = getReferencedParticipantIds(entries);
 
-  const activeParticipants = Array.from(participantsById.values()).filter((p) => !p.deleted);
+  const activeParticipants = Array.from(draft.participantsById.values()).filter((p) => !p.deleted);
 
   // Include deleted participants if they are still referenced by active entries (conflict fallback).
-  const visibleParticipants = Array.from(participantsById.values()).filter(
+  const visibleParticipants = Array.from(draft.participantsById.values()).filter(
     (p) => !p.deleted || referencedParticipantIds.has(p.participantId),
   );
 
@@ -315,12 +227,12 @@ export function projectGroupState(
   }
 
   return {
-    initialized,
-    name,
-    currencyCode,
-    minorUnitDigits,
-    createdAt,
-    participantsById,
+    initialized: draft.initialized,
+    name: draft.name,
+    currencyCode: draft.currencyCode,
+    minorUnitDigits: draft.minorUnitDigits,
+    createdAt: draft.createdAt,
+    participantsById: draft.participantsById,
     activeParticipants,
     visibleParticipants,
     referencedParticipantIds,

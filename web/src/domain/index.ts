@@ -14,7 +14,10 @@ export {
   MIN_POSITIVE_AMOUNT,
   type ConfirmedDomainEvent,
   type DomainErrorCode,
+  type DomainEventByType,
+  type DomainEventDataByType,
   type DomainEventPayload,
+  type DomainEventType,
   type Entry,
   type EntryDeleteData,
   type EntryDeleteEvent,
@@ -66,6 +69,7 @@ export {
   isValidCurrencyCode,
   isValidIsoDate,
   parseEntry,
+  parseEntryDeleteData,
   parseExpenseEntry,
   parseGroupInitData,
   parseGroupMetaUpdateData,
@@ -73,6 +77,8 @@ export {
   parseParticipantUpsertData,
   parseSettlementEntry,
 } from './validation';
+
+export { parseDomainEventPayload } from './eventRegistry';
 
 export {
   createUndoEntryUpsert,
