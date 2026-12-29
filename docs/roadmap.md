@@ -14,9 +14,9 @@
 | **WP-02** | Nein | WP-01 | `SyncEngine` (`createLocalGroup`, `enqueueGroupEvents`) fail-fast an die zentrale Event-Validierung anbinden und den `group.meta.update`-Sonderfall für `cachedName` zentralisieren |
 | **WP-03** | Ja (`docs/protocol.md` §8.2) | WP-02 | Lokale Performance-Optimierungen & unverschlüsselter inkrementeller Projektionscache in `fsplit_db` v1 (`web_core`) |
 | **WP-04** | Ja (`docs/architecture.md`, `docs/protocol.md`) | – | Konfigurierbares Server-Event-Limit (`FSPLIT_MAX_EVENTS_PER_GROUP`), Read-Only-Durchsetzung (`409` / `limitReached`) & `/api/v1/meta`-Limits (`groupTtlDays`, `maxEventsPerGroup`) (`backend`) |
-| **WP-05** | Ja (`docs/protocol.md` §8.1) | WP-03, WP-04 | Client-Anbindung für Event-Limit & `/api/v1/meta`-Limits in `web_core` (finaler Pull, Outbox-Bereinigung bei Read-Only, `limitReached`-Erkennung) |
+| **WP-05PRE** | Nein *(internes Refactoring, `docs/protocol.md` §8.1 unverändert)* | WP-03 | `runSingleSyncCycle` in klar geschnittene Phasen (Create/Pull/Push/Post-Pull) und eine reine Fehler-/Statusübergangs-Klassifikation zerlegen (`web_core`) |
+| **WP-05** | Ja (`docs/protocol.md` §8.1) | WP-04, WP-05PRE | Client-Anbindung für Event-Limit & `/api/v1/meta`-Limits in `web_core` (finaler Pull, Outbox-Bereinigung bei Read-Only, `limitReached`-Erkennung) |
 | **WP-06** | Ja (`docs/ui.md` §4.3, §5.1, §5.2) | WP-05 | Feed-Windowing im Ausgaben-Tab („Ältere Einträge anzeigen“) & generischere Read-Only-Texte in `en.ts`/`de.ts` inkl. E2E-Abdeckung (`web_ui`) |
-
 
 ---
 
@@ -116,15 +116,33 @@
   * API-Tests prüfen `409 group_event_limit_reached`, `limitReached` in `GET .../events` und `limits` in `GET /api/v1/meta` (inkl. `null`-Serialisierung bei `0`).
   * `make lint` und `make test-go` laufen fehlerfrei durch.
 
+#### WP-05PRE: `SyncEngine`-Zyklus in testbare Phasen & Fehlerklassifikation zerlegen (`web_core`)
+
+* **Spec vor Code:** Nein *(reines internes Refactoring; Protokoll und Sync-Vertrag aus `docs/protocol.md` §8.1 bleiben unverändert)*
+* **Abhängig von:** WP-03 *(setzt auf den finalen Umbauten an `engine.ts` aus WP-02/WP-03 auf; unabhängig von WP-04)*
+* **Ziel:** `runSingleSyncCycle` vor der Erweiterung in WP-05 in klar abgegrenzte Phasen und eine reine Fehler-/Statusübergangs-Logik zerlegen, damit Zustandsübergänge isoliert über alle Randfälle testbar sind und WP-05 ohne verflochtenen lokalen Zustand andocken kann.
+* **Betroffene Dateien:**
+  * `web/src/sync/engine.ts`
+  * *(optional neu, schlank)* `web/src/sync/syncTransitions.ts` *(reine Entscheidungsfunktion & Typen für Fehler-/Statusübergänge)*
+  * `web/src/sync/sync.test.ts` *(plus ggf. fokussierte Unit-Tests für die Übergangsmatrix)*
+* **Umsetzung:**
+  1. **Zyklus in explizite Phasen schneiden (`web/src/sync/engine.ts`):** `runSingleSyncCycle` in kleine, klar abgegrenzte Phasen (Initial-Create bei `local_pending`, Pull bei `active`, Push-Drain-Schleife inkl. gedrosseltem Byte-Budget nach `413`-Splits, Post-Pull) aufteilen, die jeweils explizite Ergebnisse zurückgeben statt mehrere veränderliche lokale Variablen quer durch `try`/`catch` zu mutieren.
+  2. **Reine Fehler- & Statusübergangs-Klassifikation extrahieren:** Die Abbildung von `(ApiError, currentStatus, lastSyncedSeq)` auf die Lebenszyklus-Entscheidung (`expired`, `conflict`, retrybares `offline_or_error`) in eine seiteneffektfreie Entscheidungsfunktion auslagern, in die WP-05 anschließend die Event-Limit-Regeln (`409 group_event_limit_reached`, Best-Effort-Abschluss-Pull, Outbox-Bereinigung) sauber einhängen kann.
+  3. **Kein Over-Engineering, keine Verhaltensänderung:** Öffentliche `SyncEngine`-Schnittstelle, Serialisierung (`inFlightSyncs`/`pendingReruns`), `apiClient.ts` und `storage/db.ts` bleiben unverändert.
+* **Akzeptanzkriterien & Tests:**
+  * Alle bestehenden Gesamt-Tests in `web/src/sync/sync.test.ts` bleiben ohne funktionale Anpassung grün (primäres Sicherheitsnetz für das Zusammenspiel der Phasen wie `local_pending` → `active`, Multi-Batch-Push, `413`-Split und Post-Pull).
+  * Neue, isolierte Unit-Tests decken die Fehler-/Statusübergangs-Matrix vollständig über alle Kombinationen aus `ApiError` (`404`, `409`, `413`, `429`, `5xx`, `network`, `timeout`), `currentStatus` (`local_pending`, `active`) und `lastSyncedSeq` (`0`, `> 0`) ab.
+  * `make lint` und `make test-web` laufen fehlerfrei durch.
+
 #### WP-05: Client-Anbindung für Event-Limit, Outbox-Bereinigung & `/api/v1/meta`-Limits (`web_core`)
 
 * **Spec vor Code:** Ja – `docs/protocol.md` §8.1 (Übergang in Read-Only bei `group_event_limit_reached` / `limitReached` und Outbox-Bereinigung bei `expired`) präzisieren.
-* **Abhängig von:** WP-03, WP-04
+* **Abhängig von:** WP-04, WP-05PRE
 * **Ziel:** Den Client sauber auf serverseitig volle Gruppen und das neue `/api/v1/meta`-Schema einstellen, ohne Endlos-Retries oder lokal divergierende Outbox-Salden.
 * **Betroffene Dateien:**
   * `docs/protocol.md` (§8.1)
   * `web/src/storage/db.ts`, `web/src/storage/storage.test.ts`
-  * `web/src/sync/apiClient.ts`, `web/src/sync/engine.ts`, `web/src/sync/index.ts`, `web/src/sync/sync.test.ts`
+  * `web/src/sync/apiClient.ts`, `web/src/sync/engine.ts`, `web/src/sync/syncTransitions.ts`, `web/src/sync/index.ts`, `web/src/sync/sync.test.ts`
 * **Umsetzung:**
   1. **API-Client (`web/src/sync/apiClient.ts`):**
      * `ApiError` um den Getter `isEventLimitReached` (`status === 409 && code === 'group_event_limit_reached'`) ergänzen.
@@ -132,7 +150,8 @@
      * `MetaApiResponse` und `FetchApiClient.fetchMeta()` um `limits?: { groupTtlDays: number | null; maxEventsPerGroup: number | null }` (defensiv geparst) ergänzen und im `InstanceMetaResult` von `SyncEngine.fetchInstanceMeta()` durchreichen.
   2. **Atomares Read-Only + Outbox-Aufräumen (`web/src/storage/db.ts`):**
      * Methode (z. B. `markGroupExpiredAndClearOutbox(groupId)`) ergänzen, die in einer Transaktion `status = 'expired'` setzt und alle verbliebenen `outbox`-Einträge der Gruppe löscht (inkl. In-Memory-Cache-Konsistenz in `SyncEngine`).
-  3. **Sync-Lifecycle (`web/src/sync/engine.ts`):**
+  3. **Sync-Lifecycle (`web/src/sync/engine.ts` & `web/src/sync/syncTransitions.ts`):**
+     * Die neuen `limitReached`- und `409 group_event_limit_reached`-Fälle direkt in die in **WP-05PRE** geschnittenen Zyklus-Phasen und die reine Fehler-/Statusübergangs-Klassifikation einhängen.
      * **Pull & Erstaufruf:** Meldet `GET .../events` nach dem letzten Page-Pull `limitReached === true`, setzt `openGroupFromSecret` die neu geöffnete Gruppe direkt mit `status: 'expired'` ab, und `runSingleSyncCycle` stellt aktive Gruppen nach Persistieren aller bestätigten Events atomar auf `status: 'expired'` um (inkl. Leeren verbleibender Outbox-Events) – ohne anschließenden Push-Versuch.
      * **Push-Ablehnung (`active`):** Liefert `POST .../events` `isEventLimitReached`, führt `SyncEngine` einen Best-Effort-Abschluss-Pull aus (für den vollständigen bestätigten Endstand), leert danach atomar die abgelehnte Outbox, setzt `status: 'expired'` und liefert `{ status: 'expired', groupStatus: 'expired' }`.
      * **Bestehender `404`-Pfad (`active`, `lastSyncedSeq > 0`):** Nutzt ebenfalls die atomare Outbox-Bereinigung beim Übergang auf `expired`, damit auch bei TTL-Ablauf keine ungesendeten Offline-Einträge dauerhaft die lokalen Salden verfälschen.
@@ -169,11 +188,6 @@
    - **Betroffene Stellen:** `web/src/storage/linkTransfer.ts`, `web/src/storage/db.ts`, `web/src/crypto/link.ts`, `docs/protocol.md` §8.3, `docs/roadmap.md` Backlog „Verschlüsselter Link-Vault“.
    - **Warum es später wehtut:** Der Vault braucht dieselbe Secret-Validierung, Gruppenliste und Merge-Logik wie Import/Export; zwei getrennte Pfade würden `selfParticipantId` und Metadaten unterschiedlich behandeln.
    - **Sinnvoller Zeitpunkt/Hebel:** Vor dem Vault-Prototyp die Index-Operationen (list/merge/validate) aus `linkTransfer.ts` in ein eigenes Modul extrahieren.
-
-4. **Sync-Engine in testbare Phasen zerlegen**
-   - **Betroffene Stellen:** `web/src/sync/engine.ts` (`runSingleSyncCycle`), `web/src/sync/apiClient.ts`, `web/src/storage/db.ts`.
-   - **Warum es später wehtut:** Pull, Push, Post-Pull, Statusübergänge und Fehlerklassifikation liegen in einem Pfad; Vault-Sync oder Hintergrund-Sync würden ihn weiter aufblähen und schwer isoliert testbar machen.
-   - **Sinnvoller Zeitpunkt/Hebel:** Den Zyklus in kleine Phasen (pull/push/post-pull/status) zerlegen, bevor ein Vault- oder Hintergrund-Sync dazukommt.
 
 ---
 
