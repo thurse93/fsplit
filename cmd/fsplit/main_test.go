@@ -2,10 +2,58 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
+
+	"github.com/thurse93/fsplit/internal/config"
+	"github.com/thurse93/fsplit/internal/store"
 )
+
+func TestOpenStorePassesGroupMaxEvents(t *testing.T) {
+	ctx := context.Background()
+	st, err := openStore(ctx, config.Config{
+		DBBackend:      config.DBBackendSQLite,
+		SQLitePath:     ":memory:",
+		GroupTTL:       time.Hour,
+		GroupMaxEvents: 2,
+	})
+	if err != nil {
+		t.Fatalf("openStore() error = %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("Close() error = %v", err)
+		}
+	})
+
+	tokenSum := sha256.Sum256([]byte("main-test-token"))
+	tokenHash := tokenSum[:]
+
+	if _, err := st.CreateGroup(ctx, "grp-limit", tokenHash, []store.NewEvent{
+		{EventID: "e1", ProtocolVersion: 1, IV: []byte("iv1"), Payload: []byte("p1")},
+		{EventID: "e2", ProtocolVersion: 1, IV: []byte("iv2"), Payload: []byte("p2")},
+	}); err != nil {
+		t.Fatalf("CreateGroup() error = %v", err)
+	}
+
+	listed, err := st.ListEvents(ctx, "grp-limit", tokenHash, 0, 10)
+	if err != nil {
+		t.Fatalf("ListEvents() error = %v", err)
+	}
+	if !listed.LimitReached || listed.LastSeq != 2 {
+		t.Fatalf("ListEvents() = %+v, want LimitReached=true LastSeq=2", listed)
+	}
+
+	if _, err := st.AppendEvents(ctx, "grp-limit", tokenHash, []store.NewEvent{
+		{EventID: "e3", ProtocolVersion: 1, IV: []byte("iv3"), Payload: []byte("p3")},
+	}); !errors.Is(err, store.ErrGroupEventLimitReached) {
+		t.Fatalf("AppendEvents(over limit) err = %v, want ErrGroupEventLimitReached", err)
+	}
+}
 
 func TestResolveHealthcheckURL(t *testing.T) {
 	tests := []struct {

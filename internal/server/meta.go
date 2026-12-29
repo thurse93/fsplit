@@ -20,11 +20,17 @@ type legalResponse struct {
 	ImprintURL *string `json:"imprintUrl"`
 }
 
+type limitsResponse struct {
+	GroupTTLDays   *int `json:"groupTtlDays"`
+	GroupMaxEvents *int `json:"groupMaxEvents"`
+}
+
 type metaResponse struct {
 	ProtocolVersion   int                   `json:"protocolVersion"`
 	Announcement      *announcementResponse `json:"announcement"`
 	PopularCurrencies []string              `json:"popularCurrencies"`
 	Legal             legalResponse         `json:"legal"`
+	Limits            limitsResponse        `json:"limits"`
 }
 
 func optionalTrimmedString(raw string) *string {
@@ -35,11 +41,21 @@ func optionalTrimmedString(raw string) *string {
 	return &trimmed
 }
 
+func optionalPositiveInt(v int) *int {
+	if v <= 0 {
+		return nil
+	}
+	val := v
+	return &val
+}
+
 func handleMeta(
 	rawAnnouncement string,
 	popularCurrencies []string,
 	rawPrivacyURL string,
 	rawImprintURL string,
+	groupTTLDays int,
+	groupMaxEvents int,
 ) http.HandlerFunc {
 	trimmed := strings.TrimSpace(rawAnnouncement)
 
@@ -64,6 +80,10 @@ func handleMeta(
 		Legal: legalResponse{
 			PrivacyURL: optionalTrimmedString(rawPrivacyURL),
 			ImprintURL: optionalTrimmedString(rawImprintURL),
+		},
+		Limits: limitsResponse{
+			GroupTTLDays:   optionalPositiveInt(groupTTLDays),
+			GroupMaxEvents: optionalPositiveInt(groupMaxEvents),
 		},
 	}
 

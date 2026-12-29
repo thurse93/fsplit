@@ -43,8 +43,9 @@ Ein geteilter Link dient gleichzeitig als Einladung und kryptografischer Schlüs
 * **Zugang ohne Accounts:** Besitz des Gruppenlinks berechtigt zum vollständigen Zugriff auf die Gruppe. Das Geheimnis wird über den Link transportiert, ohne jemals an den Server übermittelt zu werden.
 * **Freundeskreis-Prinzip:** Alle Besitzer eines Gruppenlinks sind technisch gleichberechtigt (Lesen, Anlegen, Bearbeiten, Löschen, Weitergeben). Es existieren keine Rollen, Administratoren, Lese-Links oder Ausschlussmechanismen.
 * **Pragmatisches Zero-Knowledge:** Sämtliche fachlichen Inhalte werden Ende-zu-Ende-verschlüsselt, bevor sie das Gerät verlassen. Technische Metadaten auf dem Server (z. B. Aktivitätszeitpunkt einer anonymen Gruppe, ungefähre Eintragsmenge, Verbindungsdaten) werden bewusst akzeptiert.
-* **Offene Instanz mit technischen Leitplanken:** Jeder mit Zugang zur Instanz darf ohne Zugangsbeschränkung neue Gruppen anlegen. Es gibt kein fachliches Limit für die Anzahl der Einträge pro Gruppe. Zum Schutz der Instanz gelten jedoch:
+* **Offene Instanz mit technischen Leitplanken:** Jeder mit Zugang zur Instanz darf ohne Zugangsbeschränkung neue Gruppen anlegen. Zum Schutz der Instanz vor unbegrenztem Datenwachstum gelten technische Leitplanken:
   * strikte technische Größenbegrenzungen pro einzelner Anfrage/Übertragung (abgeleitet aus dem Datenmodell und der Teilnehmer-Obergrenze),
+  * ein konfigurierbares technisches Event-Limit pro Gruppe (standardmäßig aktiv, optional deaktivierbar): Bei Erreichen des Limits werden keine weiteren Änderungen angenommen und die Gruppe geht in den Nur-Lesen-Zustand über,
   * vorgelagertes Rate-Limiting in der Betriebsinfrastruktur (z. B. am Reverse Proxy).
 * **Schutz vor Script-Injection (XSS):** Da geheime Gruppenschlüssel im Browser gespeichert werden, dürfen keinerlei externe oder konfigurierte Texte (insbesondere Betreiber-Ankündigungen oder Nutzereingaben) als ausführbares HTML interpretiert werden.
 * **Strikte Single-Origin-Bindung:** Jede Instanz bildet mit dem von ihr ausgelieferten Client eine geschlossene Einheit. Der Client kommuniziert ausschließlich mit dem eigenen Origin (kein Cross-Origin-Zugriff auf fremde Instanzen); der Server härtet dies zusätzlich über restriktive Sicherheits-Header ab, sodass im Browser gespeicherte Geheimnisse nicht an fremde Server abfließen können.
@@ -66,7 +67,7 @@ Ein geteilter Link dient gleichzeitig als Einladung und kryptografischer Schlüs
 | :--- | :--- | :--- |
 | **Lokal (ausstehend)** | Offline neu erstellt, noch nie synchronisiert | Erstellt die Gruppe erstmals auf dem Server und wechselt zu *Aktiv* |
 | **Aktiv** | Mindestens einmal erfolgreich synchronisiert | Regulärer Abgleich; fehlt die Gruppe auf dem Server, Wechsel zu *Abgelaufen* |
-| **Abgelaufen (Nur Lesen)** | War früher aktiv, wurde serverseitig bereinigt | Kein Sync und keine Bearbeitung mehr; lokal dauerhaft weiter lesbar |
+| **Abgelaufen (Nur Lesen)** | War früher aktiv, wurde serverseitig bereinigt oder hat das konfigurierte Event-Limit erreicht | Kein Sync und keine Bearbeitung mehr; lokal dauerhaft weiter lesbar |
 | **Nicht gefunden** | Link erstmals geöffnet, Server kennt Gruppe nicht | Klarer Hinweis auf mögliche Ursachen (ungültiger Link, abgelaufen oder Ersteller noch offline) inkl. Möglichkeit zur erneuten Prüfung |
 
 * **Schutz vor „Zombie-Gruppen“:** Der Server unterscheidet strikt zwischen der erstmaligen Anlage einer neuen Gruppe und dem Ergänzen bestehender Gruppen. Abgelaufene Gruppen werden durch späte Offline-Änderungen niemals stillschweigend neu erzeugt.
@@ -91,13 +92,12 @@ Ein geteilter Link dient gleichzeitig als Einladung und kryptografischer Schlüs
 
 ## 7. Betriebsmodell, Konfiguration & Betreiber-Kommunikation
 
-* **Deployment:** Bereitstellung als einzelner, leichtgewichtiger Container zum Betrieb hinter einem bestehenden Reverse Proxy (der TLS/HTTPS und Rate-Limiting verantwortet).
-* **Konfiguration:** Alle Betriebsparameter (z. B. Inaktivitäts-Ablaufzeit, Ankündigungstext, bevorzugte Standardwährungen) sind über Umgebungsvariablen steuerbar. Für potenziell sensible Konfigurationswerte gilt die Konvention, diese alternativ auch aus Dateien einlesen zu können.
+* **Konfiguration:** Alle Betriebsparameter (z. B. Inaktivitäts-Ablaufzeit, Event-Limit pro Gruppe, Ankündigungstext, bevorzugte Standardwährungen) sind über Umgebungsvariablen steuerbar. Für potenziell sensible Konfigurationswerte gilt die Konvention, diese alternativ auch aus Dateien einlesen zu können.
 * **Datenhaltung:** Schlanke, dateibasierte SQLite-Persistenz als Standard für unkomplizierten Betrieb und einfache
   Backups; optional anbindbares PostgreSQL-Backend über dieselbe gekapselte Speicherschnittstelle für horizontale
   Skalierung.
 * **Instanz-Metadaten & Betreiber-Ankündigungen:**
-  * Über Konfigurationsparameter kann der Betreiber sowohl eine kurze Nachricht als Banner am oberen Bildschirmrand (z. B. für geplante Wartungsfenster) als auch die priorisierte Währungsliste für neue Gruppen vorgeben.
+  * Über einen öffentlichen Metadaten-Endpunkt stellt die Instanz betriebsrelevante, nicht-sensitive Parameter bereit: eine optionale Betreiber-Ankündigung als Banner am oberen Bildschirmrand (z. B. für geplante Wartungsfenster), die priorisierte Währungsliste für neue Gruppen, optionale rechtliche Links sowie die konfigurierten Instanz-Limits (Inaktivitäts-Ablaufzeit und Event-Limit pro Gruppe).
   * Das Banner unterstützt eine streng sichere, rudimentäre Textformatierung (Fett, Kursiv, Web-Links) ohne HTML-Ausführung, ist wegklickbar (bezogen auf die jeweilige Nachricht) und wird im Offline-Modus niemals als veraltete Warnung festgehalten.
   * Die bevorzugten Währungen werden dagegen lokal gecacht, sodass sie auch beim Offline-Erstellen neuer Gruppen sofort zur Verfügung stehen.
 

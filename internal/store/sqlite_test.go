@@ -9,13 +9,14 @@ import (
 	"time"
 )
 
-func openTestSQLite(t *testing.T, ttl time.Duration, clk *fakeClock) *SQLiteStore {
+func openTestSQLite(t *testing.T, opts storeFactoryOptions) *SQLiteStore {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "nested", "fsplit.db")
 	st, err := OpenSQLite(context.Background(), SQLiteOptions{
-		Path: dbPath,
-		TTL:  ttl,
-		Now:  clk.Now,
+		Path:      dbPath,
+		TTL:       opts.TTL,
+		MaxEvents: opts.MaxEvents,
+		Now:       opts.Clock.Now,
 	})
 	if err != nil {
 		t.Fatalf("OpenSQLite() error = %v", err)
@@ -28,10 +29,42 @@ func openTestSQLite(t *testing.T, ttl time.Duration, clk *fakeClock) *SQLiteStor
 	return st
 }
 
+func TestOpenSQLiteValidationErrors(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+
+	if _, err := OpenSQLite(ctx, SQLiteOptions{Path: ""}); err == nil {
+		t.Fatalf("OpenSQLite(empty path) error = nil, want error")
+	}
+	if _, err := OpenSQLite(ctx, SQLiteOptions{
+		Path: ":memory:",
+		TTL:  -time.Second,
+	}); err == nil {
+		t.Fatalf("OpenSQLite(negative TTL) error = nil, want error")
+	}
+	if _, err := OpenSQLite(ctx, SQLiteOptions{
+		Path: ":memory:",
+		TTL:  500 * time.Millisecond,
+	}); err == nil {
+		t.Fatalf("OpenSQLite(sub-second TTL) error = nil, want error")
+	}
+	_, err := OpenSQLite(ctx, SQLiteOptions{
+		Path:      ":memory:",
+		MaxEvents: -1,
+	})
+	if err == nil {
+		t.Fatalf("OpenSQLite(negative MaxEvents) error = nil, want error")
+	}
+	if !strings.Contains(err.Error(), "maxEvents") {
+		t.Fatalf("OpenSQLite(negative MaxEvents) error = %q, want substring %q", err.Error(), "maxEvents")
+	}
+}
+
 func TestSQLiteStoreContract(t *testing.T) {
-	runStoreContractTests(t, func(t *testing.T, ttl time.Duration, clk *fakeClock) storeTestEnv {
+	runStoreContractTests(t, func(t *testing.T, opts storeFactoryOptions) storeTestEnv {
 		t.Helper()
-		st := openTestSQLite(t, ttl, clk)
+		st := openTestSQLite(t, opts)
 		return storeTestEnv{
 			store: st,
 			queryLastActivity: func(t *testing.T, groupID string) int64 {
@@ -57,7 +90,7 @@ func TestSQLiteStoreContract(t *testing.T) {
 func TestSQLitePragmasAndWALAcrossPoolConnections(t *testing.T) {
 	ctx := context.Background()
 	clk := newFakeClock(time.Unix(1_700_000_000, 0))
-	st := openTestSQLite(t, time.Hour, clk)
+	st := openTestSQLite(t, storeFactoryOptions{TTL: time.Hour, Clock: clk})
 
 	// Hold two distinct pooled connections open concurrently to ensure DSN pragmas apply to all connections.
 	conn1, err := st.db.Conn(ctx)
@@ -124,7 +157,7 @@ func TestSQLitePragmasAndWALAcrossPoolConnections(t *testing.T) {
 func TestSQLiteEventBinaryStorageSchema(t *testing.T) {
 	ctx := context.Background()
 	clk := newFakeClock(time.Unix(1_700_000_000, 0))
-	st := openTestSQLite(t, time.Hour, clk)
+	st := openTestSQLite(t, storeFactoryOptions{TTL: time.Hour, Clock: clk})
 
 	// Verify declared column types in the SQLite schema.
 	rows, err := st.db.QueryContext(ctx, `PRAGMA table_info(events)`)

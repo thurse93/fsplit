@@ -328,8 +328,6 @@ Ziel ist die minimale Anzahl an Transfers zur vollständigen Begleichung aller S
 
 ## 5. Leitplanken & Technische Limits
 
-## 5. Leitplanken & Technische Limits
-
 | Parameter                             | Limit                       | Durchsetzung & Begründung                                                                                                                                            |
 |:--------------------------------------|:----------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **Max. aktive Teilnehmer pro Gruppe** | **32**                      | Clientseitig erzwungen; schützt Bedienung und Event-Größe                                                                                                            |
@@ -338,7 +336,8 @@ Ziel ist die minimale Anzahl an Transfers zur vollständigen Begleichung aller S
 | **Max. HTTP-Request-Body**            | **128 KiB (131.072 Bytes)** | Server erzwingt Limit via `http.MaxBytesReader` (`413 Payload Too Large`)                                                                                            |
 | **Client-Push-Byte-Budget**           | **96 KiB (98.304 Bytes)**   | Client begrenzt serialisierte Push-Request-Bodies (`POST /api/v1/groups` & `POST .../events`) deutlich unter 128 KiB (`32 KiB` Headroom)                            |
 | **Max. Events pro Pull-Seite**        | **200 Events**              | Server-Pagination über `hasMore: true`                                                                                                                               |
-| **Max. Einträge pro Gruppe**          | **Kein fachliches Limit**   | Bewusst unbegrenzt für langlebige Gruppen                                                                                                                            |
+| **Max. Einträge pro Gruppe**          | **5000**  | Kann über `FSPLIT_GROUP_MAX_EVENTS` konfiguriert werden. Wird das Limit bei `POST .../events` überschritten, antwortet der Server mit `409 Conflict` (`group_event_limit_reached`). Alle Events eines Batches werden abgelehnt.                                                                                                                      |
+
 ---
 
 ## 6. HTTP-API Spezifikation (`/api/v1`)
@@ -391,10 +390,16 @@ Wird ausschließlich von Clients im Zustand `local_pending` aufgerufen.
 * **Verhalten:**
     * Legt die Gruppe atomar mit `access_token_hash`, `created_at = now`, `last_activity_at = now` und den initialen
       Events (`seq = 1..N`) an → **`201 Created`**.
-    * **Idempotenz bei Retry nach Netzwerkabbruch:** Existiert `groupId` bereits, stimmt `access_token_hash` überein *
-      *und** stimmt `events[0].eventId` mit dem gespeicherten Event `seq = 1` überein, werden alle weiteren noch
+    * **Idempotenz bei Retry nach Netzwerkabbruch:** Existiert `groupId` bereits, stimmt `access_token_hash` überein
+      **und** stimmt `events[0].eventId` mit dem gespeicherten Event `seq = 1` überein, werden alle weiteren noch
       fehlenden Events des Batches idempotent ergänzt → **`200 OK`**.
-    * Existiert `groupId` bereits mit anderem Token oder anderem Initial-Event → **`409 Conflict`**.
+    * Existiert `groupId` bereits mit anderem Token oder anderem Initial-Event → **`409 Conflict`**
+      (`error.code = "group_conflict"`).
+    * **Event-Limit pro Gruppe:** Überschreiten die neuen (nach Deduplizierung noch nicht gespeicherten) Events des
+      Batches das konfigurierte Limit (`groupMaxEvents > 0`), wird die Anlage bzw. Ergänzung atomar abgebrochen
+      (keine Teil-Annahme, keine halb angelegte Gruppe) → **`409 Conflict`**
+      (`error.code = "group_event_limit_reached"`). Enthält ein idempotenter Retry ausschließlich bereits gespeicherte
+      `eventId`s (`0` neue Events), bleibt die Antwort auch bei erreichtem Limit **`200 OK`**.
 * **Response (`201 Created` / `200 OK`):**
   ```json
   {
@@ -411,6 +416,8 @@ Wird ausschließlich von Clients im Zustand `local_pending` aufgerufen.
 * **Query-Parameter:** `after` (Ganzzahl `>= 0`, Default `0`), `limit` (Ganzzahl `1..200`, Default `200`).
 * **Verhalten:**
     * Setzt `last_activity_at` ausdrücklich **nicht** zurück (reiner Lesezugriff).
+    * Lesezugriffe bleiben auch bei erreichtem Event-Limit uneingeschränkt möglich, bis der reguläre
+      Inaktivitäts-Ablauf (TTL) greift.
     * Fehlt die Gruppe oder ist ihre Inaktivitäts-TTL überschritten → **`404 Not Found`**.
 * **Response (`200 OK`):**
   ```json
@@ -419,9 +426,12 @@ Wird ausschließlich von Clients im Zustand `local_pending` aufgerufen.
       { "seq": 1, "eventId": "...", "v": 1, "iv": "...", "payload": "..." }
     ],
     "lastSeq": 12,
-    "hasMore": false
+    "hasMore": false,
+    "limitReached": false
   }
   ```
+    * **`limitReached`:** `true`, wenn ein Event-Limit konfiguriert ist (`groupMaxEvents > 0`) und
+      `lastSeq >= groupMaxEvents`; andernfalls `false`.
 
 #### `POST /api/v1/groups/{groupId}/events` — Events anhängen (Push)
 
@@ -435,10 +445,16 @@ Wird ausschließlich von Clients im Zustand `local_pending` aufgerufen.
   ```
   *(1..40 Events)*
 * **Verhalten:**
-    * **Zombie-Gruppen-Schutz:** Fehlt die Gruppe oder ist ihre TTL abgelaufen, liefert der Server strikt *
-      *`404 Not Found`** und legt die Gruppe niemals implizit neu an.
-    * **Idempotenz:** Bereits gespeicherte `(groupId, eventId)` werden übersprungen und mit ihrer bestehenden `seq`
-      gemeldet. Neue Events erhalten fortlaufende `seq`.
+    * **Zombie-Gruppen-Schutz & Anti-Enumeration:** Fehlt die Gruppe, ist ihre TTL abgelaufen oder stimmt das
+      `accessToken` nicht, liefert der Server strikt **`404 Not Found`** und legt die Gruppe niemals implizit neu an.
+      Diese Prüfung hat stets Vorrang vor der Event-Limit-Prüfung.
+    * **Idempotenz:** Bereits gespeicherte `(groupId, eventId)` sowie doppelte `eventId`s innerhalb desselben Batches
+      werden dedupliziert und mit ihrer bestehenden `seq` gemeldet. Neue Events erhalten fortlaufende `seq`.
+    * **Event-Limit pro Gruppe:** Ist `groupMaxEvents > 0` und würde `lastSeq + neueEvents > groupMaxEvents`
+      gelten, bricht der Server den gesamten Batch atomar ab (keine Teil-Annahme, `last_activity_at` unverändert) →
+      **`409 Conflict`** (`error.code = "group_event_limit_reached"`). Enthält der Batch ausschließlich bereits
+      gespeicherte `eventId`s (`0` neue Events), bleibt der Retry auch bei erreichtem Limit idempotent erfolgreich
+      (**`200 OK`**).
     * **TTL-Reset:** Wurde mindestens ein neues Event gespeichert, wird `last_activity_at = now` aktualisiert.
 * **Response (`200 OK`):**
   ```json
@@ -477,8 +493,12 @@ Wird ausschließlich von Clients im Zustand `local_pending` aufgerufen.
       "DKK"
     ],
     "legal": {
-      "privacyUrl": "https://legal.example.com/privacy",
-      "imprintUrl": "https://legal.example.com/imprint"
+      "privacyUrl": null,
+      "imprintUrl": null
+    },
+    "limits": {
+      "groupTtlDays": 365,
+      "groupMaxEvents": 5000
     }
   }
   ```
@@ -495,6 +515,10 @@ Wird ausschließlich von Clients im Zustand `local_pending` aufgerufen.
       (`appState.popularCurrencies`) und nutzt den ersten gültigen Code als Vorauswahl für neue Gruppen.
     * **`legal`:** Immer als Objekt mit den Feldern `privacyUrl` und `imprintUrl` enthalten (`string | null`). Nicht
       konfigurierte Links werden als `null` serialisiert.
+    * **`limits`:** Konfigurierte Instanz-Limits für den Betrieb:
+        * `groupTtlDays`: Inaktivitäts-TTL in Tagen (`int`) oder `null`, falls deaktiviert (`FSPLIT_GROUP_TTL_DAYS=0`).
+        * `groupMaxEvents`: Maximale Anzahl Events pro Gruppe (`int`) oder `null`, falls unbegrenzt
+          (`FSPLIT_GROUP_MAX_EVENTS=0`).
 
 #### `GET /healthz` — Healthcheck
 
@@ -604,6 +628,24 @@ ALTER TABLE events ALTER COLUMN payload SET STORAGE EXTERNAL;
 * Ein periodischer Cleanup-Worker (beim Start sowie stündlich) löscht abgelaufene Gruppen endgültig aus `groups` (inkl.
   Kaskadenlöschung der zugehörigen `events`). Das Löschstatement ist idempotent und damit auch bei mehreren horizontal
   skalierten Instanzen sicher ausführbar.
+
+### 7.4 Event-Limit pro Gruppe
+
+* Das konfigurierte Limit (`FSPLIT_GROUP_MAX_EVENTS`, Standard `5000`, `0` = unbegrenzt) wird ohne zusätzliche
+  Schema-Spalten direkt über `groups.last_seq` durchgesetzt, da Events ausschließlich append-only mit fortlaufenden
+  Sequenznummern (`1..last_seq`) gespeichert werden.
+* **Atomare Prüfung in der Schreib-Transaktion (SQLite & PostgreSQL):** Sowohl `CreateGroup` als auch `AppendEvents`
+  ermitteln nach Deduplizierung bereits vorhandener `(group_id, event_id)`-Einträge sowie doppelter `event_id`s
+  innerhalb desselben Batches die Anzahl wirklich neuer Events (`newCount`):
+    * Bei `newCount == 0` ist die Operation stets idempotent erfolgreich (`200 OK`), auch wenn die Gruppe das Limit
+      bereits erreicht oder (nach nachträglicher Konfigurationssenkung) überschritten hat.
+    * Bei `newCount > 0` und `groupMaxEvents > 0 && currentLastSeq + newCount > groupMaxEvents` wird die
+      Transaktion ohne Teil-Speicherung abgebrochen (`ErrGroupEventLimitReached` → `409 group_event_limit_reached`);
+      `last_activity_at` bleibt unverändert.
+* **Read-Only & Zusammenspiel mit TTL:** Nach Erreichen des Limits liefert `ListEvents` `limitReached = true`
+  (`groupMaxEvents > 0 && lastSeq >= groupMaxEvents`). Lesezugriffe bleiben uneingeschränkt möglich; da keine
+  neuen Schreibvorgänge mehr stattfinden, greift anschließend regulär der bestehende Inaktivitäts-Ablauf (Abschnitt
+  7.3).
 
 ---
 

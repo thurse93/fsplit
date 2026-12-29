@@ -58,18 +58,29 @@ func (f *failingStore) AppendEvents(context.Context, string, []byte, []store.New
 
 func newTestServerWithSQLite(t *testing.T, ttl time.Duration, clk *fakeClock) http.Handler {
 	t.Helper()
+	return newTestServerWithSQLiteLimit(t, ttl, 0, clk)
+}
+
+func newTestServerWithSQLiteLimit(t *testing.T, ttl time.Duration, maxEvents int, clk *fakeClock) http.Handler {
+	t.Helper()
 
 	st, err := store.OpenSQLite(context.Background(), store.SQLiteOptions{
-		Path: ":memory:",
-		TTL:  ttl,
-		Now:  clk.Now,
+		Path:      ":memory:",
+		TTL:       ttl,
+		MaxEvents: maxEvents,
+		Now:       clk.Now,
 	})
 	if err != nil {
 		t.Fatalf("OpenSQLite() error = %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
 
-	return server.New(testStaticFS(), st, server.WithLogger(discardLogger()))
+	return server.New(
+		testStaticFS(),
+		st,
+		server.WithGroupMaxEvents(maxEvents),
+		server.WithLogger(discardLogger()),
+	)
 }
 
 func makeGroupID(seed byte) string {
@@ -487,6 +498,151 @@ func TestAppendEventsIdempotencyZombieProtectionAndTTL(t *testing.T) {
 	}
 }
 
+func TestGroupEventLimitEnforcement(t *testing.T) {
+	start := time.Unix(1_700_000_000, 0)
+	clk := newFakeClock(start)
+	h := newTestServerWithSQLiteLimit(t, 60*time.Second, 3, clk)
+
+	groupID := makeGroupID(13)
+	oversizedGroupID := makeGroupID(14)
+	token := makeAccessToken(24)
+	wrongToken := makeAccessToken(25)
+
+	ev1 := makeEventMap(1, 24)
+	ev2 := makeEventMap(2, 24)
+	ev3 := makeEventMap(3, 24)
+	ev4 := makeEventMap(4, 24)
+
+	type listResp struct {
+		Events       []any `json:"events"`
+		LastSeq      int64 `json:"lastSeq"`
+		HasMore      bool  `json:"hasMore"`
+		LimitReached bool  `json:"limitReached"`
+	}
+
+	// Creating a group with more events than the limit fails atomically with 409 group_event_limit_reached.
+	overCreateRec := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups", token, map[string]any{
+		"groupId": oversizedGroupID,
+		"events":  []any{ev1, ev2, ev3, ev4},
+	})
+	if overCreateRec.Code != http.StatusConflict {
+		t.Fatalf("over-limit create status = %d, want %d; body = %s", overCreateRec.Code, http.StatusConflict, overCreateRec.Body.String())
+	}
+	if code, _ := decodeAPIError(t, overCreateRec); code != "group_event_limit_reached" {
+		t.Fatalf("error code = %q, want group_event_limit_reached", code)
+	}
+	if checkMissing := doJSONRequest(t, h, http.MethodGet, "/api/v1/groups/"+oversizedGroupID+"/events", token, nil); checkMissing.Code != http.StatusNotFound {
+		t.Fatalf("rolled-back group GET status = %d, want %d", checkMissing.Code, http.StatusNotFound)
+	}
+
+	// Create group below limit (1/3).
+	if rec := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups", token, map[string]any{
+		"groupId": groupID,
+		"events":  []any{ev1},
+	}); rec.Code != http.StatusCreated {
+		t.Fatalf("create status = %d, want %d; body = %s", rec.Code, http.StatusCreated, rec.Body.String())
+	}
+
+	// Below limit: GET explicitly returns limitReached: false.
+	listBelowRec := doJSONRequest(t, h, http.MethodGet, "/api/v1/groups/"+groupID+"/events?after=0", token, nil)
+	if listBelowRec.Code != http.StatusOK {
+		t.Fatalf("list below limit status = %d, want %d", listBelowRec.Code, http.StatusOK)
+	}
+	if !strings.Contains(listBelowRec.Body.String(), `"limitReached":false`) {
+		t.Fatalf("list below limit body = %s, want explicit limitReached:false", listBelowRec.Body.String())
+	}
+
+	// Batch that would cross the limit (1 + 3 = 4 > 3) is rejected atomically.
+	overBatchRec := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups/"+groupID+"/events", token, map[string]any{
+		"events": []any{ev2, ev3, ev4},
+	})
+	if overBatchRec.Code != http.StatusConflict {
+		t.Fatalf("over-limit append status = %d, want %d; body = %s", overBatchRec.Code, http.StatusConflict, overBatchRec.Body.String())
+	}
+	if code, _ := decodeAPIError(t, overBatchRec); code != "group_event_limit_reached" {
+		t.Fatalf("error code = %q, want group_event_limit_reached", code)
+	}
+
+	// Fill up to exact limit (1 + 2 = 3).
+	exactRec := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups/"+groupID+"/events", token, map[string]any{
+		"events": []any{ev2, ev3},
+	})
+	if exactRec.Code != http.StatusOK {
+		t.Fatalf("exact-limit append status = %d, want %d; body = %s", exactRec.Code, http.StatusOK, exactRec.Body.String())
+	}
+
+	// At limit: GET remains readable and reports limitReached: true.
+	listFullRec := doJSONRequest(t, h, http.MethodGet, "/api/v1/groups/"+groupID+"/events?after=0", token, nil)
+	if listFullRec.Code != http.StatusOK {
+		t.Fatalf("list full group status = %d, want %d", listFullRec.Code, http.StatusOK)
+	}
+	var fullResp listResp
+	if err := json.Unmarshal(listFullRec.Body.Bytes(), &fullResp); err != nil {
+		t.Fatalf("decode full list response: %v", err)
+	}
+	if !fullResp.LimitReached || fullResp.LastSeq != 3 || len(fullResp.Events) != 3 {
+		t.Fatalf("full listResp = %+v, want LimitReached=true LastSeq=3 len=3", fullResp)
+	}
+
+	// New event on full group returns 409 group_event_limit_reached.
+	fullPushRec := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups/"+groupID+"/events", token, map[string]any{
+		"events": []any{ev4},
+	})
+	if fullPushRec.Code != http.StatusConflict {
+		t.Fatalf("push on full group status = %d, want %d", fullPushRec.Code, http.StatusConflict)
+	}
+	if code, _ := decodeAPIError(t, fullPushRec); code != "group_event_limit_reached" {
+		t.Fatalf("error code = %q, want group_event_limit_reached", code)
+	}
+
+	// Pure idempotent retries (both AppendEvents and CreateGroup) stay 200 OK even when full.
+	dupAppendRec := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups/"+groupID+"/events", token, map[string]any{
+		"events": []any{ev1, ev2, ev3},
+	})
+	if dupAppendRec.Code != http.StatusOK {
+		t.Fatalf("idempotent append retry on full group status = %d, want %d", dupAppendRec.Code, http.StatusOK)
+	}
+	dupCreateRec := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups", token, map[string]any{
+		"groupId": groupID,
+		"events":  []any{ev1, ev2},
+	})
+	if dupCreateRec.Code != http.StatusOK {
+		t.Fatalf("idempotent create retry on full group status = %d, want %d", dupCreateRec.Code, http.StatusOK)
+	}
+	overCreateRetryRec := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups", token, map[string]any{
+		"groupId": groupID,
+		"events":  []any{ev1, ev4},
+	})
+	if overCreateRetryRec.Code != http.StatusConflict {
+		t.Fatalf("create retry adding over limit status = %d, want %d", overCreateRetryRec.Code, http.StatusConflict)
+	}
+	if code, _ := decodeAPIError(t, overCreateRetryRec); code != "group_event_limit_reached" {
+		t.Fatalf("error code = %q, want group_event_limit_reached", code)
+	}
+
+	// Anti-enumeration: wrong token on full group still yields 404 group_not_found.
+	wrongTokenRec := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups/"+groupID+"/events", wrongToken, map[string]any{
+		"events": []any{ev4},
+	})
+	if wrongTokenRec.Code != http.StatusNotFound {
+		t.Fatalf("wrong token push on full group status = %d, want %d", wrongTokenRec.Code, http.StatusNotFound)
+	}
+	if code, _ := decodeAPIError(t, wrongTokenRec); code != "group_not_found" {
+		t.Fatalf("error code = %q, want group_not_found", code)
+	}
+
+	// After TTL expires, full group returns 404 on both GET and POST.
+	clk.Advance(61 * time.Second)
+	if expiredGet := doJSONRequest(t, h, http.MethodGet, "/api/v1/groups/"+groupID+"/events", token, nil); expiredGet.Code != http.StatusNotFound {
+		t.Fatalf("expired full group GET status = %d, want %d", expiredGet.Code, http.StatusNotFound)
+	}
+	if expiredPost := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups/"+groupID+"/events", token, map[string]any{
+		"events": []any{ev4},
+	}); expiredPost.Code != http.StatusNotFound {
+		t.Fatalf("expired full group POST status = %d, want %d", expiredPost.Code, http.StatusNotFound)
+	}
+}
+
 func TestListEventsPaginationAndQueryValidation(t *testing.T) {
 	clk := newFakeClock(time.Unix(1_700_000_000, 0))
 	h := newTestServerWithSQLite(t, 24*time.Hour, clk)
@@ -509,8 +665,9 @@ func TestListEventsPaginationAndQueryValidation(t *testing.T) {
 			IV      string `json:"iv"`
 			Payload string `json:"payload"`
 		} `json:"events"`
-		LastSeq int64 `json:"lastSeq"`
-		HasMore bool  `json:"hasMore"`
+		LastSeq      int64 `json:"lastSeq"`
+		HasMore      bool  `json:"hasMore"`
+		LimitReached bool  `json:"limitReached"`
 	}
 
 	// Page 1: limit=2
@@ -522,7 +679,7 @@ func TestListEventsPaginationAndQueryValidation(t *testing.T) {
 	if err := json.Unmarshal(rec1.Body.Bytes(), &p1); err != nil {
 		t.Fatalf("decode page 1: %v", err)
 	}
-	if len(p1.Events) != 2 || !p1.HasMore || p1.LastSeq != 3 || p1.Events[0].Seq != 1 || p1.Events[1].Seq != 2 {
+	if len(p1.Events) != 2 || !p1.HasMore || p1.LastSeq != 3 || p1.LimitReached || p1.Events[0].Seq != 1 || p1.Events[1].Seq != 2 {
 		t.Fatalf("page 1 = %+v", p1)
 	}
 
@@ -535,7 +692,7 @@ func TestListEventsPaginationAndQueryValidation(t *testing.T) {
 	if err := json.Unmarshal(rec2.Body.Bytes(), &p2); err != nil {
 		t.Fatalf("decode page 2: %v", err)
 	}
-	if len(p2.Events) != 1 || p2.HasMore || p2.LastSeq != 3 || p2.Events[0].Seq != 3 {
+	if len(p2.Events) != 1 || p2.HasMore || p2.LastSeq != 3 || p2.LimitReached || p2.Events[0].Seq != 3 {
 		t.Fatalf("page 2 = %+v", p2)
 	}
 

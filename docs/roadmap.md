@@ -1,6 +1,6 @@
 * **Aktuelle Phase:** Abschluss v1
-* **Aktive Notebook-Quellen:** `snapshots/meta.md`, `snapshots/specs.md`, `snapshots/backend.md`
-* **Exakter nächster Schritt:** **WP-04:** Konfigurierbares Event-Limit pro Gruppe & `/api/v1/meta`-Limits (`backend`)
+* **Aktive Notebook-Quellen:** `snapshots/meta.md`, `snapshots/specs.md`, `snapshots/web_core.md`
+* **Exakter nächster Schritt:** **WP-05PRE:** `SyncEngine`-Zyklus in testbare Phasen & Fehlerklassifikation zerlegen (`web_core`)
 
 ---
 
@@ -12,40 +12,13 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **WP-01** | ✅ Erledigt | Nein *(internes Refactoring, `docs/protocol.md` §3.2 unverändert)* | – | Zentrale Event-Registry in `web/src/domain/` einführen (`parseEntryDeleteData` ergänzen, Parser & Reducer-Handler zentral bündeln, `switch` in `reducer.ts` ablösen) |
 | **WP-02** | ✅ Erledigt | Nein | WP-01 ✅ | `SyncEngine` (`createLocalGroup`, `enqueueGroupEvents`) fail-fast an die zentrale Event-Validierung anbinden und den `group.meta.update`-Sonderfall für `cachedName` zentralisieren |
-| **WP-03** | ✅ Erledigt| Ja (`docs/protocol.md` §8.2) | WP-02 ✅ | Lokale Performance-Optimierungen & unverschlüsselter inkrementeller Projektionscache in `fsplit_db` v1 (`web_core`) |
-| **WP-04** | 🔜 Nächstes | Ja (`docs/architecture.md`, `docs/protocol.md`, `README.md`) | – | Konfigurierbares Server-Event-Limit (`FSPLIT_MAX_EVENTS_PER_GROUP`), Read-Only-Durchsetzung (`409` / `limitReached`) & `/api/v1/meta`-Limits (`groupTtlDays`, `maxEventsPerGroup`) (`backend`) |
-| **WP-05PRE** | Offen | Nein *(internes Refactoring, `docs/protocol.md` §8.1 unverändert)* | WP-03 ✅| `runSingleSyncCycle` in klar geschnittene Phasen (Create/Pull/Push/Post-Pull) und eine reine Fehler-/Statusübergangs-Klassifikation zerlegen (`web_core`) |
-| **WP-05** | Offen | Ja (`docs/protocol.md` §8.1) | WP-04, WP-05PRE | Client-Anbindung für Event-Limit & `/api/v1/meta`-Limits in `web_core` (finaler Pull, Outbox-Bereinigung bei Read-Only, `limitReached`-Erkennung) |
+| **WP-03** | ✅ Erledigt | Ja (`docs/protocol.md` §8.2) | WP-02 ✅ | Lokale Performance-Optimierungen & unverschlüsselter inkrementeller Projektionscache in `fsplit_db` v1 (`web_core`) |
+| **WP-04** | ✅ Erledigt | Ja (`docs/architecture.md`, `docs/protocol.md`, `README.md`) | – | Konfigurierbares Server-Event-Limit (`FSPLIT_GROUP_MAX_EVENTS`), Read-Only-Durchsetzung (`409` / `limitReached`) & `/api/v1/meta`-Limits (`groupTtlDays`, `maxEventsPerGroup`) (`backend`) |
+| **WP-05PRE** | 🔜 Nächstes | Nein *(internes Refactoring, `docs/protocol.md` §8.1 unverändert)* | WP-03 ✅ | `runSingleSyncCycle` in klar geschnittene Phasen (Create/Pull/Push/Post-Pull) und eine reine Fehler-/Statusübergangs-Klassifikation zerlegen (`web_core`) |
+| **WP-05** | Offen | Ja (`docs/protocol.md` §8.1) | WP-04 ✅, WP-05PRE | Client-Anbindung für Event-Limit & `/api/v1/meta`-Limits in `web_core` (finaler Pull, Outbox-Bereinigung bei Read-Only, `limitReached`-Erkennung) |
 | **WP-06** | Offen | Ja (`docs/ui.md` §4.3, §5.1, §5.2) | WP-05 | Feed-Windowing im Ausgaben-Tab („Ältere Einträge anzeigen“) & generischere Read-Only-Texte in `en.ts`/`de.ts` inkl. E2E-Abdeckung (`web_ui`) |
 
 ---
-
-#### WP-04: Konfigurierbares Event-Limit pro Gruppe & `/api/v1/meta`-Limits (`backend`)
-
-* **Spec vor Code:** Ja – `docs/architecture.md` (§4, §7), `docs/protocol.md` (§5, §6.3, §7, §9) und `README.md` zuerst anpassen.
-* **Abhängig von:** –
-* **Ziel:** Technische Lücke eines unbegrenzten Event-Wachstums pro Gruppe serverseitig schließen (Read-Only statt Datenverlust durch Löschen) und Instanz-Limits zentral über `GET /api/v1/meta` bereitstellen.
-* **Betroffene Dateien:**
-  * `docs/architecture.md`, `docs/protocol.md`, `README.md`
-  * `internal/config/config.go`, `internal/config/config_test.go`
-  * `internal/store/store.go`, `internal/store/sqlite.go`, `internal/store/postgres.go`, `internal/store/contract_test.go`
-  * `internal/server/groups.go`, `internal/server/meta.go`, `internal/server/server.go`, `cmd/fsplit/main.go`
-  * Zugehörige Go-Tests (`internal/server/groups_test.go`, `internal/server/meta_test.go`, `cmd/fsplit/main_test.go`)
-* **Umsetzung:**
-  1. **Konfiguration:** Neue Umgebungsvariable `FSPLIT_MAX_EVENTS_PER_GROUP` (Default `5000`, `0` = unbegrenzt; negative oder nicht-ganzzahlige Werte führen zum Fail-Fast-Startfehler, analog zu `FSPLIT_GROUP_TTL_DAYS`). Nicht-sensitiven Konfigurationswert beim Server-Start auf `INFO` mitloggen.
-  2. **Store-Durchsetzung (SQLite & PostgreSQL):**
-     * Neuen Sentinel-Fehler `ErrGroupEventLimitReached` in `internal/store/store.go` definieren.
-     * In `CreateGroup` und `AppendEvents` innerhalb der Schreib-Transaktion prüfen, ob `maxEventsPerGroup > 0` und `currentLastSeq + len(newEvents) > maxEventsPerGroup` (nach Deduplizierung bereits vorhandener `eventId`s). Bei Überschreitung atomar abbrechen (keine Teil-Annahme). Bereits vollständig vorhandene Batches (`len(newEvents) == 0`) bleiben auch bei erreichtem Limit idempotent erfolgreich.
-     * `ListEvents` liefert zusätzlich `LimitReached bool` (`maxEventsPerGroup > 0 && lastSeq >= maxEventsPerGroup`); Lesezugriffe bleiben bei erreichtem Limit unbegrenzt möglich, bis der bestehende TTL-Cleanup greift.
-  3. **HTTP-API:**
-     * `POST /api/v1/groups` und `POST /api/v1/groups/{groupId}/events` mappen `ErrGroupEventLimitReached` auf `409 Conflict` mit `error.code = "group_event_limit_reached"` (fällt automatisch unter das bestehende `WARN`-Logging für `409`).
-     * `GET /api/v1/groups/{groupId}/events` ergänzt `"limitReached": true|false` im JSON-Response.
-     * `GET /api/v1/meta` ergänzt das Objekt `"limits": { "groupTtlDays": <int|null>, "maxEventsPerGroup": <int|null> }` (Server-Konfiguration `0` wird als `null` serialisiert).
-* **Akzeptanzkriterien & Tests:**
-  * Config-Tests decken Default (`5000`), `0` (unbegrenzt), gültige positive Werte sowie negative/ungültige Werte ab.
-  * Store-Contract-Tests (SQLite + optional PostgreSQL) prüfen: Schreiben bis exakt `maxEvents`, atomare Ablehnung bei Überschreitung (einzelnes Event & Batch), idempotenter Retry bereits gespeicherter Events bei voller Gruppe, unveränderte Lesbarkeit inkl. `LimitReached == true`, sowie deaktiviertes Limit bei `0`.
-  * API-Tests prüfen `409 group_event_limit_reached`, `limitReached` in `GET .../events` und `limits` in `GET /api/v1/meta` (inkl. `null`-Serialisierung bei `0`).
-  * `make lint` und `make test-go` laufen fehlerfrei durch.
 
 #### WP-05PRE: `SyncEngine`-Zyklus in testbare Phasen & Fehlerklassifikation zerlegen (`web_core`)
 
@@ -68,7 +41,7 @@
 #### WP-05: Client-Anbindung für Event-Limit, Outbox-Bereinigung & `/api/v1/meta`-Limits (`web_core`)
 
 * **Spec vor Code:** Ja – `docs/protocol.md` §8.1 (Übergang in Read-Only bei `group_event_limit_reached` / `limitReached` und Outbox-Bereinigung bei `expired`) präzisieren.
-* **Abhängig von:** WP-04, WP-05PRE
+* **Abhängig von:** WP-04 ✅, WP-05PRE
 * **Ziel:** Den Client sauber auf serverseitig volle Gruppen und das neue `/api/v1/meta`-Schema einstellen, ohne Endlos-Retries oder lokal divergierende Outbox-Salden.
 * **Betroffene Dateien:**
   * `docs/protocol.md` (§8.1)

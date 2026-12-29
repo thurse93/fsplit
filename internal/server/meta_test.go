@@ -22,6 +22,10 @@ type metaPayload struct {
 		Text string `json:"text"`
 	} `json:"announcement"`
 	PopularCurrencies []string `json:"popularCurrencies"`
+	Limits            struct {
+		GroupTTLDays   *int `json:"groupTtlDays"`
+		GroupMaxEvents *int `json:"groupMaxEvents"`
+	} `json:"limits"`
 }
 
 func TestMetaWithoutAnnouncement(t *testing.T) {
@@ -69,6 +73,12 @@ func TestMetaWithoutAnnouncement(t *testing.T) {
 	wantCurrencies := config.DefaultPopularCurrencies()
 	if !slices.Equal(body.PopularCurrencies, wantCurrencies) {
 		t.Fatalf("popularCurrencies = %v, want %v", body.PopularCurrencies, wantCurrencies)
+	}
+	if body.Limits.GroupTTLDays == nil || *body.Limits.GroupTTLDays != config.DefaultGroupTTLDays {
+		t.Fatalf("limits.groupTtlDays = %v, want %d", body.Limits.GroupTTLDays, config.DefaultGroupTTLDays)
+	}
+	if body.Limits.GroupMaxEvents == nil || *body.Limits.GroupMaxEvents != config.DefaultGroupMaxEvents {
+		t.Fatalf("limits.groupMaxEvents = %v, want %d", body.Limits.GroupMaxEvents, config.DefaultGroupMaxEvents)
 	}
 }
 
@@ -220,6 +230,67 @@ func TestMetaLegalURLs(t *testing.T) {
 		}
 		if body.Legal.ImprintURL == nil || *body.Legal.ImprintURL != "https://legal.example.com/imprint" {
 			t.Fatalf("unexpected imprintUrl: %#v", body.Legal.ImprintURL)
+		}
+	})
+}
+
+func TestMetaLimits(t *testing.T) {
+	t.Run("configured positive limits are returned", func(t *testing.T) {
+		h := server.New(
+			fstest.MapFS{},
+			nil,
+			server.WithGroupTTLDays(90),
+			server.WithGroupMaxEvents(2500),
+		)
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/meta", nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d", rec.Code)
+		}
+
+		var body metaPayload
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode json: %v", err)
+		}
+		if body.Limits.GroupTTLDays == nil || *body.Limits.GroupTTLDays != 90 {
+			t.Fatalf("limits.groupTtlDays = %v, want 90", body.Limits.GroupTTLDays)
+		}
+		if body.Limits.GroupMaxEvents == nil || *body.Limits.GroupMaxEvents != 2500 {
+			t.Fatalf("limits.groupMaxEvents = %v, want 2500", body.Limits.GroupMaxEvents)
+		}
+	})
+
+	t.Run("zero limits serialize as explicit nulls", func(t *testing.T) {
+		h := server.New(
+			fstest.MapFS{},
+			nil,
+			server.WithGroupTTLDays(0),
+			server.WithGroupMaxEvents(0),
+		)
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/meta", nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d", rec.Code)
+		}
+
+		var raw map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+			t.Fatalf("decode json: %v", err)
+		}
+
+		limits, ok := raw["limits"].(map[string]any)
+		if !ok {
+			t.Fatalf("expected limits object, got %#v", raw["limits"])
+		}
+		if v, exists := limits["groupTtlDays"]; !exists || v != nil {
+			t.Fatalf("expected groupTtlDays=null, got exists=%v val=%#v", exists, v)
+		}
+		if v, exists := limits["groupMaxEvents"]; !exists || v != nil {
+			t.Fatalf("expected groupMaxEvents=null, got exists=%v val=%#v", exists, v)
 		}
 	})
 }

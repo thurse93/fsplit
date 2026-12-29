@@ -37,14 +37,16 @@ func openStore(ctx context.Context, cfg config.Config) (store.Store, error) {
 	switch cfg.DBBackend {
 	case config.DBBackendSQLite:
 		return store.OpenSQLite(ctx, store.SQLiteOptions{
-			Path: cfg.SQLitePath,
-			TTL:  cfg.GroupTTL,
+			Path:      cfg.SQLitePath,
+			TTL:       cfg.GroupTTL,
+			MaxEvents: cfg.GroupMaxEvents,
 		})
 	case config.DBBackendPostgres:
 		return store.OpenPostgres(ctx, store.PostgresOptions{
-			DSN:      cfg.PostgresDSN,
-			Password: cfg.PostgresPassword,
-			TTL:      cfg.GroupTTL,
+			DSN:       cfg.PostgresDSN,
+			Password:  cfg.PostgresPassword,
+			TTL:       cfg.GroupTTL,
+			MaxEvents: cfg.GroupMaxEvents,
 		})
 	default:
 		return nil, errors.New("unsupported database backend")
@@ -192,6 +194,8 @@ func main() {
 			server.WithAnnouncement(cfg.Announcement),
 			server.WithPrivacyURL(cfg.PrivacyURL),
 			server.WithImprintURL(cfg.ImprintURL),
+			server.WithGroupTTLDays(cfg.GroupTTLDays),
+			server.WithGroupMaxEvents(cfg.GroupMaxEvents),
 			server.WithLogger(logger),
 		),
 		ErrorLog:          slog.NewLogLogger(logHandler, slog.LevelWarn),
@@ -212,6 +216,7 @@ func main() {
 		}
 		startAttrs = append(startAttrs,
 			"groupTTLDays", cfg.GroupTTLDays,
+			"groupMaxEvents", cfg.GroupMaxEvents,
 			"logLevel", cfg.LogLevel.String(),
 			"logFormat", string(cfg.LogFormat),
 			"announcementConfigured", cfg.Announcement != "",

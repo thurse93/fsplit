@@ -33,11 +33,12 @@ const (
 )
 
 const (
-	DefaultListenAddr   = ":8080"
-	DefaultSQLitePath   = "./data/fsplit.db"
-	DefaultGroupTTLDays = 365
-	DefaultLogLevel     = slog.LevelInfo
-	DefaultLogFormat    = LogFormatText
+	DefaultListenAddr     = ":8080"
+	DefaultSQLitePath     = "./data/fsplit.db"
+	DefaultGroupTTLDays   = 365
+	DefaultGroupMaxEvents = 5000
+	DefaultLogLevel       = slog.LevelInfo
+	DefaultLogFormat      = LogFormatText
 
 	// Upper bound (~100 years) to prevent time.Duration int64 overflow (~292 years).
 	maxGroupTTLDays      = 36500
@@ -74,6 +75,7 @@ type Config struct {
 	PostgresPassword  string
 	GroupTTLDays      int
 	GroupTTL          time.Duration
+	GroupMaxEvents    int
 	Announcement      string
 	PopularCurrencies []string
 	PrivacyURL        string
@@ -136,6 +138,18 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		ttlDays = parsed
 	}
 
+	maxEvents := DefaultGroupMaxEvents
+	if rawMaxEvents := lookupTrimmed(lookup, "FSPLIT_GROUP_MAX_EVENTS"); rawMaxEvents != "" {
+		parsed, err := strconv.Atoi(rawMaxEvents)
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid FSPLIT_GROUP_MAX_EVENTS %q: must be an integer", rawMaxEvents)
+		}
+		if parsed < 0 {
+			return Config{}, fmt.Errorf("invalid FSPLIT_GROUP_MAX_EVENTS %d: must be >= 0", parsed)
+		}
+		maxEvents = parsed
+	}
+
 	logLevel := DefaultLogLevel
 	if rawLevel := lookupTrimmed(lookup, "FSPLIT_LOG_LEVEL"); rawLevel != "" {
 		parsed, err := parseLogLevel(rawLevel)
@@ -183,6 +197,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		PostgresPassword:  postgresPassword,
 		GroupTTLDays:      ttlDays,
 		GroupTTL:          time.Duration(ttlDays) * 24 * time.Hour,
+		GroupMaxEvents:    maxEvents,
 		Announcement:      announcement,
 		PopularCurrencies: popularCurrencies,
 		PrivacyURL:        privacyURL,

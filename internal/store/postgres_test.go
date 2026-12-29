@@ -28,6 +28,12 @@ func TestOpenPostgresValidationErrors(t *testing.T) {
 	}); err == nil {
 		t.Fatalf("OpenPostgres(sub-second TTL) error = nil, want error")
 	}
+	if _, err := OpenPostgres(ctx, PostgresOptions{
+		DSN:       "postgres://fsplit@localhost:5432/fsplit",
+		MaxEvents: -1,
+	}); err == nil || !strings.Contains(err.Error(), "maxEvents") {
+		t.Fatalf("OpenPostgres(negative MaxEvents) error = %v, want error containing %q", err, "maxEvents")
+	}
 
 	_, err := OpenPostgres(ctx, PostgresOptions{
 		DSN: "postgres://fsplit:supersecretpw@localhost:badport/fsplit",
@@ -46,14 +52,15 @@ func TestPostgresStoreContract(t *testing.T) {
 		t.Skip("FSPLIT_TEST_POSTGRES_DSN is not set; skipping PostgreSQL store contract tests")
 	}
 
-	runStoreContractTests(t, func(t *testing.T, ttl time.Duration, clk *fakeClock) storeTestEnv {
+	runStoreContractTests(t, func(t *testing.T, opts storeFactoryOptions) storeTestEnv {
 		t.Helper()
 
 		ctx := context.Background()
 		st, err := OpenPostgres(ctx, PostgresOptions{
-			DSN: dsn,
-			TTL: ttl,
-			Now: clk.Now,
+			DSN:       dsn,
+			TTL:       opts.TTL,
+			MaxEvents: opts.MaxEvents,
+			Now:       opts.Clock.Now,
 		})
 		if err != nil {
 			t.Fatalf("OpenPostgres() error = %v", err)

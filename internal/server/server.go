@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thurse93/fsplit/internal/config"
 	"github.com/thurse93/fsplit/internal/store"
 )
 
@@ -35,6 +36,8 @@ type options struct {
 	popularCurrencies    []string
 	privacyURL           string
 	imprintURL           string
+	groupTTLDays         int
+	groupMaxEvents       int
 	logger               *slog.Logger
 	slowRequestThreshold time.Duration
 }
@@ -67,6 +70,20 @@ func WithImprintURL(rawURL string) Option {
 	}
 }
 
+// WithGroupTTLDays configures the inactivity TTL (in days; 0 = disabled) exposed via GET /api/v1/meta.
+func WithGroupTTLDays(days int) Option {
+	return func(o *options) {
+		o.groupTTLDays = days
+	}
+}
+
+// WithGroupMaxEvents configures the per-group event limit (0 = unlimited) exposed via GET /api/v1/meta.
+func WithGroupMaxEvents(maxEvents int) Option {
+	return func(o *options) {
+		o.groupMaxEvents = maxEvents
+	}
+}
+
 // WithLogger configures the structured logger used by HTTP middleware and handlers.
 func WithLogger(logger *slog.Logger) Option {
 	return func(o *options) {
@@ -91,7 +108,10 @@ type errorBody struct {
 
 // New constructs the HTTP handler with API routes, healthcheck, security headers, logging, recovery, and embedded SPA serving.
 func New(staticFS fs.FS, st store.Store, opts ...Option) http.Handler {
-	var cfg options
+	cfg := options{
+		groupTTLDays:   config.DefaultGroupTTLDays,
+		groupMaxEvents: config.DefaultGroupMaxEvents,
+	}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&cfg)
@@ -107,7 +127,14 @@ func New(staticFS fs.FS, st store.Store, opts ...Option) http.Handler {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", handleHealthz(st, logger))
-	mux.HandleFunc("GET /api/v1/meta", handleMeta(cfg.announcement, cfg.popularCurrencies, cfg.privacyURL, cfg.imprintURL))
+	mux.HandleFunc("GET /api/v1/meta", handleMeta(
+		cfg.announcement,
+		cfg.popularCurrencies,
+		cfg.privacyURL,
+		cfg.imprintURL,
+		cfg.groupTTLDays,
+		cfg.groupMaxEvents,
+	))
 	mux.HandleFunc("POST /api/v1/groups", handleCreateGroup(st, logger, tagger))
 	mux.HandleFunc("GET /api/v1/groups/{groupId}/events", handleListEvents(st, logger, tagger))
 	mux.HandleFunc("POST /api/v1/groups/{groupId}/events", handleAppendEvents(st, logger, tagger))

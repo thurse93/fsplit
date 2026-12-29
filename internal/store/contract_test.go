@@ -52,13 +52,19 @@ type storeTestEnv struct {
 	countEvents       func(t *testing.T, groupID string) int
 }
 
-type storeFactory func(t *testing.T, ttl time.Duration, clk *fakeClock) storeTestEnv
+type storeFactoryOptions struct {
+	TTL       time.Duration
+	MaxEvents int
+	Clock     *fakeClock
+}
+
+type storeFactory func(t *testing.T, opts storeFactoryOptions) storeTestEnv
 
 func runStoreContractTests(t *testing.T, open storeFactory) {
 	t.Run("Ping", func(t *testing.T) {
 		ctx := context.Background()
 		clk := newFakeClock(time.Unix(1_700_000_000, 0))
-		env := open(t, time.Hour, clk)
+		env := open(t, storeFactoryOptions{TTL: time.Hour, Clock: clk})
 
 		if err := env.store.Ping(ctx); err != nil {
 			t.Fatalf("Ping() error = %v", err)
@@ -69,7 +75,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		ctx := context.Background()
 		start := time.Unix(1_700_000_000, 0)
 		clk := newFakeClock(start)
-		env := open(t, 60*time.Second, clk)
+		env := open(t, storeFactoryOptions{TTL: 60 * time.Second, Clock: clk})
 		st := env.store
 
 		tokenA := testTokenHash("token-a")
@@ -147,7 +153,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 	t.Run("ListEventsPaginationAndAuth", func(t *testing.T) {
 		ctx := context.Background()
 		clk := newFakeClock(time.Unix(1_700_000_000, 0))
-		env := open(t, 24*time.Hour, clk)
+		env := open(t, storeFactoryOptions{TTL: 24 * time.Hour, Clock: clk})
 		st := env.store
 
 		token := testTokenHash("secret-token")
@@ -216,7 +222,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		ctx := context.Background()
 		start := time.Unix(1_700_000_000, 0)
 		clk := newFakeClock(start)
-		env := open(t, 100*time.Second, clk)
+		env := open(t, storeFactoryOptions{TTL: 100 * time.Second, Clock: clk})
 		st := env.store
 
 		token := testTokenHash("token")
@@ -295,7 +301,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		ctx := context.Background()
 		start := time.Unix(1_700_000_000, 0)
 		clk := newFakeClock(start)
-		env := open(t, 60*time.Second, clk)
+		env := open(t, storeFactoryOptions{TTL: 60 * time.Second, Clock: clk})
 		st := env.store
 
 		token := testTokenHash("token")
@@ -357,7 +363,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 	t.Run("TTLDisabledWhenZero", func(t *testing.T) {
 		ctx := context.Background()
 		clk := newFakeClock(time.Unix(1_700_000_000, 0))
-		env := open(t, 0, clk)
+		env := open(t, storeFactoryOptions{TTL: 0, Clock: clk})
 		st := env.store
 
 		token := testTokenHash("token")
@@ -382,7 +388,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 	t.Run("ConcurrentReadsAndWrites", func(t *testing.T) {
 		ctx := context.Background()
 		clk := newFakeClock(time.Unix(1_700_000_000, 0))
-		env := open(t, time.Hour, clk)
+		env := open(t, storeFactoryOptions{TTL: time.Hour, Clock: clk})
 		st := env.store
 
 		token := testTokenHash("token")
@@ -455,7 +461,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 	t.Run("ConcurrentCreateGroupRace", func(t *testing.T) {
 		ctx := context.Background()
 		clk := newFakeClock(time.Unix(1_700_000_000, 0))
-		env := open(t, time.Hour, clk)
+		env := open(t, storeFactoryOptions{TTL: time.Hour, Clock: clk})
 		st := env.store
 
 		const workers = 8
@@ -547,6 +553,286 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		}
 		if conflictCreated.Load() != 1 || conflictErrs.Load() != workers-1 {
 			t.Fatalf("created=%d conflicts=%d, want created=1 conflicts=%d", conflictCreated.Load(), conflictErrs.Load(), workers-1)
+		}
+	})
+
+	t.Run("MaxEventsEnforcement", func(t *testing.T) {
+		ctx := context.Background()
+		start := time.Unix(1_700_000_000, 0)
+		clk := newFakeClock(start)
+		env := open(t, storeFactoryOptions{
+			TTL:       60 * time.Second,
+			MaxEvents: 3,
+			Clock:     clk,
+		})
+		st := env.store
+
+		token := testTokenHash("limit-token")
+		wrongToken := testTokenHash("wrong-limit-token")
+
+		mkEv := func(id string) NewEvent {
+			return NewEvent{
+				EventID:         id,
+				ProtocolVersion: 1,
+				IV:              []byte("iv-" + id),
+				Payload:         []byte("payload-" + id),
+			}
+		}
+
+		// CreateGroup exceeding limit rolls back atomically (no partially created group).
+		if _, err := st.CreateGroup(ctx, "grp-too-big", token, []NewEvent{
+			mkEv("b1"), mkEv("b2"), mkEv("b3"), mkEv("b4"),
+		}); !errors.Is(err, ErrGroupEventLimitReached) {
+			t.Fatalf("CreateGroup(over limit) err = %v, want ErrGroupEventLimitReached", err)
+		}
+		if _, err := st.ListEvents(ctx, "grp-too-big", token, 0, 10); !errors.Is(err, ErrGroupNotFound) {
+			t.Fatalf("ListEvents(rolled-back group) err = %v, want ErrGroupNotFound", err)
+		}
+		if got := env.countEvents(t, "grp-too-big"); got != 0 {
+			t.Fatalf("event count for rolled-back group = %d, want 0", got)
+		}
+
+		// CreateGroup with duplicate inside initial batch counts only unique events (3 unique <= limit 3).
+		dupCreateRes, err := st.CreateGroup(ctx, "grp-exact-init", token, []NewEvent{
+			mkEv("i1"), mkEv("i2"), mkEv("i2"), mkEv("i3"),
+		})
+		if err != nil {
+			t.Fatalf("CreateGroup(exact limit with in-batch dup) error = %v", err)
+		}
+		if !dupCreateRes.Created || dupCreateRes.LastSeq != 3 {
+			t.Fatalf("CreateGroup(exact limit) = %+v, want Created=true LastSeq=3", dupCreateRes)
+		}
+
+		// Create normal group with 1 event (below limit).
+		if _, err := st.CreateGroup(ctx, "grp-limit", token, []NewEvent{mkEv("e1")}); err != nil {
+			t.Fatalf("CreateGroup() error = %v", err)
+		}
+
+		listBefore, err := st.ListEvents(ctx, "grp-limit", token, 0, 10)
+		if err != nil {
+			t.Fatalf("ListEvents(below limit) error = %v", err)
+		}
+		if listBefore.LimitReached || listBefore.LastSeq != 1 {
+			t.Fatalf("ListEvents(below limit) = %+v, want LimitReached=false LastSeq=1", listBefore)
+		}
+
+		// Batch that would cross the limit (1 + 3 = 4 > 3) must fail atomically without partial writes or activity bump.
+		clk.Advance(10 * time.Second)
+		if _, err := st.AppendEvents(ctx, "grp-limit", token, []NewEvent{
+			mkEv("e2"), mkEv("e3"), mkEv("e4"),
+		}); !errors.Is(err, ErrGroupEventLimitReached) {
+			t.Fatalf("AppendEvents(crossing limit) err = %v, want ErrGroupEventLimitReached", err)
+		}
+		if got := env.countEvents(t, "grp-limit"); got != 1 {
+			t.Fatalf("event count after rejected batch = %d, want 1", got)
+		}
+		if got := env.queryLastActivity(t, "grp-limit"); got != start.Unix() {
+			t.Fatalf("last_activity_at after rejected batch = %d, want %d", got, start.Unix())
+		}
+
+		// Append up to exact limit (1 + 2 unique = 3), including an in-batch duplicate and an already stored event.
+		clk.Advance(5 * time.Second)
+		fullActivity := clk.Now().Unix()
+		appRes, err := st.AppendEvents(ctx, "grp-limit", token, []NewEvent{
+			mkEv("e1"), mkEv("e2"), mkEv("e3"), mkEv("e3"),
+		})
+		if err != nil {
+			t.Fatalf("AppendEvents(up to exact limit) error = %v", err)
+		}
+		if appRes.LastSeq != 3 {
+			t.Fatalf("AppendEvents(exact limit) LastSeq = %d, want 3", appRes.LastSeq)
+		}
+
+		// Group is now full: ListEvents remains readable (including pagination) with LimitReached == true.
+		clk.Advance(5 * time.Second)
+		page1, err := st.ListEvents(ctx, "grp-limit", token, 0, 2)
+		if err != nil {
+			t.Fatalf("ListEvents(full page 1) error = %v", err)
+		}
+		if !page1.LimitReached || !page1.HasMore || page1.LastSeq != 3 || len(page1.Events) != 2 {
+			t.Fatalf("ListEvents(full page 1) = %+v, want LimitReached=true HasMore=true LastSeq=3 len=2", page1)
+		}
+		page2, err := st.ListEvents(ctx, "grp-limit", token, 2, 2)
+		if err != nil {
+			t.Fatalf("ListEvents(full page 2) error = %v", err)
+		}
+		if !page2.LimitReached || page2.HasMore || page2.LastSeq != 3 || len(page2.Events) != 1 {
+			t.Fatalf("ListEvents(full page 2) = %+v, want LimitReached=true HasMore=false LastSeq=3 len=1", page2)
+		}
+		if got := env.queryLastActivity(t, "grp-limit"); got != fullActivity {
+			t.Fatalf("last_activity_at after reads on full group = %d, want %d", got, fullActivity)
+		}
+
+		// Single new event on full group is rejected without bumping last_activity_at.
+		clk.Advance(5 * time.Second)
+		if _, err := st.AppendEvents(ctx, "grp-limit", token, []NewEvent{mkEv("e4")}); !errors.Is(err, ErrGroupEventLimitReached) {
+			t.Fatalf("AppendEvents(single over limit) err = %v, want ErrGroupEventLimitReached", err)
+		}
+		// Mixed batch (existing + new) on full group is also rejected atomically.
+		if _, err := st.AppendEvents(ctx, "grp-limit", token, []NewEvent{mkEv("e1"), mkEv("e4")}); !errors.Is(err, ErrGroupEventLimitReached) {
+			t.Fatalf("AppendEvents(mixed over limit) err = %v, want ErrGroupEventLimitReached", err)
+		}
+		if got := env.countEvents(t, "grp-limit"); got != 3 {
+			t.Fatalf("event count on full group = %d, want 3", got)
+		}
+		if got := env.queryLastActivity(t, "grp-limit"); got != fullActivity {
+			t.Fatalf("last_activity_at after rejected writes = %d, want %d", got, fullActivity)
+		}
+
+		// Pure idempotent AppendEvents retry on full group succeeds without bumping last_activity_at.
+		dupAppend, err := st.AppendEvents(ctx, "grp-limit", token, []NewEvent{mkEv("e1"), mkEv("e2"), mkEv("e3")})
+		if err != nil {
+			t.Fatalf("AppendEvents(idempotent retry on full group) error = %v", err)
+		}
+		if dupAppend.LastSeq != 3 || len(dupAppend.Accepted) != 3 {
+			t.Fatalf("AppendEvents(idempotent retry) = %+v, want LastSeq=3 len=3", dupAppend)
+		}
+		if got := env.queryLastActivity(t, "grp-limit"); got != fullActivity {
+			t.Fatalf("last_activity_at after duplicate retry on full group = %d, want %d", got, fullActivity)
+		}
+
+		// Pure idempotent CreateGroup retry on full group succeeds; adding a new event fails with limit error;
+		// wrong token still returns ErrGroupConflict.
+		dupCreateRetry, err := st.CreateGroup(ctx, "grp-limit", token, []NewEvent{mkEv("e1"), mkEv("e2")})
+		if err != nil {
+			t.Fatalf("CreateGroup(idempotent retry on full group) error = %v", err)
+		}
+		if dupCreateRetry.Created || dupCreateRetry.LastSeq != 3 {
+			t.Fatalf("CreateGroup(idempotent retry) = %+v, want Created=false LastSeq=3", dupCreateRetry)
+		}
+		if _, err := st.CreateGroup(ctx, "grp-limit", token, []NewEvent{mkEv("e1"), mkEv("e4")}); !errors.Is(err, ErrGroupEventLimitReached) {
+			t.Fatalf("CreateGroup(retry adding over limit) err = %v, want ErrGroupEventLimitReached", err)
+		}
+		if _, err := st.CreateGroup(ctx, "grp-limit", wrongToken, []NewEvent{mkEv("e1")}); !errors.Is(err, ErrGroupConflict) {
+			t.Fatalf("CreateGroup(wrong token on full group) err = %v, want ErrGroupConflict", err)
+		}
+
+		// Anti-enumeration: wrong token on full group still returns ErrGroupNotFound.
+		if _, err := st.AppendEvents(ctx, "grp-limit", wrongToken, []NewEvent{mkEv("e4")}); !errors.Is(err, ErrGroupNotFound) {
+			t.Fatalf("AppendEvents(wrong token on full group) err = %v, want ErrGroupNotFound", err)
+		}
+
+		// TTL expiration still takes precedence and cleans up full groups normally.
+		clk.Advance(56 * time.Second) // > 60s since fullActivity
+		if _, err := st.ListEvents(ctx, "grp-limit", token, 0, 10); !errors.Is(err, ErrGroupNotFound) {
+			t.Fatalf("ListEvents(expired full group) err = %v, want ErrGroupNotFound", err)
+		}
+		if _, err := st.AppendEvents(ctx, "grp-limit", token, []NewEvent{mkEv("e4")}); !errors.Is(err, ErrGroupNotFound) {
+			t.Fatalf("AppendEvents(expired full group) err = %v, want ErrGroupNotFound", err)
+		}
+		deleted, err := st.DeleteExpiredGroups(ctx)
+		if err != nil || deleted < 1 {
+			t.Fatalf("DeleteExpiredGroups() = (%d, %v), want >= 1 deleted", deleted, err)
+		}
+	})
+
+	t.Run("MaxEventsDisabledWhenZero", func(t *testing.T) {
+		ctx := context.Background()
+		clk := newFakeClock(time.Unix(1_700_000_000, 0))
+		env := open(t, storeFactoryOptions{
+			TTL:       time.Hour,
+			MaxEvents: 0,
+			Clock:     clk,
+		})
+		st := env.store
+		token := testTokenHash("unlimited-token")
+
+		if _, err := st.CreateGroup(ctx, "grp-unlimited", token, []NewEvent{
+			{EventID: "u0", ProtocolVersion: 1, IV: []byte("iv0"), Payload: []byte("p0")},
+		}); err != nil {
+			t.Fatalf("CreateGroup() error = %v", err)
+		}
+
+		batch := make([]NewEvent, 0, 25)
+		for i := 1; i <= 25; i++ {
+			batch = append(batch, NewEvent{
+				EventID:         fmt.Sprintf("u%d", i),
+				ProtocolVersion: 1,
+				IV:              []byte("iv"),
+				Payload:         []byte("payload"),
+			})
+		}
+		if _, err := st.AppendEvents(ctx, "grp-unlimited", token, batch); err != nil {
+			t.Fatalf("AppendEvents(unlimited) error = %v", err)
+		}
+
+		res, err := st.ListEvents(ctx, "grp-unlimited", token, 0, 50)
+		if err != nil {
+			t.Fatalf("ListEvents(unlimited) error = %v", err)
+		}
+		if res.LimitReached || res.LastSeq != 26 || len(res.Events) != 26 {
+			t.Fatalf("ListEvents(unlimited) = %+v, want LimitReached=false LastSeq=26 len=26", res)
+		}
+	})
+
+	t.Run("ConcurrentWritesAtEventLimit", func(t *testing.T) {
+		ctx := context.Background()
+		clk := newFakeClock(time.Unix(1_700_000_000, 0))
+		env := open(t, storeFactoryOptions{
+			TTL:       time.Hour,
+			MaxEvents: 5,
+			Clock:     clk,
+		})
+		st := env.store
+		token := testTokenHash("concurrent-limit-token")
+
+		if _, err := st.CreateGroup(ctx, "grp-race-limit", token, []NewEvent{
+			{EventID: "init", ProtocolVersion: 1, IV: []byte("iv0"), Payload: []byte("p0")},
+		}); err != nil {
+			t.Fatalf("CreateGroup() error = %v", err)
+		}
+
+		const workers = 8
+		startCh := make(chan struct{})
+		var (
+			wg        sync.WaitGroup
+			succeeded atomic.Int32
+			limited   atomic.Int32
+		)
+		errCh := make(chan error, workers)
+
+		for i := range workers {
+			wg.Add(1)
+			go func(id int) {
+				defer wg.Done()
+				<-startCh
+				_, err := st.AppendEvents(ctx, "grp-race-limit", token, []NewEvent{
+					{
+						EventID:         fmt.Sprintf("w-%d", id),
+						ProtocolVersion: 1,
+						IV:              []byte("iv"),
+						Payload:         []byte("payload"),
+					},
+				})
+				if errors.Is(err, ErrGroupEventLimitReached) {
+					limited.Add(1)
+					return
+				}
+				if err != nil {
+					errCh <- err
+					return
+				}
+				succeeded.Add(1)
+			}(i)
+		}
+
+		close(startCh)
+		wg.Wait()
+		close(errCh)
+
+		for err := range errCh {
+			t.Fatalf("concurrent AppendEvents at limit failed: %v", err)
+		}
+		if succeeded.Load() != 4 || limited.Load() != 4 {
+			t.Fatalf("succeeded=%d limited=%d, want succeeded=4 limited=4", succeeded.Load(), limited.Load())
+		}
+
+		res, err := st.ListEvents(ctx, "grp-race-limit", token, 0, 20)
+		if err != nil {
+			t.Fatalf("ListEvents() error = %v", err)
+		}
+		if !res.LimitReached || res.LastSeq != 5 || len(res.Events) != 5 {
+			t.Fatalf("final ListEvents = %+v, want LimitReached=true LastSeq=5 len=5", res)
 		}
 	})
 }

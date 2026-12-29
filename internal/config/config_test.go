@@ -40,6 +40,7 @@ func TestLoadDefaults(t *testing.T) {
 				"FSPLIT_POSTGRES_PASSWORD":      "",
 				"FSPLIT_POSTGRES_PASSWORD_FILE": " \t ",
 				"FSPLIT_GROUP_TTL_DAYS":         "",
+				"FSPLIT_GROUP_MAX_EVENTS":       " \t ",
 				"FSPLIT_ANNOUNCEMENT":           "  \n ",
 				"FSPLIT_PRIVACY_URL":            " \t ",
 				"FSPLIT_IMPRINT_URL":            "\n ",
@@ -72,6 +73,9 @@ func TestLoadDefaults(t *testing.T) {
 			if cfg.GroupTTLDays != config.DefaultGroupTTLDays {
 				t.Errorf("GroupTTLDays = %d, want %d", cfg.GroupTTLDays, config.DefaultGroupTTLDays)
 			}
+			if cfg.GroupMaxEvents != config.DefaultGroupMaxEvents {
+				t.Errorf("GroupMaxEvents = %d, want %d", cfg.GroupMaxEvents, config.DefaultGroupMaxEvents)
+			}
 			wantTTL := time.Duration(config.DefaultGroupTTLDays) * 24 * time.Hour
 			if cfg.GroupTTL != wantTTL {
 				t.Errorf("GroupTTL = %v, want %v", cfg.GroupTTL, wantTTL)
@@ -96,13 +100,14 @@ func TestLoadCustomValues(t *testing.T) {
 	t.Parallel()
 
 	cfg, err := config.Load(mapLookup(map[string]string{
-		"FSPLIT_LISTEN_ADDR":    " 127.0.0.1:9090 ",
-		"FSPLIT_SQLITE_PATH":    " /var/lib/fsplit/app.db ",
-		"FSPLIT_GROUP_TTL_DAYS": " 30 ",
-		"FSPLIT_ANNOUNCEMENT":   "  Maintenance at **03:00 UTC**.  \n",
-		"FSPLIT_PRIVACY_URL":    "  https://legal.example.com/privacy  ",
-		"FSPLIT_IMPRINT_URL":    "  https://legal.example.com/imprint  ",
-		"FSPLIT_LOG_LEVEL":      " DEBUG ",
+		"FSPLIT_LISTEN_ADDR":      " 127.0.0.1:9090 ",
+		"FSPLIT_SQLITE_PATH":      " /var/lib/fsplit/app.db ",
+		"FSPLIT_GROUP_TTL_DAYS":   " 30 ",
+		"FSPLIT_GROUP_MAX_EVENTS": " 2500 ",
+		"FSPLIT_ANNOUNCEMENT":     "  Maintenance at **03:00 UTC**.  \n",
+		"FSPLIT_PRIVACY_URL":      "  https://legal.example.com/privacy  ",
+		"FSPLIT_IMPRINT_URL":      "  https://legal.example.com/imprint  ",
+		"FSPLIT_LOG_LEVEL":        " DEBUG ",
 	}))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
@@ -122,6 +127,9 @@ func TestLoadCustomValues(t *testing.T) {
 	}
 	if cfg.GroupTTL != 30*24*time.Hour {
 		t.Errorf("GroupTTL = %v, want %v", cfg.GroupTTL, 30*24*time.Hour)
+	}
+	if cfg.GroupMaxEvents != 2500 {
+		t.Errorf("GroupMaxEvents = %d, want 2500", cfg.GroupMaxEvents)
 	}
 	if cfg.Announcement != "Maintenance at **03:00 UTC**." {
 		t.Errorf("Announcement = %q, want trimmed text", cfg.Announcement)
@@ -527,6 +535,20 @@ func TestLoadTTLDisabledWhenZero(t *testing.T) {
 	}
 }
 
+func TestLoadGroupMaxEventsDisabledWhenZero(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := config.Load(mapLookup(map[string]string{
+		"FSPLIT_GROUP_MAX_EVENTS": "0",
+	}))
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.GroupMaxEvents != 0 {
+		t.Fatalf("GroupMaxEvents = %d, want 0", cfg.GroupMaxEvents)
+	}
+}
+
 func TestLoadLogLevels(t *testing.T) {
 	t.Parallel()
 
@@ -721,6 +743,21 @@ func TestLoadValidationErrors(t *testing.T) {
 			wantErrPart: "FSPLIT_GROUP_TTL_DAYS",
 		},
 		{
+			name:        "negative group max events",
+			env:         map[string]string{"FSPLIT_GROUP_MAX_EVENTS": "-1"},
+			wantErrPart: "FSPLIT_GROUP_MAX_EVENTS",
+		},
+		{
+			name:        "non-integer group max events",
+			env:         map[string]string{"FSPLIT_GROUP_MAX_EVENTS": "5000e"},
+			wantErrPart: "FSPLIT_GROUP_MAX_EVENTS",
+		},
+		{
+			name:        "float group max events",
+			env:         map[string]string{"FSPLIT_GROUP_MAX_EVENTS": "10.5"},
+			wantErrPart: "FSPLIT_GROUP_MAX_EVENTS",
+		},
+		{
 			name:        "unknown log level",
 			env:         map[string]string{"FSPLIT_LOG_LEVEL": "trace"},
 			wantErrPart: "FSPLIT_LOG_LEVEL",
@@ -749,6 +786,7 @@ func TestLoadFromEnv(t *testing.T) {
 	t.Setenv("FSPLIT_POSTGRES_PASSWORD", "")
 	t.Setenv("FSPLIT_POSTGRES_PASSWORD_FILE", "")
 	t.Setenv("FSPLIT_GROUP_TTL_DAYS", "14")
+	t.Setenv("FSPLIT_GROUP_MAX_EVENTS", "1234")
 	t.Setenv("FSPLIT_ANNOUNCEMENT", "Hello")
 	t.Setenv("FSPLIT_PRIVACY_URL", "https://legal.example.com/privacy")
 	t.Setenv("FSPLIT_IMPRINT_URL", "https://legal.example.com/imprint")
@@ -762,6 +800,7 @@ func TestLoadFromEnv(t *testing.T) {
 		cfg.DBBackend != config.DBBackendSQLite ||
 		cfg.SQLitePath != ":memory:" ||
 		cfg.GroupTTLDays != 14 ||
+		cfg.GroupMaxEvents != 1234 ||
 		cfg.Announcement != "Hello" ||
 		cfg.PrivacyURL != "https://legal.example.com/privacy" ||
 		cfg.ImprintURL != "https://legal.example.com/imprint" ||

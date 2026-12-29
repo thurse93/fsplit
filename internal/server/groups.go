@@ -79,9 +79,10 @@ type eventResponse struct {
 }
 
 type listEventsResponse struct {
-	Events  []eventResponse `json:"events"`
-	LastSeq int64           `json:"lastSeq"`
-	HasMore bool            `json:"hasMore"`
+	Events       []eventResponse `json:"events"`
+	LastSeq      int64           `json:"lastSeq"`
+	HasMore      bool            `json:"hasMore"`
+	LimitReached bool            `json:"limitReached"`
 }
 
 type rejectReasonError struct {
@@ -161,6 +162,11 @@ func handleCreateGroup(st store.Store, logger *slog.Logger, tagger *groupTagger)
 			if errors.Is(err, store.ErrGroupConflict) {
 				setRequestRejectReason(r, "group_conflict")
 				writeErrorWithLogger(logger, w, http.StatusConflict, "group_conflict", "Group already exists with conflicting credentials or initial event.")
+				return
+			}
+			if errors.Is(err, store.ErrGroupEventLimitReached) {
+				setRequestRejectReason(r, "group_event_limit_reached")
+				writeErrorWithLogger(logger, w, http.StatusConflict, "group_event_limit_reached", "Group has reached the maximum number of events.")
 				return
 			}
 			logger.Error("failed to create group", "error", err)
@@ -244,13 +250,15 @@ func handleListEvents(st store.Store, logger *slog.Logger, tagger *groupTagger) 
 				"returned", len(res.Events),
 				"lastSeq", res.LastSeq,
 				"hasMore", res.HasMore,
+				"limitReached", res.LimitReached,
 			)
 		}
 
 		writeJSONWithLogger(logger, w, http.StatusOK, listEventsResponse{
-			Events:  toEventResponses(res.Events),
-			LastSeq: res.LastSeq,
-			HasMore: res.HasMore,
+			Events:       toEventResponses(res.Events),
+			LastSeq:      res.LastSeq,
+			HasMore:      res.HasMore,
+			LimitReached: res.LimitReached,
 		})
 	}
 }
@@ -305,6 +313,11 @@ func handleAppendEvents(st store.Store, logger *slog.Logger, tagger *groupTagger
 			if errors.Is(err, store.ErrGroupNotFound) {
 				setRequestRejectReason(r, "group_not_found")
 				writeErrorWithLogger(logger, w, http.StatusNotFound, "group_not_found", "Group does not exist or has expired.")
+				return
+			}
+			if errors.Is(err, store.ErrGroupEventLimitReached) {
+				setRequestRejectReason(r, "group_event_limit_reached")
+				writeErrorWithLogger(logger, w, http.StatusConflict, "group_event_limit_reached", "Group has reached the maximum number of events.")
 				return
 			}
 			logger.Error("failed to append events", "error", err)

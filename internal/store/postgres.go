@@ -46,15 +46,18 @@ type PostgresOptions struct {
 	Password string
 	// TTL is the inactivity duration after which groups expire. Zero disables expiration.
 	TTL time.Duration
+	// MaxEvents is the maximum number of stored events per group. Zero disables the limit.
+	MaxEvents int
 	// Now optionally overrides the clock used for timestamps and TTL checks.
 	Now func() time.Time
 }
 
 // PostgresStore implements Store backed by PostgreSQL via pgxpool.
 type PostgresStore struct {
-	pool *pgxpool.Pool
-	ttl  time.Duration
-	now  func() time.Time
+	pool      *pgxpool.Pool
+	ttl       time.Duration
+	maxEvents int64
+	now       func() time.Time
 }
 
 // OpenPostgres opens a PostgreSQL connection pool, verifies connectivity, and initializes the schema.
@@ -67,6 +70,9 @@ func OpenPostgres(ctx context.Context, opts PostgresOptions) (*PostgresStore, er
 	}
 	if opts.TTL > 0 && opts.TTL < time.Second {
 		return nil, errors.New("ttl must be 0 or at least 1 second")
+	}
+	if opts.MaxEvents < 0 {
+		return nil, errors.New("maxEvents must be >= 0")
 	}
 
 	nowFn := opts.Now
@@ -101,9 +107,10 @@ func OpenPostgres(ctx context.Context, opts PostgresOptions) (*PostgresStore, er
 	}
 
 	return &PostgresStore{
-		pool: pool,
-		ttl:  opts.TTL,
-		now:  nowFn,
+		pool:      pool,
+		ttl:       opts.TTL,
+		maxEvents: int64(opts.MaxEvents),
+		now:       nowFn,
 	}, nil
 }
 
@@ -117,6 +124,10 @@ func (s *PostgresStore) isExpired(lastActivityAt, nowUnix int64) bool {
 		return false
 	}
 	return nowUnix-lastActivityAt > ttlSec
+}
+
+func (s *PostgresStore) isLimitReached(lastSeq int64) bool {
+	return s.maxEvents > 0 && lastSeq >= s.maxEvents
 }
 
 // CreateGroup atomically creates a group with its initial events or idempotently retries an interrupted creation.
@@ -151,7 +162,7 @@ func (s *PostgresStore) CreateGroup(ctx context.Context, groupID string, accessT
 		}
 
 		if tag.RowsAffected() == 1 {
-			accepted, newLastSeq, _, err := insertEventsIdempotentPG(ctx, tx, groupID, 0, events)
+			accepted, newLastSeq, _, err := insertEventsIdempotentPG(ctx, tx, groupID, 0, s.maxEvents, events)
 			if err != nil {
 				return CreateGroupResult{}, err
 			}
@@ -222,7 +233,7 @@ func (s *PostgresStore) CreateGroup(ctx context.Context, groupID string, accessT
 			return CreateGroupResult{}, ErrGroupConflict
 		}
 
-		accepted, newLastSeq, insertedAny, err := insertEventsIdempotentPG(ctx, tx, groupID, lastSeq, events)
+		accepted, newLastSeq, insertedAny, err := insertEventsIdempotentPG(ctx, tx, groupID, lastSeq, s.maxEvents, events)
 		if err != nil {
 			return CreateGroupResult{}, err
 		}
@@ -352,9 +363,10 @@ func (s *PostgresStore) ListEvents(ctx context.Context, groupID string, accessTo
 	}
 
 	return ListEventsResult{
-		Events:  events,
-		LastSeq: lastSeq,
-		HasMore: hasMore,
+		Events:       events,
+		LastSeq:      lastSeq,
+		HasMore:      hasMore,
+		LimitReached: s.isLimitReached(lastSeq),
 	}, nil
 }
 
@@ -395,7 +407,7 @@ func (s *PostgresStore) AppendEvents(ctx context.Context, groupID string, access
 		return AppendEventsResult{}, ErrGroupNotFound
 	}
 
-	accepted, newLastSeq, insertedAny, err := insertEventsIdempotentPG(ctx, tx, groupID, lastSeq, events)
+	accepted, newLastSeq, insertedAny, err := insertEventsIdempotentPG(ctx, tx, groupID, lastSeq, s.maxEvents, events)
 	if err != nil {
 		return AppendEventsResult{}, err
 	}
@@ -449,10 +461,11 @@ func (s *PostgresStore) Close() error {
 	return nil
 }
 
-func insertEventsIdempotentPG(ctx context.Context, tx pgx.Tx, groupID string, lastSeq int64, events []NewEvent) ([]AcceptedEvent, int64, bool, error) {
+func insertEventsIdempotentPG(ctx context.Context, tx pgx.Tx, groupID string, lastSeq int64, maxEvents int64, events []NewEvent) ([]AcceptedEvent, int64, bool, error) {
+	startLastSeq := lastSeq
 	seqByEventID := make(map[string]int64, len(events))
 
-	if lastSeq > 0 {
+	if startLastSeq > 0 {
 		uniqueIDs := make([]string, 0, len(events))
 		seenInput := make(map[string]struct{}, len(events))
 		for _, ev := range events {
@@ -519,6 +532,10 @@ func insertEventsIdempotentPG(ctx context.Context, tx pgx.Tx, groupID string, la
 			EventID: ev.EventID,
 			Seq:     lastSeq,
 		})
+	}
+
+	if maxEvents > 0 && len(seqs) > 0 && int64(len(seqs)) > maxEvents-startLastSeq {
+		return nil, 0, false, ErrGroupEventLimitReached
 	}
 
 	if len(seqs) > 0 {
