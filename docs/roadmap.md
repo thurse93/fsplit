@@ -1,6 +1,6 @@
 * **Aktuelle Phase:** Abschluss v1
-* **Aktive Notebook-Quellen:** `meta.md`, `specs.md`, `web_core.md` *(für WP-07)*
-* **Exakter nächster Schritt:**  WP-08 (F-09): Safe-Integer-Guards in Salden und Reducer
+* **Aktive Notebook-Quellen:** `meta.md`, `specs.md`, `backend.md`, `web_core.md`
+* **Exakter nächster Schritt:** WP-07 – Maximale Teilnehmerzahl auf 32 reduzieren und Storage-/API-/Client-Limits entsprechend nachziehen
 
 ---
 
@@ -10,6 +10,8 @@
 
 | Paket | Priorität | Findings | Spec vor Code? | Abhängig von | Kurzbeschreibung |
 | :--- | :--- | :--- | :--- | :--- | :--- |
+| WP-07 | P1 | — | Ja – `docs/protocol.md` (§5, §6.3, §8.1), `docs/ui.md` (§3.2, §4.6) | — | Teilnehmerlimit auf 32 senken; Event-, Push-, Request- und Pull-Limits anpassen |
+| WP-07A | P1 | — | Ja – `docs/protocol.md` (§7.1, §7.2) | WP-07 | Binäre Event-Speicherung (`BLOB`/`BYTEA`) und PostgreSQL-Schema-Härtung |
 | WP-08 | P1 | F-09 | Ja – `docs/protocol.md` §4.2/§4.3 | WP-02 | Safe-Integer-Guards in Salden und Reducer |
 | WP-09 | P1 | F-10 | Nein | — | PostgreSQL-Contract-Suite über Make-Target reproduzierbar ausführen |
 | WP-10 | P1 | F-11 | Nein | WP-07 | Verbleibende Testlücken: 409, Netzabbruch, WebKit, SW-Update |
@@ -17,6 +19,37 @@
 | WP-12 | P2 | F-15 | Nein | — | Physische Gradient-Richtung in `ShareGroupSheet` durch logische ersetzen |
 
 ### Arbeitspakete
+
+#### WP-07: Teilnehmerlimit auf 32 senken und API-/Client-Limits nachziehen
+*(Priorität: P1 | Findings: —)*
+
+- **Spec vor Code?:** Ja – zuerst `docs/protocol.md` (§5, §6.3, §8.1) und `docs/ui.md` (§3.2, §4.6) auf die neuen Grenzwerte umstellen (plus Gegencheck `docs/architecture.md`).
+- **Betroffene Dateien:**
+  - Doku: `docs/protocol.md` (§5, §6.3, §8.1), `docs/ui.md` (§3.2, §4.6)
+  - Produktion (Backend): `internal/server/groups.go` (`maxRequestBodyBytes`, `maxEventsPerPush`, `maxEventPayloadBytes`, `defaultListEventsLimit`, `maxListEventsLimit` inkl. Fehlertexte)
+  - Produktion (Frontend): `web/src/domain/types.ts` (`MAX_ACTIVE_PARTICIPANTS`), `web/src/sync/apiClient.ts` (Push-Batch-Limits, Headroom-Kommentar, Pull-Default; Gegencheck `web/src/sync/engine.ts` und UI-Komponenten auf hartkodierte `50`)
+  - Tests: `internal/server/*_test.go`, `web/src/domain/domain.test.ts`, `web/src/sync/sync.test.ts` (plus ggf. betroffene UI-Tests)
+- **Benötigte Notebook-Quellen:**
+  - Snapshot-Profile: `meta`, `specs`, `backend`, `web_core`
+  - `web_ui_focus`: nicht benötigt
+  - Manuell im Chat: relevante Server-API-Tests (`internal/server/*_test.go`), `web/src/domain/domain.test.ts`, `web/src/sync/sync.test.ts`
+- **Start-Briefing für den Umsetzungs-Chat:** Arbeitspaket WP-07: Zur Entlastung von Datenbank, RAM und Missbrauchspotential reduzieren wir die maximale Teilnehmerzahl ohne Rückwärtskompatibilitäts-Altlasten von `50` auf `32` und ziehen alle gekoppelten API- und Client-Limits konsistent auf die mittlere Variante nach: `MAX_ACTIVE_PARTICIPANTS = 32`, `maxEventPayloadBytes = 8 KiB` (`8 << 10`), `maxEventsPerPush` / `MAX_EVENTS_PER_PUSH = 40`, `maxRequestBodyBytes = 128 KiB` (`128 << 10`), `MAX_PUSH_BODY_BYTES = 96 KiB` (`32 KiB` Headroom), `defaultListEventsLimit` / `maxListEventsLimit` / Client-Pull-Limit `= 200`. Passe zuerst `docs/protocol.md` und `docs/ui.md` an, danach `internal/server/groups.go`, `web/src/domain/types.ts`, `web/src/sync/apiClient.ts` (inkl. Prüfung auf etwaige hartkodierte `50`-Referenzen in UI/Sync) und aktualisiere alle Grenztests im Go- und Web-Test-Suite. Nicht Teil des Pakets: DB-Schema-Änderungen (z. B. `BLOB`/`BYTEA` für `payload`), Änderungen am Schuldenausgleichs-Algorithmus oder neue i18n-Keys.
+- **Verifikation (Definition of Done):** `make format`, `make lint`, `make test-go`, `make test-web`, `make test-e2e`, `make build`. Angepasste/neue Grenztests decken `32`/`33` Teilnehmer, `8 KiB` Event-Payload, `40` Events pro Push, `128 KiB` Server-Body / `96 KiB` Client-Budget sowie `200` Pull-Limit ab.
+
+#### WP-07A: Binäre Event-Speicherung (`BLOB`/`BYTEA`) & PostgreSQL-Schema-Härtung
+*(Priorität: P1 | Findings: —)*
+
+- **Spec vor Code?:** Ja – zuerst `docs/protocol.md` (§7.1 SQLite-Schema und §7.2 PostgreSQL-Schema) auf binäre `iv`/`payload`-Spalten (`BLOB`/`BYTEA`) sowie die PostgreSQL-Schema-Details (`STORAGE EXTERNAL`, `COLLATE "C"`, `INCLUDE (seq)`, `SMALLINT`, Spalten-Alignment) aktualisieren.
+- **Betroffene Dateien:**
+  - Doku: `docs/protocol.md` (§7.1, §7.2)
+  - Produktion (Backend): `internal/store/store.go` (`NewEvent`/`Event`: `IV` & `Payload` als `[]byte`), `internal/store/sqlite.go` (`BLOB`-Spalten), `internal/store/postgres.go` (`BYTEA`, `STORAGE EXTERNAL`, `COLLATE "C"`, `UNIQUE (group_id, event_id) INCLUDE (seq)`, `SMALLINT`, Alignment-Reihenfolge, `UNNEST`-Casts und `ListEvents`-Scan), `internal/server/groups.go` (dekodierte `[]byte` aus `validateIncomingEvents` direkt an `Store` durchreichen; bei `handleListEvents` per `base64.RawURLEncoding` kodieren)
+  - Tests: `internal/store/contract_test.go`, `internal/store/sqlite_test.go`, `internal/store/postgres_test.go`, `internal/server/groups_test.go` (plus Gegencheck `internal/server/server_test.go` auf direkte `store.NewEvent`-Konstruktion)
+- **Benötigte Notebook-Quellen:**
+  - Snapshot-Profile: `meta`, `specs`, `backend`
+  - `web_core` / `web_ui_focus`: nicht benötigt (reines Backend-/Spec-Paket)
+  - Manuell im Chat: `internal/store/contract_test.go`, `internal/store/sqlite_test.go`, `internal/store/postgres_test.go`, `internal/server/groups_test.go`
+- **Start-Briefing für den Umsetzungs-Chat:** Arbeitspaket WP-07A (vor dem ersten Deployment, ohne Migrations-Altlasten): Wir optimieren das Datenbank-Schema für SQLite und PostgreSQL ohne jede Änderung am HTTP-Wire-Format oder Client. Aktualisiere zuerst `docs/protocol.md` (§7.1, §7.2) und setze dann um: (1) In `internal/store/store.go` werden `NewEvent.IV`, `NewEvent.Payload`, `Event.IV` und `Event.Payload` von `string` auf `[]byte` umgestellt; `internal/server/groups.go` reicht die in `validateIncomingEvents` bereits Base64URL-dekodierten Bytes direkt an den Store durch und kodiert sie in `handleListEvents` wieder mit `base64.RawURLEncoding`. (2) In `internal/store/sqlite.go` werden `events.iv` und `events.payload` als `BLOB` gespeichert. (3) In `internal/store/postgres.go` werden `events.iv` und `events.payload` als `BYTEA` gespeichert, `ALTER TABLE events ALTER COLUMN payload SET STORAGE EXTERNAL` ergänzt (keine vergebliche TOAST-Kompression auf AES-GCM-Ciphertext), `group_id` und `event_id` mit `COLLATE "C"` versehen, der Unique-Index als `UNIQUE (group_id, event_id) INCLUDE (seq)` (Covering Index) definiert, `protocol_version` auf `SMALLINT` gesetzt, fixe 8-Byte-`BIGINT`-Spalten für sauberes Alignment nach vorne gestellt sowie `insertEventsIdempotentPG` (`UNNEST` mit `$4::smallint[]`, `$5::bytea[]`, `$6::bytea[]`) und `ListEvents` angepasst. Ergänze gezielte Schema-Checks in `sqlite_test.go` (`typeof(iv)='blob'`, `typeof(payload)='blob'`) und `postgres_test.go` (`pg_attribute.attstorage = 'e'` für `payload`, `COLLATE "C"`, Covering Index). Nicht Teil des Pakets: Schema-Migrationen für Bestandsdaten, Änderungen an `group_id`-Typ im `Store`-Interface, HOT-Update-/Partitionierungs-Tuning oder gebatchtes `DeleteExpiredGroups`.
+- **Verifikation (Definition of Done):** `make format`, `make lint`, `make test-go` (inkl. PostgreSQL-Contract-Tests via `FSPLIT_TEST_POSTGRES_DSN` gegen `./scripts/dev-postgres.sh`), `make test-e2e`, `make build`. Neue Schema-Assertions in `sqlite_test.go` und `postgres_test.go` sind grün.
 
 #### WP-08: Safe-Integer-Guards in Salden und Reducer
 *(Priorität: P1 | Findings: F-09)*
