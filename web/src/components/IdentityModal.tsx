@@ -48,6 +48,7 @@ export function IdentityModal({
 
   const dialogRef = useRef<HTMLDivElement>(null);
   const newNameInputRef = useRef<HTMLInputElement>(null);
+  const mountedRef = useRef(true);
 
   const [newName, setNewName] = useState('');
   const [nameError, setNameError] = useState<AddParticipantValidationError | null>(null);
@@ -55,6 +56,13 @@ export function IdentityModal({
   const [submitting, setSubmitting] = useState(false);
 
   const atLimit = participants.length >= MAX_ACTIVE_PARTICIPANTS;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Reset form state only when the modal transitions from closed to open.
   useEffect(() => {
@@ -134,8 +142,13 @@ export function IdentityModal({
     try {
       await onSelectParticipant(participantId);
     } catch {
-      setActionError(t('identity.saveError'));
-      setSubmitting(false);
+      if (mountedRef.current) {
+        setActionError(t('identity.saveError'));
+      }
+    } finally {
+      if (mountedRef.current) {
+        setSubmitting(false);
+      }
     }
   };
 
@@ -165,8 +178,13 @@ export function IdentityModal({
     try {
       await onCreateAndSelectSelf(newName.trim());
     } catch {
-      setActionError(t('identity.saveError'));
-      setSubmitting(false);
+      if (mountedRef.current) {
+        setActionError(t('identity.saveError'));
+      }
+    } finally {
+      if (mountedRef.current) {
+        setSubmitting(false);
+      }
     }
   };
 
@@ -306,9 +324,8 @@ export function IdentityModal({
         <div class="shrink-0 border-t border-zinc-200/80 px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] dark:border-zinc-800">
           <button
             type="button"
-            disabled={submitting}
             onClick={onBackToOverview}
-            class="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-sm font-medium text-zinc-900 transition-colors hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+            class="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-sm font-medium text-zinc-900 transition-colors hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
           >
             <ArrowBackIcon class="size-4" />
             <span>{t('common.backToOverview')}</span>

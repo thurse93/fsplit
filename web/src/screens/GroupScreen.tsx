@@ -208,10 +208,28 @@ export function GroupScreen({
 
   const handleSelectSelfParticipant = useCallback(
     async (participantId: string): Promise<void> => {
+      // Re-read the latest persisted group state before writing selfParticipantId so a
+      // concurrently deleted participant cannot be selected.
+      const fresh = await engine.loadGroupState(groupId);
+      if (!mountedRef.current || !fresh) {
+        return;
+      }
+
+      const isActiveParticipant = fresh.state.activeParticipants.some(
+        (participant) => participant.participantId === participantId,
+      );
+      if (!isActiveParticipant) {
+        setLoaded(fresh);
+        if (fresh.skippedCorruptCount > 0 && !localCorruptDismissedRef.current) {
+          setCorruptWarningCount((prev) => Math.max(prev, fresh.skippedCorruptCount));
+        }
+        return;
+      }
+
       await storage.updateGroup(groupId, { selfParticipantId: participantId });
       await reloadFromStorage();
     },
-    [groupId, reloadFromStorage, storage],
+    [engine, groupId, reloadFromStorage, storage],
   );
 
   const handleCreateAndSelectSelf = useCallback(

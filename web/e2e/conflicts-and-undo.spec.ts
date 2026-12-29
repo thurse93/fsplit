@@ -237,3 +237,96 @@ test('supports undo after deleting an expense and persists permanent deletes aft
 
   errorsA.expectNoErrors();
 });
+
+test('deleted participant selection leaves modal usable', async ({
+  browser,
+  page: pageA,
+}, testInfo) => {
+  const errorsA = attachErrorCollectors(pageA);
+
+  await pageA.goto('/');
+  const groupUrl = await createGroup(pageA, {
+    name: 'Identity Race Trip',
+    selfName: 'Alex',
+    otherParticipants: ['Sam', 'Charlie'],
+  });
+  await waitForHeaderStatus(pageA, 'Synced');
+
+  const contextB = await createDeviceContext(browser, testInfo);
+  try {
+    const pageB1 = await contextB.newPage();
+    const errorsB1 = attachErrorCollectors(pageB1);
+
+    // Page 1 opens the shared link and keeps the "Who are you?" dialog open with all 3 participants.
+    await pageB1.goto(groupUrl);
+    const identityDialogB1 = pageB1.getByRole('dialog', { name: 'Who are you?' });
+    await expect(identityDialogB1).toBeVisible();
+    await expect(identityDialogB1.getByRole('button', { name: 'Charlie' })).toBeVisible();
+
+    // Page 2 in the same browser context selects Charlie and deletes Charlie, clearing selfParticipantId.
+    const pageB2 = await contextB.newPage();
+    const errorsB2 = attachErrorCollectors(pageB2);
+
+    await pageB2.goto(groupUrl);
+    const identityDialogB2 = pageB2.getByRole('dialog', { name: 'Who are you?' });
+    await expect(identityDialogB2).toBeVisible();
+    await identityDialogB2.getByRole('button', { name: 'Charlie' }).click();
+    await expect(identityDialogB2).toBeHidden();
+
+    await pageB2.getByRole('button', { name: 'Open group settings' }).click();
+    const settingsDialogB2 = pageB2.getByRole('dialog', { name: 'Group settings' });
+    await expect(settingsDialogB2).toBeVisible();
+
+    const deleteSyncResponse = pageB2.waitForResponse(
+      (res) =>
+        res.url().includes('/api/v1/groups/') &&
+        res.url().includes('/events') &&
+        res.request().method() === 'POST',
+    );
+    await settingsDialogB2.getByRole('button', { name: 'Delete Charlie' }).click();
+    expect((await deleteSyncResponse).status()).toBe(200);
+
+    await expect(settingsDialogB2).toBeHidden();
+    await expect(identityDialogB2).toBeVisible();
+    await expect(identityDialogB2.getByRole('button', { name: 'Charlie' })).toHaveCount(0);
+    await waitForHeaderStatus(pageB2, 'Synced');
+
+    // Page 1 now clicks the stale, concurrently deleted Charlie button.
+    await identityDialogB1.getByRole('button', { name: 'Charlie' }).click();
+
+    // The modal must refresh to drop Charlie and keep all controls usable (not stuck in submitting).
+    await expect(identityDialogB1).toBeVisible();
+    await expect(identityDialogB1.getByRole('button', { name: 'Charlie' })).toHaveCount(0);
+    await expect(identityDialogB1.getByRole('button', { name: 'Alex' })).toBeEnabled();
+    await expect(identityDialogB1.getByRole('button', { name: 'Sam' })).toBeEnabled();
+    await expect(identityDialogB1.getByLabel('Add yourself')).toBeEnabled();
+    await expect(identityDialogB1.getByRole('button', { name: 'Add & select' })).toBeEnabled();
+
+    const backButtonB1 = identityDialogB1.getByRole('button', { name: 'Back to overview' });
+    await expect(backButtonB1).toBeEnabled();
+    await backButtonB1.click();
+
+    await expect(pageB1.getByRole('heading', { name: 'Your groups' })).toBeVisible();
+
+    // Re-opening the group must still ask for identity (deleted Charlie was not persisted)
+    // and allow selecting an active participant cleanly.
+    await pageB1.locator('main').getByText('Identity Race Trip', { exact: true }).click();
+    await expect(identityDialogB1).toBeVisible();
+    await expect(identityDialogB1.getByRole('button', { name: 'Charlie' })).toHaveCount(0);
+
+    await identityDialogB1.getByRole('button', { name: 'Sam' }).click();
+    await expect(identityDialogB1).toBeHidden();
+    await expect(pageB1.getByRole('heading', { name: 'Identity Race Trip' })).toBeVisible();
+
+    await pageB1.getByRole('tab', { name: 'Balances' }).click();
+    const balances = pageB1.locator('section[aria-label="Balances by participant"]');
+    await expect(balances.locator('li', { hasText: 'Sam' })).toContainText('You');
+
+    errorsB2.expectNoErrors();
+    errorsB1.expectNoErrors();
+  } finally {
+    await contextB.close();
+  }
+
+  errorsA.expectNoErrors();
+});

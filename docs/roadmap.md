@@ -1,6 +1,6 @@
 * **Aktuelle Phase:** Abschluss v1
-* **Aktive Notebook-Quellen:** `meta.md`, `spec_ui.md`, `web_ui_shared.md`, `web_ui_focus.md`, `e2e.md` *(für WP-06)*
-* **Exakter nächster Schritt:** WP-06 (F-07) – IdentityModal bei parallel gelöschtem Teilnehmer nicht blockieren
+* **Aktive Notebook-Quellen:** `meta.md`, `specs.md`, `web_core.md` *(für WP-07)*
+* **Exakter nächster Schritt:** WP-07 (F-08) – `selfParticipantId` beim Öffnen einer Remote-Gruppe im Multi-Tab-Kontext erhalten
 
 ---
 
@@ -10,7 +10,6 @@
 
 | Paket | Priorität | Findings | Spec vor Code? | Abhängig von | Kurzbeschreibung |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| WP-06 | P1 | F-07 | Nein | WP-05 | IdentityModal bei parallel gelöschtem Teilnehmer nicht blockieren |
 | WP-07 | P1 | F-08 | Nein | WP-03 | `selfParticipantId` beim Öffnen einer Remote-Gruppe im Multi-Tab-Kontext erhalten |
 | WP-08 | P1 | F-09 | Ja – `docs/protocol.md` §4.2/§4.3 | WP-02 | Safe-Integer-Guards in Salden und Reducer |
 | WP-09 | P1 | F-10 | Nein | — | PostgreSQL-Contract-Suite über Make-Target reproduzierbar ausführen |
@@ -19,21 +18,6 @@
 | WP-12 | P2 | F-15 | Nein | — | Physische Gradient-Richtung in `ShareGroupSheet` durch logische ersetzen |
 
 ### Arbeitspakete
-
-#### WP-06: IdentityModal bei parallel gelöschtem Teilnehmer nicht blockieren
-*(Priorität: P1 | Findings: F-07)*
-
-- **Spec vor Code?:** Nein – `docs/ui.md` §4.2/§6.6 beschreibt den Fallback bereits.
-- **Betroffene Dateien:**
-  - Produktion: `web/src/components/IdentityModal.tsx` (`handleSelectExisting`), `web/src/screens/GroupScreen.tsx` (`handleSelectSelfParticipant`)
-  - Doku: keine
-  - Tests: `web/e2e/identity-modal.spec.ts` (neu)
-- **Benötigte Notebook-Quellen:**
-  - Snapshot-Profile: `meta`, `spec_ui`, `web_ui_shared`, `web_ui_focus`, `e2e`
-  - `web_ui_focus`: `UI_FOCUS_INCLUDE="web/src/components/IdentityModal.tsx,web/src/screens/GroupScreen.tsx"`
-  - Manuell im Chat: keine
-- **Start-Briefing für den Umsetzungs-Chat:** Arbeitspaket WP-06 (F-07): Wird ein im „Wer bist du?“-Dialog gewählter Teilnehmer parallel gelöscht, bleibt `submitting=true` hängen und alle Controls inklusive „Zurück zur Übersicht“ sind deaktiviert. Setze `submitting` im `finally` zurück, prüfe die Teilnehmer-Existenz vor dem Setzen von `selfParticipantId` und erlaube Abbruch/Zurück jederzeit. Ergänze einen Playwright-Test in `web/e2e/identity-modal.spec.ts`, der das parallele Löschen über zwei Seiten simuliert. Nicht Teil des Pakets: Änderungen an der Identitätsauswahl-Logik für bestehende Teilnehmer.
-- **Verifikation (Definition of Done):** `make lint`, `make test-e2e`, `make build`. Neuer Test: `identity-modal.spec.ts` → „deleted participant selection leaves modal usable“.
 
 #### WP-07: `selfParticipantId` beim Öffnen einer Remote-Gruppe im Multi-Tab-Kontext erhalten
 *(Priorität: P1 | Findings: F-08)*
