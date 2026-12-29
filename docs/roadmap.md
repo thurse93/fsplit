@@ -1,6 +1,6 @@
 * **Aktuelle Phase:** Abschluss v1
 * **Aktive Notebook-Quellen:** `snapshots/meta.md`, `snapshots/specs.md`, `snapshots/web_core.md`
-* **Exakter nächster Schritt:** **WP-05PRE:** `SyncEngine`-Zyklus in testbare Phasen & Fehlerklassifikation zerlegen (`web_core`)
+* **Exakter nächster Schritt:** **WP-05:** Client-Anbindung für Event-Limit, Outbox-Bereinigung & `/api/v1/meta`-Limits (`web_core`)
 
 ---
 
@@ -14,34 +14,16 @@
 | **WP-02** | ✅ Erledigt | Nein | WP-01 ✅ | `SyncEngine` (`createLocalGroup`, `enqueueGroupEvents`) fail-fast an die zentrale Event-Validierung anbinden und den `group.meta.update`-Sonderfall für `cachedName` zentralisieren |
 | **WP-03** | ✅ Erledigt | Ja (`docs/protocol.md` §8.2) | WP-02 ✅ | Lokale Performance-Optimierungen & unverschlüsselter inkrementeller Projektionscache in `fsplit_db` v1 (`web_core`) |
 | **WP-04** | ✅ Erledigt | Ja (`docs/architecture.md`, `docs/protocol.md`, `README.md`) | – | Konfigurierbares Server-Event-Limit (`FSPLIT_GROUP_MAX_EVENTS`), Read-Only-Durchsetzung (`409` / `limitReached`) & `/api/v1/meta`-Limits (`groupTtlDays`, `maxEventsPerGroup`) (`backend`) |
-| **WP-05PRE** | 🔜 Nächstes | Nein *(internes Refactoring, `docs/protocol.md` §8.1 unverändert)* | WP-03 ✅ | `runSingleSyncCycle` in klar geschnittene Phasen (Create/Pull/Push/Post-Pull) und eine reine Fehler-/Statusübergangs-Klassifikation zerlegen (`web_core`) |
-| **WP-05** | Offen | Ja (`docs/protocol.md` §8.1) | WP-04 ✅, WP-05PRE | Client-Anbindung für Event-Limit & `/api/v1/meta`-Limits in `web_core` (finaler Pull, Outbox-Bereinigung bei Read-Only, `limitReached`-Erkennung) |
+| **WP-05PRE** | ✅ Erledigt | Nein *(internes Refactoring, `docs/protocol.md` §8.1 unverändert)* | WP-03 ✅ | `runSingleSyncCycle` in klar geschnittene Phasen (Create/Pull/Push/Post-Pull) und eine reine Fehler-/Statusübergangs-Klassifikation zerlegen (`web_core`) |
+| **WP-05** | 🔜 Nächstes | Ja (`docs/protocol.md` §8.1) | WP-04 ✅, WP-05PRE ✅ | Client-Anbindung für Event-Limit & `/api/v1/meta`-Limits in `web_core` (finaler Pull, Outbox-Bereinigung bei Read-Only, `limitReached`-Erkennung) |
 | **WP-06** | Offen | Ja (`docs/ui.md` §4.3, §5.1, §5.2) | WP-05 | Feed-Windowing im Ausgaben-Tab („Ältere Einträge anzeigen“) & generischere Read-Only-Texte in `en.ts`/`de.ts` inkl. E2E-Abdeckung (`web_ui`) |
 
 ---
 
-#### WP-05PRE: `SyncEngine`-Zyklus in testbare Phasen & Fehlerklassifikation zerlegen (`web_core`)
-
-* **Spec vor Code:** Nein *(reines internes Refactoring; Protokoll und Sync-Vertrag aus `docs/protocol.md` §8.1 bleiben unverändert)*
-* **Abhängig von:** WP-03 ✅ *(setzt auf den finalen Umbauten an `engine.ts` aus WP-02/WP-03 auf; unabhängig von WP-04)*
-* **Ziel:** `runSingleSyncCycle` vor der Erweiterung in WP-05 in klar abgegrenzte Phasen und eine reine Fehler-/Statusübergangs-Logik zerlegen, damit Zustandsübergänge isoliert über alle Randfälle testbar sind und WP-05 ohne verflochtenen lokalen Zustand andocken kann.
-* **Betroffene Dateien:**
-  * `web/src/sync/engine.ts`
-  * *(optional neu, schlank)* `web/src/sync/syncTransitions.ts` *(reine Entscheidungsfunktion & Typen für Fehler-/Statusübergänge)*
-  * `web/src/sync/sync.test.ts` *(plus ggf. fokussierte Unit-Tests für die Übergangsmatrix)*
-* **Umsetzung:**
-  1. **Zyklus in explizite Phasen schneiden (`web/src/sync/engine.ts`):** `runSingleSyncCycle` in kleine, klar abgegrenzte Phasen (Initial-Create bei `local_pending`, Pull bei `active`, Push-Drain-Schleife inkl. gedrosseltem Byte-Budget nach `413`-Splits, Post-Pull) aufteilen, die jeweils explizite Ergebnisse zurückgeben statt mehrere veränderliche lokale Variablen quer durch `try`/`catch` zu mutieren.
-  2. **Reine Fehler- & Statusübergangs-Klassifikation extrahieren:** Die Abbildung von `(ApiError, currentStatus, lastSyncedSeq)` auf die Lebenszyklus-Entscheidung (`expired`, `conflict`, retrybares `offline_or_error`) in eine seiteneffektfreie Entscheidungsfunktion auslagern, in die WP-05 anschließend die Event-Limit-Regeln (`409 group_event_limit_reached`, Best-Effort-Abschluss-Pull, Outbox-Bereinigung) sauber einhängen kann.
-  3. **Kein Over-Engineering, keine Verhaltensänderung:** Öffentliche `SyncEngine`-Schnittstelle, Serialisierung (`inFlightSyncs`/`pendingReruns`), `apiClient.ts` und `storage/db.ts` bleiben unverändert.
-* **Akzeptanzkriterien & Tests:**
-  * Alle bestehenden Gesamt-Tests in `web/src/sync/sync.test.ts` bleiben ohne funktionale Anpassung grün (primäres Sicherheitsnetz für das Zusammenspiel der Phasen wie `local_pending` → `active`, Multi-Batch-Push, `413`-Split und Post-Pull).
-  * Neue, isolierte Unit-Tests decken die Fehler-/Statusübergangs-Matrix vollständig über alle Kombinationen aus `ApiError` (`404`, `409`, `413`, `429`, `5xx`, `network`, `timeout`), `currentStatus` (`local_pending`, `active`) und `lastSyncedSeq` (`0`, `> 0`) ab.
-  * `make lint` und `make test-web` laufen fehlerfrei durch.
-
 #### WP-05: Client-Anbindung für Event-Limit, Outbox-Bereinigung & `/api/v1/meta`-Limits (`web_core`)
 
 * **Spec vor Code:** Ja – `docs/protocol.md` §8.1 (Übergang in Read-Only bei `group_event_limit_reached` / `limitReached` und Outbox-Bereinigung bei `expired`) präzisieren.
-* **Abhängig von:** WP-04 ✅, WP-05PRE
+* **Abhängig von:** WP-04 ✅, WP-05PRE ✅
 * **Ziel:** Den Client sauber auf serverseitig volle Gruppen und das neue `/api/v1/meta`-Schema einstellen, ohne Endlos-Retries oder lokal divergierende Outbox-Salden.
 * **Betroffene Dateien:**
   * `docs/protocol.md` (§8.1)

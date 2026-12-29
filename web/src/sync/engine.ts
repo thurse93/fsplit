@@ -46,6 +46,7 @@ import {
 import { parseAnnouncementText, type AnnouncementToken } from './announcement';
 import { parseSafeHttpUrl } from './safeUrl';
 import { normalizePopularCurrencyCodes, serializePopularCurrencies } from './popularCurrencies';
+import { classifySyncApiError, type SyncableGroupStatus } from './syncTransitions';
 
 export const MIN_INITIAL_PARTICIPANTS = 2;
 
@@ -175,6 +176,35 @@ interface PullAllResult {
   readonly metadataPatch: CachedGroupMetadataPatch | null;
   readonly metadataPatchSeq: number;
   readonly hasSeenInit: boolean;
+}
+
+interface CreatePhaseResult {
+  readonly emptyOutbox: boolean;
+  readonly lastSyncedSeq: number;
+  readonly hasSeenInit: boolean;
+  readonly pushedCount: number;
+  readonly highestPushedSeq: number;
+  readonly needsPostPull: boolean;
+  readonly effectiveMaxBodyBytes: number;
+}
+
+interface PushDrainPhaseResult {
+  readonly lastSyncedSeq: number;
+  readonly hasSeenInit: boolean;
+  readonly pushedCount: number;
+  readonly highestPushedSeq: number;
+  readonly needsPostPull: boolean;
+  readonly effectiveMaxBodyBytes: number;
+}
+
+function mergeMetadataPatch(
+  current: CachedGroupMetadataPatch | null,
+  incoming: CachedGroupMetadataPatch | null,
+): CachedGroupMetadataPatch | null {
+  if (!incoming) {
+    return current;
+  }
+  return current ? { ...current, ...incoming } : { ...incoming };
 }
 
 function toWireEnvelope(event: StoredOutboxEvent): EncryptedEventEnvelope {
@@ -819,7 +849,7 @@ export class SyncEngine {
     }
 
     const keys = await this.getKeysForGroup(group);
-    let currentStatus = group.status;
+    let currentStatus: SyncableGroupStatus = group.status;
     let lastSyncedSeq = group.lastSyncedSeq;
     let hasSeenInit = lastSyncedSeq > 0;
     let pulledCount = 0;
@@ -831,137 +861,80 @@ export class SyncEngine {
     let needsPostPull = false;
     let effectiveMaxBodyBytes = this.pushMaxBodyBytes;
 
-    const tightenBodyBudget = (failedBytes: number): void => {
-      if (failedBytes > 1) {
-        effectiveMaxBodyBytes = Math.min(effectiveMaxBodyBytes, failedBytes - 1);
-      }
-    };
-
     try {
-      // Lifecycle 1: local_pending -> create group on server via POST /api/v1/groups
+      // Phase 1: Initial remote creation (local_pending) or initial pull (active).
       if (currentStatus === 'local_pending') {
-        const outbox = await this.storage.listOutboxEvents(groupId);
-        if (outbox.length === 0) {
+        const createPhase = await this.runCreateRemoteGroupPhase(
+          groupId,
+          keys,
+          lastSyncedSeq,
+          effectiveMaxBodyBytes,
+        );
+        if (createPhase.emptyOutbox) {
           return {
             status: 'synced',
             groupStatus: 'active',
             pulledCount: 0,
             pushedCount: 0,
-            lastSyncedSeq,
+            lastSyncedSeq: createPhase.lastSyncedSeq,
           };
         }
 
-        const initialBatch = selectPushEventBatch(
-          outbox,
-          this.pushBatchSize,
-          effectiveMaxBodyBytes,
-          groupId,
-        );
-        const { batch: sentBatch, response: createRes } = await this.pushWith413Split(
-          initialBatch,
-          (envelopes) => this.api.createGroup(groupId, keys.accessToken, envelopes),
-          tightenBodyBudget,
-          groupId,
-        );
-
-        const committed = await this.storage.commitPushedEvents(
-          groupId,
-          sentBatch,
-          createRes.accepted,
-          'active',
-        );
         currentStatus = 'active';
-        lastSyncedSeq = committed.lastSyncedSeq;
-        hasSeenInit = lastSyncedSeq > 0;
-        pushedCount += committed.committedCount;
-        for (const entry of createRes.accepted) {
-          if (entry.seq > highestPushedSeq) {
-            highestPushedSeq = entry.seq;
-          }
-        }
-
-        if (createRes.lastSeq > lastSyncedSeq) {
-          needsPostPull = true;
-        }
+        lastSyncedSeq = createPhase.lastSyncedSeq;
+        hasSeenInit = createPhase.hasSeenInit;
+        pushedCount += createPhase.pushedCount;
+        highestPushedSeq = Math.max(highestPushedSeq, createPhase.highestPushedSeq);
+        needsPostPull = createPhase.needsPostPull;
+        effectiveMaxBodyBytes = createPhase.effectiveMaxBodyBytes;
       } else {
-        // Lifecycle 2 Step 1 (Pull): fetch remote events before pushing local outbox.
-        const pullRes = await this.pullAll(groupId, keys, lastSyncedSeq, hasSeenInit);
-        pulledCount += pullRes.pulledCount;
-        skippedCorruptCount += pullRes.skippedCorruptCount;
-        lastSyncedSeq = pullRes.lastSyncedSeq;
-        hasSeenInit = pullRes.hasSeenInit;
-        if (pullRes.metadataPatch) {
-          pulledMetadataPatch = { ...(pulledMetadataPatch ?? {}), ...pullRes.metadataPatch };
-          pulledMetadataSeq = Math.max(pulledMetadataSeq, pullRes.metadataPatchSeq);
+        const pullPhase = await this.pullAll(groupId, keys, lastSyncedSeq, hasSeenInit);
+        pulledCount += pullPhase.pulledCount;
+        skippedCorruptCount += pullPhase.skippedCorruptCount;
+        lastSyncedSeq = pullPhase.lastSyncedSeq;
+        hasSeenInit = pullPhase.hasSeenInit;
+        pulledMetadataPatch = mergeMetadataPatch(pulledMetadataPatch, pullPhase.metadataPatch);
+        if (pullPhase.metadataPatch) {
+          pulledMetadataSeq = Math.max(pulledMetadataSeq, pullPhase.metadataPatchSeq);
         }
       }
 
-      // Lifecycle 2 Step 2 (Push): drain remaining outbox within count and serialized byte limits.
-      while (true) {
-        const outbox = await this.storage.listOutboxEvents(groupId);
-        if (outbox.length === 0) {
-          break;
-        }
+      // Phase 2: Drain remaining local outbox events in bounded batches.
+      const pushPhase = await this.runPushDrainPhase(
+        groupId,
+        keys,
+        lastSyncedSeq,
+        hasSeenInit,
+        effectiveMaxBodyBytes,
+      );
+      lastSyncedSeq = pushPhase.lastSyncedSeq;
+      hasSeenInit = pushPhase.hasSeenInit;
+      pushedCount += pushPhase.pushedCount;
+      highestPushedSeq = Math.max(highestPushedSeq, pushPhase.highestPushedSeq);
+      needsPostPull = needsPostPull || pushPhase.needsPostPull;
+      effectiveMaxBodyBytes = pushPhase.effectiveMaxBodyBytes;
 
-        const initialBatch = selectPushEventBatch(
-          outbox,
-          this.pushBatchSize,
-          effectiveMaxBodyBytes,
-        );
-        const { batch: sentBatch, response: appendRes } = await this.pushWith413Split(
-          initialBatch,
-          (envelopes) => this.api.appendEvents(groupId, keys.accessToken, envelopes),
-          tightenBodyBudget,
-        );
-
-        const committed = await this.storage.commitPushedEvents(
-          groupId,
-          sentBatch,
-          appendRes.accepted,
-        );
-        lastSyncedSeq = committed.lastSyncedSeq;
-        if (lastSyncedSeq > 0) {
-          hasSeenInit = true;
-        }
-        pushedCount += committed.committedCount;
-        for (const entry of appendRes.accepted) {
-          if (entry.seq > highestPushedSeq) {
-            highestPushedSeq = entry.seq;
-          }
-        }
-
-        if (appendRes.lastSeq > lastSyncedSeq) {
-          needsPostPull = true;
-        }
-
-        // Guard against infinite loop if server accepted nothing from this batch.
-        if (committed.committedCount === 0) {
-          break;
-        }
-      }
-
-      // Lifecycle 2 Step 3 (Post-Pull): close sequence gaps caused by concurrent remote writes.
+      // Phase 3: Post-pull if concurrent remote writes advanced server lastSeq.
       if (needsPostPull) {
-        const postPullRes = await this.pullAll(groupId, keys, lastSyncedSeq, hasSeenInit);
-        pulledCount += postPullRes.pulledCount;
-        skippedCorruptCount += postPullRes.skippedCorruptCount;
-        lastSyncedSeq = postPullRes.lastSyncedSeq;
-        hasSeenInit = postPullRes.hasSeenInit;
-        if (postPullRes.metadataPatch) {
-          pulledMetadataPatch = { ...pulledMetadataPatch, ...postPullRes.metadataPatch };
-          pulledMetadataSeq = Math.max(pulledMetadataSeq, postPullRes.metadataPatchSeq);
+        const postPullPhase = await this.pullAll(groupId, keys, lastSyncedSeq, hasSeenInit);
+        pulledCount += postPullPhase.pulledCount;
+        skippedCorruptCount += postPullPhase.skippedCorruptCount;
+        lastSyncedSeq = postPullPhase.lastSyncedSeq;
+        hasSeenInit = postPullPhase.hasSeenInit;
+        pulledMetadataPatch = mergeMetadataPatch(pulledMetadataPatch, postPullPhase.metadataPatch);
+        if (postPullPhase.metadataPatch) {
+          pulledMetadataSeq = Math.max(pulledMetadataSeq, postPullPhase.metadataPatchSeq);
         }
       }
 
-      if (pulledCount > 0 && pulledMetadataPatch !== null) {
-        if (highestPushedSeq > pulledMetadataSeq) {
-          // A local push landed after the pulled metadata update; resolve the exact LWW
-          // winner via the incremental projection without re-decrypting old confirmed events.
-          await this.refreshCachedGroupMeta(groupId);
-        } else {
-          await this.applyCachedGroupMetaPatch(groupId, pulledMetadataPatch);
-        }
-      }
+      // Phase 4: Reconcile cached group metadata if remote metadata updates were pulled.
+      await this.reconcilePulledMetadata(
+        groupId,
+        pulledCount,
+        pulledMetadataPatch,
+        pulledMetadataSeq,
+        highestPushedSeq,
+      );
 
       return {
         status: 'synced',
@@ -973,35 +946,196 @@ export class SyncEngine {
       };
     } catch (error) {
       if (error instanceof ApiError) {
-        // Active groups that have synced at least once transition permanently to expired on 404
-        // (zombie-group protection). Never-synced active groups (lastSyncedSeq === 0, e.g. imported
-        // links whose creator is still offline in local_pending) remain retryable as active.
-        if (error.isNotFound && currentStatus === 'active' && lastSyncedSeq > 0) {
-          await this.storage.updateGroup(groupId, { status: 'expired' });
-          return { status: 'expired', groupStatus: 'expired' };
-        }
-
-        const pendingCount = await this.storage.countOutboxEvents(groupId);
-
-        if (error.isConflict && currentStatus === 'local_pending') {
-          return {
-            status: 'conflict',
-            groupStatus: 'local_pending',
-            pendingCount,
-            error,
-          };
-        }
-
-        return {
-          status: 'offline_or_error',
-          groupStatus: currentStatus,
-          pendingCount,
-          error,
-        };
+        return this.handleSyncApiError(groupId, error, currentStatus, lastSyncedSeq);
       }
 
       throw error;
     }
+  }
+
+  private async runCreateRemoteGroupPhase(
+    groupId: string,
+    keys: GroupKeys,
+    initialLastSyncedSeq: number,
+    initialMaxBodyBytes: number,
+  ): Promise<CreatePhaseResult> {
+    const outbox = await this.storage.listOutboxEvents(groupId);
+    if (outbox.length === 0) {
+      return {
+        emptyOutbox: true,
+        lastSyncedSeq: initialLastSyncedSeq,
+        hasSeenInit: initialLastSyncedSeq > 0,
+        pushedCount: 0,
+        highestPushedSeq: 0,
+        needsPostPull: false,
+        effectiveMaxBodyBytes: initialMaxBodyBytes,
+      };
+    }
+
+    let effectiveMaxBodyBytes = initialMaxBodyBytes;
+    const tightenBodyBudget = (failedBytes: number): void => {
+      if (failedBytes > 1) {
+        effectiveMaxBodyBytes = Math.min(effectiveMaxBodyBytes, failedBytes - 1);
+      }
+    };
+
+    const initialBatch = selectPushEventBatch(
+      outbox,
+      this.pushBatchSize,
+      effectiveMaxBodyBytes,
+      groupId,
+    );
+    const { batch: sentBatch, response: createRes } = await this.pushWith413Split(
+      initialBatch,
+      (envelopes) => this.api.createGroup(groupId, keys.accessToken, envelopes),
+      tightenBodyBudget,
+      groupId,
+    );
+
+    const committed = await this.storage.commitPushedEvents(
+      groupId,
+      sentBatch,
+      createRes.accepted,
+      'active',
+    );
+
+    let highestPushedSeq = 0;
+    for (const entry of createRes.accepted) {
+      if (entry.seq > highestPushedSeq) {
+        highestPushedSeq = entry.seq;
+      }
+    }
+
+    return {
+      emptyOutbox: false,
+      lastSyncedSeq: committed.lastSyncedSeq,
+      hasSeenInit: committed.lastSyncedSeq > 0,
+      pushedCount: committed.committedCount,
+      highestPushedSeq,
+      needsPostPull: createRes.lastSeq > committed.lastSyncedSeq,
+      effectiveMaxBodyBytes,
+    };
+  }
+
+  private async runPushDrainPhase(
+    groupId: string,
+    keys: GroupKeys,
+    initialLastSyncedSeq: number,
+    initialHasSeenInit: boolean,
+    initialMaxBodyBytes: number,
+  ): Promise<PushDrainPhaseResult> {
+    let lastSyncedSeq = initialLastSyncedSeq;
+    let hasSeenInit = initialHasSeenInit;
+    let pushedCount = 0;
+    let highestPushedSeq = 0;
+    let needsPostPull = false;
+    let effectiveMaxBodyBytes = initialMaxBodyBytes;
+
+    const tightenBodyBudget = (failedBytes: number): void => {
+      if (failedBytes > 1) {
+        effectiveMaxBodyBytes = Math.min(effectiveMaxBodyBytes, failedBytes - 1);
+      }
+    };
+
+    while (true) {
+      const outbox = await this.storage.listOutboxEvents(groupId);
+      if (outbox.length === 0) {
+        break;
+      }
+
+      const initialBatch = selectPushEventBatch(outbox, this.pushBatchSize, effectiveMaxBodyBytes);
+      const { batch: sentBatch, response: appendRes } = await this.pushWith413Split(
+        initialBatch,
+        (envelopes) => this.api.appendEvents(groupId, keys.accessToken, envelopes),
+        tightenBodyBudget,
+      );
+
+      const committed = await this.storage.commitPushedEvents(
+        groupId,
+        sentBatch,
+        appendRes.accepted,
+      );
+      lastSyncedSeq = committed.lastSyncedSeq;
+      if (lastSyncedSeq > 0) {
+        hasSeenInit = true;
+      }
+      pushedCount += committed.committedCount;
+      for (const entry of appendRes.accepted) {
+        if (entry.seq > highestPushedSeq) {
+          highestPushedSeq = entry.seq;
+        }
+      }
+
+      if (appendRes.lastSeq > lastSyncedSeq) {
+        needsPostPull = true;
+      }
+
+      // Guard against infinite loop if server accepted nothing from this batch.
+      if (committed.committedCount === 0) {
+        break;
+      }
+    }
+
+    return {
+      lastSyncedSeq,
+      hasSeenInit,
+      pushedCount,
+      highestPushedSeq,
+      needsPostPull,
+      effectiveMaxBodyBytes,
+    };
+  }
+
+  private async reconcilePulledMetadata(
+    groupId: string,
+    pulledCount: number,
+    pulledMetadataPatch: CachedGroupMetadataPatch | null,
+    pulledMetadataSeq: number,
+    highestPushedSeq: number,
+  ): Promise<void> {
+    if (pulledCount === 0 || pulledMetadataPatch === null) {
+      return;
+    }
+
+    if (highestPushedSeq > pulledMetadataSeq) {
+      // A local push landed after the pulled metadata update; resolve the exact LWW
+      // winner via the incremental projection without re-decrypting old confirmed events.
+      await this.refreshCachedGroupMeta(groupId);
+    } else {
+      await this.applyCachedGroupMetaPatch(groupId, pulledMetadataPatch);
+    }
+  }
+
+  private async handleSyncApiError(
+    groupId: string,
+    error: ApiError,
+    currentStatus: SyncableGroupStatus,
+    lastSyncedSeq: number,
+  ): Promise<SyncOutcome> {
+    const transition = classifySyncApiError(error, { currentStatus, lastSyncedSeq });
+
+    if (transition.action === 'mark_expired') {
+      await this.storage.updateGroup(groupId, { status: 'expired' });
+      return { status: 'expired', groupStatus: 'expired' };
+    }
+
+    const pendingCount = await this.storage.countOutboxEvents(groupId);
+
+    if (transition.action === 'conflict') {
+      return {
+        status: 'conflict',
+        groupStatus: transition.groupStatus,
+        pendingCount,
+        error,
+      };
+    }
+
+    return {
+      status: 'offline_or_error',
+      groupStatus: transition.groupStatus,
+      pendingCount,
+      error,
+    };
   }
 
   private async pullAll(
