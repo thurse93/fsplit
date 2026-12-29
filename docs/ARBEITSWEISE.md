@@ -24,7 +24,7 @@ Inhalte sauber nach Dateien im Git-Repository:
 |:----------------------------------------------|:--------------------------------------------------------------------------------------------------------------------|:---------------------------------------------------------------|
 | `docs/ARBEITSWEISE.md` *(dieses Dokument)*    | Prozess, Rollen, Definition of Done, Regeln für Gemini                                                              | Nur wenn wir den Workflow selbst ändern                        |
 | `docs/architecture.md`, `docs/protocol.md`, … | Verbindliche Entscheidungen, Schnittstellen und explizite *Anti-Goals* („wo wir herkommen“ & „was wir nicht bauen“) | Vor dem Coden und immer **vor** entsprechenden Code-Änderungen |
-| `docs/roadmap.md`                             | Erledigte Meilensteine, aktueller Fokus, aktive Notebook-Quellen, bekannte Bugs und der exakte nächste Schritt      | Am Ende jedes abgeschlossenen Chats                            |
+| `docs/roadmap.md`                             | Aktueller Fokus, aktive Notebook-Quellen, offene Arbeitspakete bekannte Bugs und der exakte nächste Schritt      | Am Ende jedes abgeschlossenen Chats                            |
 | `scripts/snapshot.sh`                         | Erzeugt per `repomix` die modularen Snapshots unter `snapshots/` inkl. `UI_FOCUS_INCLUDE`                           | Bei Bedarf an Schnitt-/Ausschluss-Regeln oder neuem UI-Fokus   |
 
 **Snapshot-Profile (`snapshots/`):**
