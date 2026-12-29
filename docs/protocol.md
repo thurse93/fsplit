@@ -306,6 +306,9 @@ Sämtliche Berechnungen erfolgen ausschließlich in **Ganzzahlen** (kleinste Wä
     * **Invariante:** Die Summe aller Salden in einer Gruppe beträgt immer exakt `0`.
 * **Gesamtausgaben:** Summe über `amount` aller aktiven Einträge mit `kind === "expense"`. Einträge mit
   `kind === "settlement"` fließen explizit **nicht** ein.
+* **Wertebereich (Safe-Integer-Grenze):** Gesamtausgaben sowie alle Zwischen- und Endsalden müssen innerhalb des
+  exakten IEEE-754-Ganzzahlbereichs ($[-2^{53} + 1,\, 2^{53} - 1]$) bleiben. Ein Überlauf bricht die Projektion mit
+  einem definierten Domänenfehler ab, statt stillschweigend Genauigkeit zu verlieren.
 
 ### 4.3 Minimaler Schuldenausgleich
 
@@ -318,6 +321,8 @@ Ziel ist die minimale Anzahl an Transfers zur vollständigen Begleichung aller S
 3. **Skalierungs-Fallback für $k > 16$:** Zunächst exakte Gegenpaare ($s_a + s_b = 0$) direkt matchen (Tie-Breaking nach
    lexikografisch kleinerer `participantId`), danach deterministischer Greedy-Ausgleich (größter Schuldner zahlt an
    größten Gläubiger, Tie-Breaking nach `participantId`).
+4. **Wertebereich:** Alle Eingabe-Salden müssen innerhalb des Safe-Integer-Bereichs (§4.2) liegen; andernfalls bricht
+   die Berechnung mit einem definierten Domänenfehler ab.
 
 ---
 

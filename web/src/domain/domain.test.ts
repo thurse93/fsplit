@@ -20,6 +20,7 @@ import {
   type PendingDomainEvent,
   type SettlementEntry,
   type SuggestedTransfer,
+  DomainError,
 } from './index';
 
 function applyTransfers(
@@ -356,6 +357,195 @@ describe('calculateMinimalSettlements', () => {
     for (const value of settled.values()) {
       expect(value).toBe(0);
     }
+  });
+});
+
+describe('safe integer guards & overflow handling', () => {
+  // 9_007 * 999_999_999_999 === 9_006_999_999_990_993
+  const MAX_AMOUNT_COUNT_BELOW_LIMIT = Math.floor(Number.MAX_SAFE_INTEGER / MAX_AMOUNT);
+  // 199_254_749_998 — adding this reaches Number.MAX_SAFE_INTEGER exactly.
+  const REMAINDER_TO_MAX_SAFE = Number.MAX_SAFE_INTEGER - MAX_AMOUNT_COUNT_BELOW_LIMIT * MAX_AMOUNT;
+
+  function captureError(fn: () => unknown): unknown {
+    try {
+      fn();
+      return undefined;
+    } catch (error) {
+      return error;
+    }
+  }
+
+  function makeExpense(id: string, amount: number, splitSelf = false): ExpenseEntry {
+    return {
+      entryId: id,
+      kind: 'expense',
+      description: `Expense ${id}`,
+      date: '2026-08-01',
+      amount,
+      payers: [{ participantId: 'p1', amount }],
+      split: splitSelf
+        ? {
+            mode: 'exact',
+            participants: [
+              { participantId: 'p1', amount: Math.floor(amount / 2) },
+              { participantId: 'p2', amount: amount - Math.floor(amount / 2) },
+            ],
+          }
+        : {
+            mode: 'exact',
+            participants: [{ participantId: 'p2', amount }],
+          },
+      updatedAt: '2026-08-01T12:00:00Z',
+    };
+  }
+
+  function makeSettlement(
+    id: string,
+    amount: number,
+    fromParticipantId = 'p1',
+    toParticipantId = 'p2',
+  ): SettlementEntry {
+    return {
+      entryId: id,
+      kind: 'settlement',
+      date: '2026-08-02',
+      fromParticipantId,
+      toParticipantId,
+      amount,
+      updatedAt: '2026-08-02T12:00:00Z',
+    };
+  }
+
+  function makeMaxSafeExpenses(): ExpenseEntry[] {
+    const entries: ExpenseEntry[] = [];
+    for (let i = 0; i < MAX_AMOUNT_COUNT_BELOW_LIMIT; i += 1) {
+      entries.push(makeExpense(`e-${i}`, MAX_AMOUNT));
+    }
+    entries.push(makeExpense('e-rem', REMAINDER_TO_MAX_SAFE));
+    return entries;
+  }
+
+  it('rejects totals beyond Number.MAX_SAFE_INTEGER with domain error', () => {
+    const exactBoundaryEntries = makeMaxSafeExpenses();
+    expect(calculateTotalExpenses(exactBoundaryEntries)).toBe(Number.MAX_SAFE_INTEGER);
+
+    const overflowEntries = [...exactBoundaryEntries, makeExpense('e-overflow', 1)];
+    const error = captureError(() => calculateTotalExpenses(overflowEntries));
+
+    expect(error).toBeInstanceOf(DomainError);
+    expect(error).not.toBeInstanceOf(RangeError);
+    expect((error as DomainError).code).toBe('safe_integer_overflow');
+  });
+
+  it('rejects balances beyond safe integer bounds with domain error', () => {
+    const exactBoundaryEntries = makeMaxSafeExpenses();
+    const balances = calculateBalances(exactBoundaryEntries, ['p1', 'p2']);
+    expect(balances).toEqual([
+      { participantId: 'p1', balance: Number.MAX_SAFE_INTEGER },
+      { participantId: 'p2', balance: -Number.MAX_SAFE_INTEGER },
+    ]);
+
+    // A self-paid expense with zero net delta at the exact boundary does not overflow.
+    const selfPaidEntry: ExpenseEntry = {
+      entryId: 'e-self',
+      kind: 'expense',
+      description: 'Self paid',
+      date: '2026-08-03',
+      amount: 100,
+      payers: [{ participantId: 'p1', amount: 100 }],
+      split: { mode: 'exact', participants: [{ participantId: 'p1', amount: 100 }] },
+      updatedAt: '2026-08-03T12:00:00Z',
+    };
+    expect(calculateBalances([...exactBoundaryEntries, selfPaidEntry], ['p1', 'p2'])).toEqual([
+      { participantId: 'p1', balance: Number.MAX_SAFE_INTEGER },
+      { participantId: 'p2', balance: -Number.MAX_SAFE_INTEGER },
+    ]);
+
+    // Exceeding +MAX_SAFE_INTEGER / -MAX_SAFE_INTEGER via settlement throws DomainError.
+    const overflowError = captureError(() =>
+      calculateBalances([...exactBoundaryEntries, makeSettlement('s-overflow', 1)], ['p1', 'p2']),
+    );
+    expect(overflowError).toBeInstanceOf(DomainError);
+    expect(overflowError).not.toBeInstanceOf(RangeError);
+    expect((overflowError as DomainError).code).toBe('safe_integer_overflow');
+  });
+
+  it('rejects unsafe integer balances in calculateMinimalSettlements with domain error', () => {
+    const unsafeBalance = Number.MAX_SAFE_INTEGER + 1;
+    const error = captureError(() =>
+      calculateMinimalSettlements([
+        { participantId: 'p1', balance: unsafeBalance },
+        { participantId: 'p2', balance: -unsafeBalance },
+      ]),
+    );
+
+    expect(error).toBeInstanceOf(DomainError);
+    expect(error).not.toBeInstanceOf(RangeError);
+    expect((error as DomainError).code).toBe('safe_integer_overflow');
+  });
+
+  it('projectGroupState does not throw RangeError on overflow', () => {
+    const baseEvents: ConfirmedDomainEvent[] = [
+      {
+        seq: 1,
+        eventId: 'ev-init',
+        payload: {
+          type: 'group.init',
+          data: {
+            name: 'Overflow Group',
+            currencyCode: 'EUR',
+            minorUnitDigits: 2,
+            createdAt: '2026-08-01T10:00:00Z',
+          },
+        },
+      },
+      {
+        seq: 2,
+        eventId: 'ev-p1',
+        payload: { type: 'participant.upsert', data: { participantId: 'p1', name: 'Alice' } },
+      },
+      {
+        seq: 3,
+        eventId: 'ev-p2',
+        payload: { type: 'participant.upsert', data: { participantId: 'p2', name: 'Bob' } },
+      },
+    ];
+
+    // Case 1: Expense total overflow (> Number.MAX_SAFE_INTEGER).
+    const expenseOverflowEvents: ConfirmedDomainEvent[] = [...baseEvents];
+    for (let i = 0; i <= MAX_AMOUNT_COUNT_BELOW_LIMIT; i += 1) {
+      expenseOverflowEvents.push({
+        seq: 4 + i,
+        eventId: `ev-exp-${i}`,
+        payload: {
+          type: 'entry.upsert',
+          data: makeExpense(`exp-${i}`, MAX_AMOUNT, true),
+        },
+      });
+    }
+
+    const expenseError = captureError(() => projectGroupState(expenseOverflowEvents, []));
+    expect(expenseError).toBeInstanceOf(DomainError);
+    expect(expenseError).not.toBeInstanceOf(RangeError);
+    expect((expenseError as DomainError).code).toBe('safe_integer_overflow');
+
+    // Case 2: Balance overflow via settlements only (totalExpenses remains 0).
+    const settlementOverflowEvents: ConfirmedDomainEvent[] = [...baseEvents];
+    for (let i = 0; i <= MAX_AMOUNT_COUNT_BELOW_LIMIT; i += 1) {
+      settlementOverflowEvents.push({
+        seq: 4 + i,
+        eventId: `ev-set-${i}`,
+        payload: {
+          type: 'entry.upsert',
+          data: makeSettlement(`set-${i}`, MAX_AMOUNT),
+        },
+      });
+    }
+
+    const settlementError = captureError(() => projectGroupState(settlementOverflowEvents, []));
+    expect(settlementError).toBeInstanceOf(DomainError);
+    expect(settlementError).not.toBeInstanceOf(RangeError);
+    expect((settlementError as DomainError).code).toBe('safe_integer_overflow');
   });
 });
 

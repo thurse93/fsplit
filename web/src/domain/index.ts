@@ -1,4 +1,5 @@
 export {
+  DomainError,
   MAX_ACTIVE_PARTICIPANTS,
   MAX_AMOUNT,
   MAX_DESCRIPTION_LENGTH,
@@ -12,6 +13,7 @@ export {
   MIN_PARTICIPANT_NAME_LENGTH,
   MIN_POSITIVE_AMOUNT,
   type ConfirmedDomainEvent,
+  type DomainErrorCode,
   type DomainEventPayload,
   type Entry,
   type EntryDeleteData,

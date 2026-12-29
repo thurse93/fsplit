@@ -197,3 +197,18 @@ export interface GroupState {
   readonly balances: readonly ParticipantBalance[];
   readonly settlements: readonly SuggestedTransfer[];
 }
+
+export type DomainErrorCode = 'safe_integer_overflow' | 'invalid_projection';
+
+/**
+ * Typed error raised by the fsplit domain calculation and projection layer.
+ */
+export class DomainError extends Error {
+  readonly code: DomainErrorCode;
+
+  constructor(code: DomainErrorCode, message: string) {
+    super(message);
+    this.name = 'DomainError';
+    this.code = code;
+  }
+}

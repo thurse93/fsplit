@@ -1,6 +1,6 @@
 * **Aktuelle Phase:** Abschluss v1
 * **Aktive Notebook-Quellen:** `meta.md`, `specs.md`, `backend.md`
-* **Exakter nächster Schritt:** Safe-Integer-Guards in Salden und Reducer
+* **Exakter nächster Schritt:** WP-09: PostgreSQL-Contract-Suite über Make-Target reproduzierbar ausführen
 
 ---
 
@@ -10,28 +10,12 @@
 
 | Paket | Priorität | Findings | Spec vor Code? | Abhängig von | Kurzbeschreibung |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| WP-08 | P1 | F-09 | Ja – `docs/protocol.md` §4.2/§4.3 | WP-02 | Safe-Integer-Guards in Salden und Reducer |
 | WP-09 | P1 | F-10 | Nein | — | PostgreSQL-Contract-Suite über Make-Target reproduzierbar ausführen |
 | WP-10 | P1 | F-11 | Nein | WP-07 | Verbleibende Testlücken: 409, Netzabbruch, WebKit, SW-Update |
 | WP-11 | P2 | F-13, F-14, F-16 | Nein | — | Doku-Widersprüche in `architecture.md`, `roadmap.md` und `ui.md` bereinigen |
 | WP-12 | P2 | F-15 | Nein | — | Physische Gradient-Richtung in `ShareGroupSheet` durch logische ersetzen |
 
 ### Arbeitspakete
-
-#### WP-08: Safe-Integer-Guards in Salden und Reducer
-*(Priorität: P1 | Findings: F-09)*
-
-- **Spec vor Code?:** Ja – zuerst `docs/protocol.md` (Abschnitt 4.2/4.3) um die Safe-Integer-Grenze und das Fehlerverhalten ergänzen.
-- **Betroffene Dateien:**
-  - Produktion: `web/src/domain/balances.ts` (`calculateTotalExpenses`, `calculateBalances`, `calculateMinimalSettlements`), `web/src/domain/reducer.ts` (`projectGroupState`)
-  - Doku: `docs/protocol.md` (§4.2, §4.3)
-  - Tests: `web/src/domain/domain.test.ts`
-- **Benötigte Notebook-Quellen:**
-  - Snapshot-Profile: `meta`, `specs`, `web_core`
-  - `web_ui_focus`: nicht benötigt
-  - Manuell im Chat: `web/src/domain/domain.test.ts`
-- **Start-Briefing für den Umsetzungs-Chat:** Arbeitspaket WP-08 (F-09): Hohe Summen können `Number.MAX_SAFE_INTEGER` überschreiten; `calculateMinimalSettlements` wirft dann `RangeError` und die Gruppe ist nicht mehr öffnbar. Ergänze Safe-Integer-Guards in `calculateTotalExpenses`/`calculateBalances` und einen definierten Domänenfehler in `projectGroupState`, statt ungefangen zu werfen. Dokumentiere die Grenze zuerst in `docs/protocol.md` §4.2/§4.3 und ergänze Tests in `web/src/domain/domain.test.ts`. Die UI-Fehlerbehandlung für Domänenfehler kommt aus WP-02; nicht Teil dieses Pakets: Umstellung der Arithmetik auf BigInt oder Änderungen an der Split-Logik.
-- **Verifikation (Definition of Done):** `make lint`, `make test-web`, `make build`. Neue Tests: `domain.test.ts` → „rejects totals beyond Number.MAX_SAFE_INTEGER with domain error“, „projectGroupState does not throw RangeError on overflow“.
 
 #### WP-09: PostgreSQL-Contract-Suite über Make-Target reproduzierbar ausführen
 *(Priorität: P1 | Findings: F-10)*

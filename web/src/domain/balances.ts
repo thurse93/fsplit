@@ -1,17 +1,54 @@
 import { calculateExpenseSplit, compareIds } from './split';
-import type { Entry, ParticipantBalance, SuggestedTransfer } from './types';
+import { DomainError, type Entry, type ParticipantBalance, type SuggestedTransfer } from './types';
 
 const EXACT_DP_MAX_PARTICIPANTS = 16;
+
+function assertSafeInteger(value: number, context: string): void {
+  if (!Number.isSafeInteger(value)) {
+    throw new DomainError('safe_integer_overflow', `${context} exceeds safe integer range`);
+  }
+}
+
+/**
+ * Adds two integers while guaranteeing neither operand nor the result leaves
+ * the IEEE-754 safe integer range [-Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER].
+ */
+function safeAdd(a: number, b: number, context: string): number {
+  assertSafeInteger(a, context);
+  assertSafeInteger(b, context);
+
+  if (b > 0 && a > Number.MAX_SAFE_INTEGER - b) {
+    throw new DomainError('safe_integer_overflow', `${context} exceeds Number.MAX_SAFE_INTEGER`);
+  }
+  if (b < 0 && a < Number.MIN_SAFE_INTEGER - b) {
+    throw new DomainError(
+      'safe_integer_overflow',
+      `${context} falls below Number.MIN_SAFE_INTEGER`,
+    );
+  }
+
+  return a + b;
+}
+
+/**
+ * Subtracts b from a while staying strictly within the safe integer range.
+ * Negating any safe integer is exact because Number.MIN_SAFE_INTEGER === -Number.MAX_SAFE_INTEGER.
+ */
+function safeSubtract(a: number, b: number, context: string): number {
+  assertSafeInteger(b, context);
+  return safeAdd(a, -b, context);
+}
 
 /**
  * Sums all active expense amounts in minor units.
  * Settlement entries are explicitly excluded.
+ * Throws DomainError('safe_integer_overflow') if the total exceeds Number.MAX_SAFE_INTEGER.
  */
 export function calculateTotalExpenses(entries: readonly Entry[]): number {
   let total = 0;
   for (const entry of entries) {
     if (entry.kind === 'expense') {
-      total += entry.amount;
+      total = safeAdd(total, entry.amount, 'Total expenses');
     }
   }
   return total;
@@ -21,6 +58,8 @@ export function calculateTotalExpenses(entries: readonly Entry[]): number {
  * Computes net balances per participant across all active entries.
  * Positive values represent creditors; negative values represent debtors.
  * Returned sorted by balance descending, then participantId ascending.
+ * Throws DomainError('safe_integer_overflow') if any intermediate or final balance
+ * leaves the safe integer range.
  */
 export function calculateBalances(
   entries: readonly Entry[],
@@ -36,41 +75,68 @@ export function calculateBalances(
 
   for (const entry of entries) {
     if (entry.kind === 'expense') {
+      // Combine payer and split deltas per entry first so self-paid shares near the
+      // safe integer boundary do not trigger spurious intermediate overflows.
+      const entryDeltas = new Map<string, number>();
+
       for (const payer of entry.payers) {
-        balanceMap.set(
+        entryDeltas.set(
           payer.participantId,
-          (balanceMap.get(payer.participantId) ?? 0) + payer.amount,
+          safeAdd(
+            entryDeltas.get(payer.participantId) ?? 0,
+            payer.amount,
+            `Balance for ${payer.participantId}`,
+          ),
         );
       }
+
       const allocations = calculateExpenseSplit(entry.amount, entry.split);
       for (const allocation of allocations) {
-        balanceMap.set(
+        entryDeltas.set(
           allocation.participantId,
-          (balanceMap.get(allocation.participantId) ?? 0) - allocation.amount,
+          safeSubtract(
+            entryDeltas.get(allocation.participantId) ?? 0,
+            allocation.amount,
+            `Balance for ${allocation.participantId}`,
+          ),
         );
       }
+
+      for (const [participantId, delta] of entryDeltas) {
+        const nextBalance = safeAdd(
+          balanceMap.get(participantId) ?? 0,
+          delta,
+          `Balance for ${participantId}`,
+        );
+        balanceMap.set(participantId, nextBalance);
+      }
     } else {
-      balanceMap.set(
-        entry.fromParticipantId,
-        (balanceMap.get(entry.fromParticipantId) ?? 0) + entry.amount,
+      const nextFrom = safeAdd(
+        balanceMap.get(entry.fromParticipantId) ?? 0,
+        entry.amount,
+        `Balance for ${entry.fromParticipantId}`,
       );
-      balanceMap.set(
-        entry.toParticipantId,
-        (balanceMap.get(entry.toParticipantId) ?? 0) - entry.amount,
+      balanceMap.set(entry.fromParticipantId, nextFrom);
+
+      const nextTo = safeSubtract(
+        balanceMap.get(entry.toParticipantId) ?? 0,
+        entry.amount,
+        `Balance for ${entry.toParticipantId}`,
       );
+      balanceMap.set(entry.toParticipantId, nextTo);
     }
   }
 
   return Array.from(balanceMap.entries())
     .map(([participantId, balance]) => ({ participantId, balance }))
     .sort((a, b) => {
-      if (b.balance !== a.balance) return b.balance - a.balance;
+      if (b.balance !== a.balance) return b.balance > a.balance ? 1 : -1;
       return compareIds(a.participantId, b.participantId);
     });
 }
 
 function compareTransfers(a: SuggestedTransfer, b: SuggestedTransfer): number {
-  if (b.amount !== a.amount) return b.amount - a.amount;
+  if (b.amount !== a.amount) return b.amount > a.amount ? 1 : -1;
   const fromCmp = compareIds(a.fromParticipantId, b.fromParticipantId);
   if (fromCmp !== 0) return fromCmp;
   return compareIds(a.toParticipantId, b.toParticipantId);
@@ -98,13 +164,13 @@ function settleGreedy(items: readonly ParticipantBalance[]): SuggestedTransfer[]
   while (debtors.length > 0 && creditors.length > 0) {
     // Most negative balance first; tie-break by smallest participantId.
     debtors.sort((a, b) => {
-      if (a.balance !== b.balance) return a.balance - b.balance;
+      if (a.balance !== b.balance) return a.balance < b.balance ? -1 : 1;
       return compareIds(a.participantId, b.participantId);
     });
 
     // Most positive balance first; tie-break by smallest participantId.
     creditors.sort((a, b) => {
-      if (b.balance !== a.balance) return b.balance - a.balance;
+      if (b.balance !== a.balance) return b.balance > a.balance ? 1 : -1;
       return compareIds(a.participantId, b.participantId);
     });
 
@@ -285,6 +351,7 @@ function settleLargeGroupFallback(nonZero: readonly ParticipantBalance[]): Sugge
  * Computes the deterministic minimal set of transfers required to settle all balances.
  * Uses exact bitmask DP for k <= 16 non-zero balances and exact-pair + greedy fallback
  * for k > 16.
+ * Throws DomainError('safe_integer_overflow') if any balance leaves the safe integer range.
  */
 export function calculateMinimalSettlements(
   balances: readonly ParticipantBalance[],
@@ -293,9 +360,7 @@ export function calculateMinimalSettlements(
   const nonZero: ParticipantBalance[] = [];
 
   for (const item of balances) {
-    if (!Number.isSafeInteger(item.balance)) {
-      throw new RangeError(`Balance for ${item.participantId} must be a safe integer`);
-    }
+    assertSafeInteger(item.balance, `Balance for ${item.participantId}`);
     checksum += BigInt(item.balance);
     if (item.balance !== 0) {
       nonZero.push(item);

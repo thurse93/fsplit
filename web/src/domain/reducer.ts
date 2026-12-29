@@ -1,13 +1,16 @@
 import { calculateBalances, calculateMinimalSettlements, calculateTotalExpenses } from './balances';
 import { compareIds } from './split';
-import type {
-  ConfirmedDomainEvent,
-  Entry,
-  EntryUpsertEvent,
-  GroupState,
-  Participant,
-  PendingDomainEvent,
-  ProjectedEntry,
+import {
+  DomainError,
+  type ConfirmedDomainEvent,
+  type Entry,
+  type EntryUpsertEvent,
+  type GroupState,
+  type Participant,
+  type ParticipantBalance,
+  type PendingDomainEvent,
+  type ProjectedEntry,
+  type SuggestedTransfer,
 } from './types';
 import {
   parseEntry,
@@ -157,6 +160,8 @@ interface OrderedEvent {
  * - Offline participant deletion conflicts retain deleted participants with their name
  *   as fallback as long as they are referenced by active entries.
  * - Forward compatibility: unknown event types and extra fields are safely ignored.
+ * - Throws DomainError (never a raw RangeError) if cumulative totals or balances overflow
+ *   the IEEE-754 safe integer range.
  */
 export function projectGroupState(
   confirmedEvents: readonly ConfirmedDomainEvent[],
@@ -290,9 +295,24 @@ export function projectGroupState(
   );
 
   const visibleParticipantIds = visibleParticipants.map((p) => p.participantId);
-  const totalExpenses = calculateTotalExpenses(entries);
-  const balances = calculateBalances(entries, visibleParticipantIds);
-  const settlements = calculateMinimalSettlements(balances);
+
+  let totalExpenses: number;
+  let balances: ParticipantBalance[];
+  let settlements: SuggestedTransfer[];
+
+  try {
+    totalExpenses = calculateTotalExpenses(entries);
+    balances = calculateBalances(entries, visibleParticipantIds);
+    settlements = calculateMinimalSettlements(balances);
+  } catch (error) {
+    if (error instanceof DomainError) {
+      throw error;
+    }
+    if (error instanceof RangeError) {
+      throw new DomainError('invalid_projection', error.message);
+    }
+    throw error;
+  }
 
   return {
     initialized,
