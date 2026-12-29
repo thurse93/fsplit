@@ -240,6 +240,70 @@ func TestCreateGroupIdempotencyAndConflict(t *testing.T) {
 	}
 }
 
+func TestAppendEventsRejectsBodyOver256KiB(t *testing.T) {
+	clk := newFakeClock(time.Unix(1_700_000_000, 0))
+	h := newTestServerWithSQLite(t, 24*time.Hour, clk)
+
+	groupID := makeGroupID(10)
+	token := makeAccessToken(21)
+
+	// Create group with an initial event.
+	createRec := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups", token, map[string]any{
+		"groupId": groupID,
+		"events":  []any{makeEventMap(1, 32)},
+	})
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("create status = %d, want %d; body = %s", createRec.Code, http.StatusCreated, createRec.Body.String())
+	}
+
+	// Build a batch of 15 individually valid 16 KiB events (<= 50 events) whose serialized JSON body exceeds 256 KiB.
+	const oversizedBatchCount = 15
+	oversizedEvents := make([]any, oversizedBatchCount)
+	for i := range oversizedBatchCount {
+		oversizedEvents[i] = makeEventMap(i+2, 16384)
+	}
+	oversizedPayload := map[string]any{"events": oversizedEvents}
+	rawOversized, err := json.Marshal(oversizedPayload)
+	if err != nil {
+		t.Fatalf("marshal oversized batch: %v", err)
+	}
+	if len(rawOversized) <= 256<<10 {
+		t.Fatalf("serialized batch size = %d bytes, want > %d bytes", len(rawOversized), 256<<10)
+	}
+
+	rec413 := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups/"+groupID+"/events", token, string(rawOversized))
+	if rec413.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized multi-event append status = %d, want %d; body = %s", rec413.Code, http.StatusRequestEntityTooLarge, rec413.Body.String())
+	}
+	if code, _ := decodeAPIError(t, rec413); code != "payload_too_large" {
+		t.Fatalf("error code = %q, want payload_too_large", code)
+	}
+
+	// Verify no events from the rejected batch were persisted.
+	listRec := doJSONRequest(t, h, http.MethodGet, "/api/v1/groups/"+groupID+"/events?after=0", token, nil)
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("list status = %d, want %d", listRec.Code, http.StatusOK)
+	}
+	var listResp struct {
+		Events  []any `json:"events"`
+		LastSeq int64 `json:"lastSeq"`
+	}
+	if err := json.Unmarshal(listRec.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("decode list response: %v", err)
+	}
+	if listResp.LastSeq != 1 || len(listResp.Events) != 1 {
+		t.Fatalf("after 413 listResp = %+v, want LastSeq=1 and 1 event", listResp)
+	}
+
+	// A smaller split of the same 16 KiB events (<= 192 KiB client budget) succeeds.
+	splitRec := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups/"+groupID+"/events", token, map[string]any{
+		"events": oversizedEvents[:8],
+	})
+	if splitRec.Code != http.StatusOK {
+		t.Fatalf("split append status = %d, want %d; body = %s", splitRec.Code, http.StatusOK, splitRec.Body.String())
+	}
+}
+
 func TestAuthAndAntiEnumeration(t *testing.T) {
 	clk := newFakeClock(time.Unix(1_700_000_000, 0))
 	h := newTestServerWithSQLite(t, 24*time.Hour, clk)

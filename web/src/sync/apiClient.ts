@@ -2,6 +2,8 @@ import type { EncryptedEventEnvelope } from '../crypto';
 import type { AcceptedServerEvent } from '../storage';
 
 export const MAX_EVENTS_PER_PUSH = 50;
+// Stay well below the 256 KiB server request body limit (64 KiB safety headroom).
+export const MAX_PUSH_BODY_BYTES = 192 * 1024;
 export const DEFAULT_PULL_LIMIT = 500;
 export const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 
@@ -29,6 +31,10 @@ export class ApiError extends Error {
 
   get isConflict(): boolean {
     return this.kind === 'http' && this.status === 409;
+  }
+
+  get isPayloadTooLarge(): boolean {
+    return this.kind === 'http' && this.status === 413;
   }
 
   get isRetryable(): boolean {
@@ -102,6 +108,94 @@ export interface FetchApiClientOptions {
   readonly fetchFn?: typeof fetch;
   readonly baseUrl?: string;
   readonly timeoutMs?: number;
+}
+
+const utf8Encoder = new TextEncoder();
+
+function utf8ByteLength(value: string): number {
+  return utf8Encoder.encode(value).byteLength;
+}
+
+function toWireEnvelope(event: EncryptedEventEnvelope): EncryptedEventEnvelope {
+  return {
+    eventId: event.eventId,
+    v: event.v,
+    iv: event.iv,
+    payload: event.payload,
+  };
+}
+
+/**
+ * Serializes the JSON request body for `POST /api/v1/groups`.
+ */
+export function serializeCreateGroupBody(
+  groupId: string,
+  events: readonly EncryptedEventEnvelope[],
+): string {
+  return JSON.stringify({ groupId, events: events.map(toWireEnvelope) });
+}
+
+/**
+ * Serializes the JSON request body for `POST /api/v1/groups/{groupId}/events`.
+ */
+export function serializeAppendEventsBody(events: readonly EncryptedEventEnvelope[]): string {
+  return JSON.stringify({ events: events.map(toWireEnvelope) });
+}
+
+/**
+ * Measures the exact serialized UTF-8 byte size of a push request body.
+ * Pass `groupId` for `createGroup` payloads or omit it for `appendEvents` payloads.
+ */
+export function measurePushBodyBytes(
+  events: readonly EncryptedEventEnvelope[],
+  groupId?: string,
+): number {
+  const body =
+    groupId !== undefined
+      ? serializeCreateGroupBody(groupId, events)
+      : serializeAppendEventsBody(events);
+  return utf8ByteLength(body);
+}
+
+/**
+ * Selects the longest prefix of events that fits within both the event-count cap
+ * and the serialized UTF-8 JSON body byte budget. Always returns at least one event
+ * when `events` is non-empty so batching cannot stall on a single large event.
+ */
+export function selectPushEventBatch<T extends EncryptedEventEnvelope>(
+  events: readonly T[],
+  maxEvents: number = MAX_EVENTS_PER_PUSH,
+  maxBodyBytes: number = MAX_PUSH_BODY_BYTES,
+  groupId?: string,
+): T[] {
+  if (events.length === 0) {
+    return [];
+  }
+
+  const eventCap = Math.max(1, Math.floor(maxEvents));
+  const limit = Math.min(events.length, eventCap);
+  const baseBytes = measurePushBodyBytes([], groupId);
+
+  const batch: T[] = [];
+  let currentBytes = baseBytes;
+
+  for (let i = 0; i < limit; i += 1) {
+    const event = events[i];
+    if (!event) continue;
+
+    const itemBytes = utf8ByteLength(JSON.stringify(toWireEnvelope(event)));
+    const nextBytes = currentBytes + (batch.length > 0 ? 1 : 0) + itemBytes;
+
+    // Always include at least one event so a single oversized item cannot stall batching.
+    if (batch.length > 0 && nextBytes > maxBodyBytes) {
+      break;
+    }
+
+    batch.push(event);
+    currentBytes = nextBytes;
+  }
+
+  return batch;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -196,7 +290,7 @@ export class FetchApiClient implements FsplitApiClient {
         Authorization: `Bearer ${accessToken}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ groupId, events }),
+      body: serializeCreateGroupBody(groupId, events),
     });
 
     const data = (await response.json()) as {
@@ -245,7 +339,7 @@ export class FetchApiClient implements FsplitApiClient {
         Authorization: `Bearer ${accessToken}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ events }),
+      body: serializeAppendEventsBody(events),
     });
 
     return (await response.json()) as AppendEventsApiResponse;

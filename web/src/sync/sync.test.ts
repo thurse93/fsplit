@@ -6,6 +6,8 @@ import { FsplitStorage, openFsplitStorage } from '../storage';
 import {
   ApiError,
   FetchApiClient,
+  MAX_PUSH_BODY_BYTES,
+  measurePushBodyBytes,
   parseAnnouncementText,
   parseSafeHttpUrl,
   SyncEngine,
@@ -27,6 +29,16 @@ interface MockServerGroup {
   expired: boolean;
 }
 
+interface RecordedPushRequest {
+  readonly path: string;
+  readonly bytes: number;
+  readonly eventCount: number;
+  readonly status: number;
+}
+
+const SERVER_MAX_BODY_BYTES = 256 * 1024;
+const utf8Encoder = new TextEncoder();
+
 /**
  * In-memory simulation of the Go Blind-Peer HTTP API matching docs/protocol.md.
  */
@@ -38,6 +50,9 @@ class MockBlindPeerServer {
   offline = false;
   failNextPushAfterWrite = false;
   requestCount = 0;
+
+  maxBodyBytes = SERVER_MAX_BODY_BYTES;
+  readonly recordedPushRequests: RecordedPushRequest[] = [];
 
   readonly fetchFn: typeof fetch = async (input, init) => {
     this.requestCount += 1;
@@ -68,10 +83,22 @@ class MockBlindPeerServer {
       if (!token) {
         return this.errorResponse(401, 'unauthorized', 'Missing token.');
       }
-      const body = JSON.parse(String(init?.body ?? '{}')) as {
+      const rawBody = String(init?.body ?? '{}');
+      const bodyBytes = utf8Encoder.encode(rawBody).byteLength;
+      const body = JSON.parse(rawBody) as {
         groupId: string;
         events: EncryptedEventEnvelope[];
       };
+
+      if (bodyBytes > this.maxBodyBytes) {
+        this.recordedPushRequests.push({
+          path: url.pathname,
+          bytes: bodyBytes,
+          eventCount: body.events.length,
+          status: 413,
+        });
+        return this.errorResponse(413, 'payload_too_large', 'Request body too large.');
+      }
 
       const existing = this.groups.get(body.groupId);
       if (existing) {
@@ -84,10 +111,22 @@ class MockBlindPeerServer {
           !firstIncoming ||
           firstStored.eventId !== firstIncoming.eventId
         ) {
+          this.recordedPushRequests.push({
+            path: url.pathname,
+            bytes: bodyBytes,
+            eventCount: body.events.length,
+            status: 409,
+          });
           return this.errorResponse(409, 'group_conflict', 'Conflict.');
         }
 
         const accepted = this.appendIdempotent(existing, body.events);
+        this.recordedPushRequests.push({
+          path: url.pathname,
+          bytes: bodyBytes,
+          eventCount: body.events.length,
+          status: 200,
+        });
         return this.jsonResponse(200, {
           groupId: body.groupId,
           accepted,
@@ -104,6 +143,12 @@ class MockBlindPeerServer {
         throw new TypeError('Connection reset after write');
       }
 
+      this.recordedPushRequests.push({
+        path: url.pathname,
+        bytes: bodyBytes,
+        eventCount: body.events.length,
+        status: 201,
+      });
       return this.jsonResponse(201, {
         groupId: body.groupId,
         accepted,
@@ -136,10 +181,27 @@ class MockBlindPeerServer {
       }
 
       if (method === 'POST') {
-        const body = JSON.parse(String(init?.body ?? '{}')) as {
+        const rawBody = String(init?.body ?? '{}');
+        const bodyBytes = utf8Encoder.encode(rawBody).byteLength;
+        const body = JSON.parse(rawBody) as {
           events: EncryptedEventEnvelope[];
         };
+        if (bodyBytes > this.maxBodyBytes) {
+          this.recordedPushRequests.push({
+            path: url.pathname,
+            bytes: bodyBytes,
+            eventCount: body.events.length,
+            status: 413,
+          });
+          return this.errorResponse(413, 'payload_too_large', 'Request body too large.');
+        }
         if (body.events.length > 50) {
+          this.recordedPushRequests.push({
+            path: url.pathname,
+            bytes: bodyBytes,
+            eventCount: body.events.length,
+            status: 400,
+          });
           return this.errorResponse(400, 'invalid_request', 'Too many events.');
         }
         const accepted = this.appendIdempotent(group, body.events);
@@ -149,6 +211,12 @@ class MockBlindPeerServer {
           throw new TypeError('Connection reset after write');
         }
 
+        this.recordedPushRequests.push({
+          path: url.pathname,
+          bytes: bodyBytes,
+          eventCount: body.events.length,
+          status: 200,
+        });
         return this.jsonResponse(200, {
           accepted,
           lastSeq: group.events.length,
@@ -410,6 +478,123 @@ describe('SyncEngine lifecycle & synchronization', () => {
       expect(openedB.state.activeParticipants).toHaveLength(4);
       expect(openedB.group.lastSyncedSeq).toBe(5);
     }
+  });
+
+  it('splits push batches below the 256 KiB body limit', async () => {
+    const participantNames = Array.from({ length: 50 }, (_, idx) => `Participant ${idx + 1}`);
+    const created = await engineA.createLocalGroup({
+      name: 'Large Batch Group',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames,
+      selfParticipantIndex: 0,
+    });
+
+    const initialSync = await engineA.syncGroup(created.group.groupId);
+    expect(initialSync.status).toBe('synced');
+
+    // Reset recorded push history before enqueueing < 50 large events whose combined body exceeds 256 KiB.
+    server.recordedPushRequests.length = 0;
+
+    const participantIds = created.state.activeParticipants.map((p) => p.participantId);
+    const largePayloads: DomainEventPayload[] = Array.from({ length: 35 }, (_, idx) => ({
+      type: 'entry.upsert',
+      data: {
+        entryId: crypto.randomUUID(),
+        kind: 'expense',
+        description: `Large Expense ${String(idx + 1).padStart(2, '0')} ${'x'.repeat(180)}`,
+        date: '2026-08-03',
+        amount: 5000,
+        payers: participantIds.map((participantId) => ({ participantId, amount: 100 })),
+        split: {
+          mode: 'exact',
+          participants: participantIds.map((participantId) => ({ participantId, amount: 100 })),
+        },
+        updatedAt: '2026-08-03T10:00:00Z',
+      },
+    }));
+
+    const outbox = await engineA.enqueueGroupEvents(created.group.groupId, largePayloads);
+    // Sanity check: all 35 events fit under the 50-event cap but exceed the 256 KiB HTTP body limit if sent unsplit.
+    expect(outbox).toHaveLength(35);
+    expect(measurePushBodyBytes(outbox)).toBeGreaterThan(SERVER_MAX_BODY_BYTES);
+
+    const syncOutcome = await engineA.syncGroup(created.group.groupId);
+    expect(syncOutcome).toEqual({
+      status: 'synced',
+      groupStatus: 'active',
+      pulledCount: 0,
+      pushedCount: 35,
+      lastSyncedSeq: 51 + 35,
+    });
+
+    expect(server.recordedPushRequests.length).toBeGreaterThan(1);
+    for (const req of server.recordedPushRequests) {
+      expect(req.status).toBe(200);
+      expect(req.bytes).toBeLessThanOrEqual(MAX_PUSH_BODY_BYTES);
+      expect(req.bytes).toBeLessThan(SERVER_MAX_BODY_BYTES);
+    }
+    expect(await storageA.countOutboxEvents(created.group.groupId)).toBe(0);
+    expect(server.groups.get(created.group.groupId)?.events).toHaveLength(51 + 35);
+  });
+
+  it('halves batch and retries after 413', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Retry 413 Group',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    await engineA.syncGroup(created.group.groupId);
+
+    const payloads: DomainEventPayload[] = Array.from({ length: 8 }, (_, idx) => ({
+      type: 'group.meta.update',
+      data: { name: `Rename ${idx + 1}` },
+    }));
+    const outbox = await engineA.enqueueGroupEvents(created.group.groupId, payloads);
+
+    // Enforce a tighter upstream/proxy body limit so 8 and 4 events trigger 413 while 2 events succeed.
+    server.recordedPushRequests.length = 0;
+    server.maxBodyBytes = measurePushBodyBytes(outbox.slice(0, 2));
+
+    const outcome = await engineA.syncGroup(created.group.groupId);
+    expect(outcome).toEqual({
+      status: 'synced',
+      groupStatus: 'active',
+      pulledCount: 0,
+      pushedCount: 8,
+      lastSyncedSeq: 11,
+    });
+
+    // Verify halving progression on the first batch: 8 (413) -> 4 (413) -> 2 (200).
+    expect(server.recordedPushRequests.slice(0, 3)).toMatchObject([
+      { eventCount: 8, status: 413 },
+      { eventCount: 4, status: 413 },
+      { eventCount: 2, status: 200 },
+    ]);
+    expect(await storageA.countOutboxEvents(created.group.groupId)).toBe(0);
+    expect(server.groups.get(created.group.groupId)?.events).toHaveLength(11);
+
+    const loaded = await engineA.loadGroupState(created.group.groupId);
+    expect(loaded?.state.name).toBe('Rename 8');
+
+    // A single event that still exceeds the server limit fails cleanly without looping and keeps the outbox intact.
+    await engineA.enqueueGroupEvent(created.group.groupId, {
+      type: 'group.meta.update',
+      data: { name: 'Single Too Large' },
+    });
+    server.recordedPushRequests.length = 0;
+    server.maxBodyBytes = 64;
+
+    const singleFail = await engineA.syncGroup(created.group.groupId);
+    expect(singleFail.status).toBe('offline_or_error');
+    if (singleFail.status === 'offline_or_error') {
+      expect(singleFail.pendingCount).toBe(1);
+      expect(singleFail.error.isPayloadTooLarge).toBe(true);
+    }
+    expect(server.recordedPushRequests).toHaveLength(1);
+    expect(await storageA.countOutboxEvents(created.group.groupId)).toBe(1);
   });
 
   it('recovers cleanly from a dropped push response via idempotent retry and outbox deduplication', async () => {

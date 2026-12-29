@@ -28,8 +28,11 @@ import {
   ApiError,
   DEFAULT_PULL_LIMIT,
   MAX_EVENTS_PER_PUSH,
+  MAX_PUSH_BODY_BYTES,
+  measurePushBodyBytes,
+  selectPushEventBatch,
   type FsplitApiClient,
-  MetaApiResponse,
+  type MetaApiResponse,
 } from './apiClient';
 import { parseAnnouncementText, type AnnouncementToken } from './announcement';
 import { parseSafeHttpUrl } from './safeUrl';
@@ -137,6 +140,7 @@ export interface SyncEngineOptions {
   readonly now?: () => number;
   readonly pullLimit?: number;
   readonly pushBatchSize?: number;
+  readonly pushMaxBodyBytes?: number;
 }
 
 function toWireEnvelope(event: StoredOutboxEvent): EncryptedEventEnvelope {
@@ -159,6 +163,7 @@ export class SyncEngine {
   private readonly now: () => number;
   private readonly pullLimit: number;
   private readonly pushBatchSize: number;
+  private readonly pushMaxBodyBytes: number;
 
   private readonly keysCache = new Map<string, GroupKeys>();
   private readonly inFlightSyncs = new Map<string, Promise<SyncOutcome>>();
@@ -171,6 +176,7 @@ export class SyncEngine {
     this.now = options.now ?? (() => Date.now());
     this.pullLimit = options.pullLimit ?? DEFAULT_PULL_LIMIT;
     this.pushBatchSize = options.pushBatchSize ?? MAX_EVENTS_PER_PUSH;
+    this.pushMaxBodyBytes = options.pushMaxBodyBytes ?? MAX_PUSH_BODY_BYTES;
   }
 
   private async getKeysForSecret(secret: string): Promise<GroupKeys> {
@@ -550,6 +556,13 @@ export class SyncEngine {
     let pulledCount = 0;
     let pushedCount = 0;
     let needsPostPull = false;
+    let effectiveMaxBodyBytes = this.pushMaxBodyBytes;
+
+    const tightenBodyBudget = (failedBytes: number): void => {
+      if (failedBytes > 1) {
+        effectiveMaxBodyBytes = Math.min(effectiveMaxBodyBytes, failedBytes - 1);
+      }
+    };
 
     try {
       // Lifecycle 1: local_pending -> create group on server via POST /api/v1/groups
@@ -565,16 +578,22 @@ export class SyncEngine {
           };
         }
 
-        const firstBatch = outbox.slice(0, this.pushBatchSize);
-        const createRes = await this.api.createGroup(
+        const initialBatch = selectPushEventBatch(
+          outbox,
+          this.pushBatchSize,
+          effectiveMaxBodyBytes,
           groupId,
-          keys.accessToken,
-          firstBatch.map(toWireEnvelope),
+        );
+        const { batch: sentBatch, response: createRes } = await this.pushWith413Split(
+          initialBatch,
+          (envelopes) => this.api.createGroup(groupId, keys.accessToken, envelopes),
+          tightenBodyBudget,
+          groupId,
         );
 
         const committed = await this.storage.commitPushedEvents(
           groupId,
-          firstBatch,
+          sentBatch,
           createRes.accepted,
           'active',
         );
@@ -592,21 +611,29 @@ export class SyncEngine {
         lastSyncedSeq = pullRes.lastSyncedSeq;
       }
 
-      // Lifecycle 2 Step 2 (Push): drain remaining outbox in batches of up to 50 events.
+      // Lifecycle 2 Step 2 (Push): drain remaining outbox within count and serialized byte limits.
       while (true) {
         const outbox = await this.storage.listOutboxEvents(groupId);
         if (outbox.length === 0) {
           break;
         }
 
-        const batch = outbox.slice(0, this.pushBatchSize);
-        const appendRes = await this.api.appendEvents(
-          groupId,
-          keys.accessToken,
-          batch.map(toWireEnvelope),
+        const initialBatch = selectPushEventBatch(
+          outbox,
+          this.pushBatchSize,
+          effectiveMaxBodyBytes,
+        );
+        const { batch: sentBatch, response: appendRes } = await this.pushWith413Split(
+          initialBatch,
+          (envelopes) => this.api.appendEvents(groupId, keys.accessToken, envelopes),
+          tightenBodyBudget,
         );
 
-        const committed = await this.storage.commitPushedEvents(groupId, batch, appendRes.accepted);
+        const committed = await this.storage.commitPushedEvents(
+          groupId,
+          sentBatch,
+          appendRes.accepted,
+        );
         lastSyncedSeq = committed.lastSyncedSeq;
         pushedCount += committed.committedCount;
 
@@ -666,6 +693,30 @@ export class SyncEngine {
       }
 
       throw error;
+    }
+  }
+
+  private async pushWith413Split<T>(
+    initialBatch: readonly StoredOutboxEvent[],
+    send: (envelopes: readonly EncryptedEventEnvelope[]) => Promise<T>,
+    onPayloadTooLarge: (failedBytes: number) => void,
+    groupIdForMeasurement?: string,
+  ): Promise<{ readonly batch: readonly StoredOutboxEvent[]; readonly response: T }> {
+    let batch = initialBatch;
+
+    while (true) {
+      const envelopes = batch.map(toWireEnvelope);
+      try {
+        const response = await send(envelopes);
+        return { batch, response };
+      } catch (error) {
+        if (error instanceof ApiError && error.isPayloadTooLarge && batch.length > 1) {
+          onPayloadTooLarge(measurePushBodyBytes(envelopes, groupIdForMeasurement));
+          batch = batch.slice(0, Math.floor(batch.length / 2));
+          continue;
+        }
+        throw error;
+      }
     }
   }
 

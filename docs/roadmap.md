@@ -1,6 +1,6 @@
 * **Aktuelle Phase:** Abschluss v1
-* **Aktive Notebook-Quellen:** 
-* **Exakter nächster Schritt:**
+* **Aktive Notebook-Quellen:** `meta.md`, `specs.md`, `web_core.md`, `web_ui_shared.md` *(genaue Profil-Liste im Abschnitt WP-02 abgleichen)*
+* **Exakter nächster Schritt:** WP-02 (F-02) – Nicht entschlüsselbare Events isolieren und Gruppe öffnbar halten
 
 ---
 
@@ -10,8 +10,7 @@
 
 | Paket | Priorität | Findings | Spec vor Code? | Abhängig von | Kurzbeschreibung |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| WP-01 | P0 | F-01 | Ja – `docs/protocol.md` §5/§8.1 | — | Push-Batches am 256-KiB-Body-Limit ausrichten und 413 mit Batch-Split behandeln |
-| WP-02 | P0 | F-02 | Ja – `docs/protocol.md` §8.1/§8.2, `docs/ui.md` §5.1 | WP-01 | Nicht entschlüsselbare Events isolieren; Gruppe bleibt öffnbar |
+| WP-02 | P0 | F-02 | Ja – `docs/protocol.md` §8.1/§8.2, `docs/ui.md` §5.1 | — | Nicht entschlüsselbare Events isolieren; Gruppe bleibt öffnbar |
 | WP-03 | P0 | F-03 | Ja – `docs/protocol.md` §8.1/§8.3 | WP-02 | Retrybares 404 für importierte, noch nicht angelegte Gruppen |
 | WP-04 | P1 | F-04, F-12 | Ja – `docs/ui.md` §6.5 | — | Fokus-Trap/Escape im Bestätigungsdialog und Fokusführung der Tabs |
 | WP-05 | P1 | F-05, F-06 | Nein | WP-04 | 44-px-Touch-Targets und Safe-Area-Padding des Sticky-Headers |
@@ -24,21 +23,6 @@
 | WP-12 | P2 | F-15 | Nein | — | Physische Gradient-Richtung in `ShareGroupSheet` durch logische ersetzen |
 
 ### Arbeitspakete
-
-#### WP-01: Push-Batches am 256-KiB-Body-Limit ausrichten und 413 behandeln
-*(Priorität: P0 | Findings: F-01)*
-
-- **Spec vor Code?:** Ja – zuerst `docs/protocol.md` (Abschnitt 5 und 8.1) um das clientseitige Byte-Budget ergänzen.
-- **Betroffene Dateien:**
-  - Produktion: `web/src/sync/engine.ts` (`runSingleSyncCycle`, `pushBatchSize`), `web/src/sync/apiClient.ts` (`appendEvents`, neuer Serialisierungs-Helfer)
-  - Doku: `docs/protocol.md` (§5, §8.1)
-  - Tests: `web/src/sync/sync.test.ts`, `internal/server/groups_test.go`
-- **Benötigte Notebook-Quellen:**
-  - Snapshot-Profile: `meta`, `specs`, `web_core`, `backend`
-  - `web_ui_focus`: nicht benötigt
-  - Manuell im Chat: `web/src/sync/sync.test.ts`, `internal/server/groups_test.go`
-- **Start-Briefing für den Umsetzungs-Chat:** Arbeitspaket WP-01 (F-01): Der Client pusht Outbox-Events in Batches, die das serverseitige 256-KiB-Body-Limit überschreiten können; dadurch antwortet der Server mit 413 und der Sync bleibt dauerhaft stehen. Implementiere in `web/src/sync/engine.ts`/`apiClient.ts` ein serialisiertes Byte-Budget deutlich unter 256 KiB und behandle 413 durch Halbieren des Batches mit erneutem Versuch. Ergänze die Spec-Klarstellung in `docs/protocol.md` §5/§8.1 sowie Tests in `web/src/sync/sync.test.ts` und `internal/server/groups_test.go`. Nicht Teil des Pakets: Änderungen an der Server-Limitlogik selbst oder an anderen Sync-Fehlern.
-- **Verifikation (Definition of Done):** `make lint`, `make test-web`, `make test-go`, `make build`. Neue Tests: `sync.test.ts` → „splits push batches below the 256 KiB body limit“, „halves batch and retries after 413“; `groups_test.go` → `TestAppendEventsRejectsBodyOver256KiB`.
 
 #### WP-02: Nicht entschlüsselbare Events isolieren und Gruppe öffnbar halten
 *(Priorität: P0 | Findings: F-02)*

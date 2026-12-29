@@ -267,8 +267,8 @@ Jeder Eintrag wird als **unteilbare Einheit** geschrieben.
 * **Projektion:** Alle bestätigten Server-Events werden strikt in aufsteigender `seq`-Reihenfolge reduziert; darauf
   aufbauend werden lokal noch nicht synchronisierte Outbox-Events in lokaler Erstellungsreihenfolge für die sofortige
   Anzeige angewendet.
-* **Last-Write-Wins (LWW):** Ein `entry.upsert` überschreibt den vorherigen Zustand derselben `entryId` vollständig (
-  inkl. Reaktivierung nach einem vorherigen `entry.delete`). Bei paralleler Offline-Bearbeitung gewinnt deterministisch
+* **Last-Write-Wins (LWW):** Ein `entry.upsert` überschreibt den vorherigen Zustand derselben `entryId` vollständig
+  (inkl. Reaktivierung nach einem vorherigen `entry.delete`). Bei paralleler Offline-Bearbeitung gewinnt deterministisch
   die später beim Server eingetroffene Version (höhere `seq`).
 * **Undo-Mechanik:** Das kurzfristige „Rückgängig“ nach dem Löschen erzeugt einfach ein neues `entry.upsert`-Event mit
   dem zuvor gesicherten Snapshot des Eintrags (kein separater Papierkorb, keine blockierte Outbox).
@@ -291,8 +291,8 @@ Sämtliche Berechnungen erfolgen ausschließlich in **Ganzzahlen** (kleinste Wä
     1. Beteiligte aufsteigend lexikografisch nach `participantId` (ASCII/Codepoint-Sortierung) ordnen.
     2. Basisanteil $b = \lfloor A / n \rfloor$, Rest $r = A \bmod n$.
     3. Die ersten $r$ Beteiligten erhalten $b + 1$, die übrigen $b$.
-* **`shares` (Größter-Rest-Verfahren / Hamilton):** Bei Betrag $A$, Gewichten $w_i \in \mathbb{N}^+$und $W = \sum w_i$ (
-  Zwischenprodukte mit `BigInt` berechnen):
+* **`shares` (Größter-Rest-Verfahren / Hamilton):** Bei Betrag $A$, Gewichten $w_i \in \mathbb{N}^+$und $W = \sum w_i$
+  (Zwischenprodukte mit `BigInt` berechnen):
     1. Basisanteil $b_i = \lfloor (A \cdot w_i) / W \rfloor$ und ganzzahliger Rest $r_i = (A \cdot w_i) \bmod W$.
     2. Rest-Cents $d = A - \sum b_i$ einzeln (+1) an die $d$ Beteiligten mit dem größten $r_i$ verteilen; bei
        identischem $r_i$ gewinnt die lexikografisch kleinere `participantId`.
@@ -323,14 +323,15 @@ Ziel ist die minimale Anzahl an Transfers zur vollständigen Begleichung aller S
 
 ## 5. Leitplanken & Technische Limits
 
-| Parameter                             | Limit                       | Durchsetzung & Begründung                                                                                   |
-|:--------------------------------------|:----------------------------|:------------------------------------------------------------------------------------------------------------|
-| **Max. aktive Teilnehmer pro Gruppe** | **50**                      | Clientseitig erzwungen; schützt Bedienung und Event-Größe                                                   |
-| **Max. Ciphertext-Größe pro Event**   | **16 KiB (16.384 Bytes)**   | Server prüft dekodierte `payload`-Größe; voll belegter 50-Personen-Eintrag liegt bei ~4–5 KiB (> 3× Puffer) |
-| **Max. Events pro Push-Request**      | **50 Events**               | Server lehnt größere Batches mit `400 Bad Request` ab                                                       |
-| **Max. HTTP-Request-Body**            | **256 KiB (262.144 Bytes)** | Server erzwingt Limit via `http.MaxBytesReader` (`413 Payload Too Large`)                                   |
-| **Max. Events pro Pull-Seite**        | **500 Events**              | Server-Pagination über `hasMore: true`                                                                      |
-| **Max. Einträge pro Gruppe**          | **Kein fachliches Limit**   | Bewusst unbegrenzt für langlebige Gruppen                                                                   |
+| Parameter                             | Limit                       | Durchsetzung & Begründung                                                                                            |
+|:--------------------------------------|:----------------------------|:---------------------------------------------------------------------------------------------------------------------|
+| **Max. aktive Teilnehmer pro Gruppe** | **50**                      | Clientseitig erzwungen; schützt Bedienung und Event-Größe                                                            |
+| **Max. Ciphertext-Größe pro Event**   | **16 KiB (16.384 Bytes)**   | Server prüft dekodierte `payload`-Größe; voll belegter 50-Personen-Eintrag liegt bei ~4–5 KiB (> 3× Puffer)          |
+| **Max. Events pro Push-Request**      | **50 Events**               | Server lehnt größere Batches mit `400 Bad Request` ab; Client teilt Batches zusätzlich anhand des Byte-Budgets       |
+| **Max. HTTP-Request-Body**            | **256 KiB (262.144 Bytes)** | Server erzwingt Limit via `http.MaxBytesReader` (`413 Payload Too Large`)                                            |
+| **Client-Push-Byte-Budget**           | **192 KiB (196.608 Bytes)** | Client begrenzt serialisierte Push-Request-Bodies (`POST /api/v1/groups` & `POST .../events`) deutlich unter 256 KiB |
+| **Max. Events pro Pull-Seite**        | **500 Events**              | Server-Pagination über `hasMore: true`                                                                               |
+| **Max. Einträge pro Gruppe**          | **Kein fachliches Limit**   | Bewusst unbegrenzt für langlebige Gruppen                                                                            |
 
 ---
 
@@ -486,7 +487,8 @@ Wird ausschließlich von Clients im Zustand `local_pending` aufgerufen.
       `USD, EUR, GBP, CHF, JPY, CAD, AUD, PLN, CZK, SEK, NOK, DKK`).
       Der Client filtert die Liste gegen die vom Browser unterstützten ISO-4217-Codes, cached sie lokal in IndexedDB
       (`appState.popularCurrencies`) und nutzt den ersten gültigen Code als Vorauswahl für neue Gruppen.
-    * **`legal`:** Immer als Objekt mit den Feldern `privacyUrl` und `imprintUrl` enthalten (`string | null`). Nicht konfigurierte Links werden als `null` serialisiert.
+    * **`legal`:** Immer als Objekt mit den Feldern `privacyUrl` und `imprintUrl` enthalten (`string | null`). Nicht
+      konfigurierte Links werden als `null` serialisiert.
 
 #### `GET /healthz` — Healthcheck
 
@@ -692,15 +694,21 @@ CREATE TABLE IF NOT EXISTS events
 Die vier Zustände aus `docs/architecture.md` werden clientseitig wie folgt gesteuert:
 
 1. **`local_pending`:** Offline neu angelegte Gruppe. Beim Sync sendet der Client den ersten Outbox-Batch (max. 50
-   Events) an `POST /api/v1/groups`. Bei `201`/`200` wechselt der Zustand auf `active`; weitere Outbox-Batches folgen
-   über `POST /api/v1/groups/{groupId}/events`.
+   Events und max. 192 KiB serialisierter UTF-8-JSON-Body; mindestens 1 Event) an `POST /api/v1/groups`. Bei
+   `201`/`200` wechselt der Zustand auf `active`; weitere Outbox-Batches folgen über
+   `POST /api/v1/groups/{groupId}/events`.
 2. **`active`:** Synchronisationszyklus pro Trigger (Öffnen, Sichtbarkeitswechsel/`visibilitychange`, nach eigener
    Eingabe, manueller Refresh):
     * **Schritt 1 (Pull):** `GET .../events?after=lastSyncedSeq` in einer Schleife bis `hasMore === false`.
-    * **Schritt 2 (Push):** Vorhandene Outbox-Events in Batches zu max. 50 Events an `POST .../events` senden;
-      bestätigte Events aus der Outbox ins lokale Event-Log übernehmen.
+    * **Schritt 2 (Push):** Vorhandene Outbox-Events in Batches zu max. 50 Events und max. 192 KiB serialisiertem
+      UTF-8-JSON-Body (mindestens 1 Event) an `POST .../events` senden; bestätigte Events aus der Outbox ins lokale
+      Event-Log übernehmen.
     * **Schritt 3 (Nach-Pull):** Hat sich `lastSeq` beim Push über die eigene erwartete Sequenz hinaus erhöht (parallele
       Schreibvorgänge anderer Geräte), erfolgt ein abschließender Pull.
+    * **413-Fallback bei Push-Requests:** Antwortet der Server (oder ein vorgelagerter Proxy) bei `POST /api/v1/groups`
+      oder `POST .../events` mit `413 Payload Too Large` und enthält der Batch mehr als 1 Event, halbiert der Client die
+      Batch-Größe (`floor(n / 2)`) und wiederholt den Request. Bleibt selbst ein einzelnes Event bei `413`, bricht der
+      Sync-Durchlauf als Fehler ab und die Outbox bleibt vollständig erhalten.
     * Liefert einer der Aufrufe `404 Not Found`, wechselt die Gruppe endgültig in **`expired`** (keine weiteren
       Sync-Versuche, keine Bearbeitung mehr, lokal dauerhaft lesbar).
     * Bei Netzwerkfehlern, Timeouts oder `5xx` bleibt der Zustand unverändert und die Outbox vollständig erhalten.
@@ -812,14 +820,19 @@ Alle Konfigurationswerte werden über Umgebungsvariablen gesteuert.
       zusätzliche Angabe von `FSPLIT_POSTGRES_PASSWORD` oder `FSPLIT_POSTGRES_PASSWORD_FILE` ein Startfehler (kein
       stilles Überschreiben). Die Prüfung erfolgt direkt auf dem DSN-String, damit unabhängige `PG*`-Variablen der
       Umgebung (z. B. `PGPASSWORD`) keinen Fehlalarm auslösen.
-* **Datei-Einleseregel (`*_PASSWORD_FILE`):** Beim Lesen werden ausschließlich abschließende Zeilenumbrüche
-  (`\r\n`/`\n`) entfernt (keine Leerzeichen trimmen). Eine nicht lesbare oder danach leere Datei führt zum Startfehler.
+* **Datei-Einleseregel (`*_PASSWORD_FILE`):** Beim Lesen werden ausschließlich abschließende Zeilenumbrüche (`\r\n`/
+  `\n`) entfernt (keine Leerzeichen trimmen). Eine nicht lesbare oder danach leere Datei führt zum Startfehler.
   Das Passwort wird im Code direkt in `pgxpool.Config.ConnConfig.Password` gesetzt (kein URL-Escaping nötig).
 
 **Validierungsregeln (`FSPLIT_PRIVACY_URL`, `FSPLIT_IMPRINT_URL`):**
-  * Führender und nachfolgender Whitespace wird entfernt; ein leerer Wert deaktiviert den jeweiligen Link (`null` in `/api/v1/meta`).
-  * Nicht-leere Werte müssen eine gültige absolute URL mit Schema `http` oder `https`, nicht-leerem Host, ohne eingebetteten Whitespace oder Steuerzeichen und mit maximal 2048 Zeichen sein. Ungültige Werte brechen den Serverstart sofort mit einer Fehlermeldung ab (*Fail-Fast*).
-  * Für öffentliche Instanzen wird empfohlen, Datenschutz- und Impressumsseiten auf einer separaten Domain oder Subdomain (z. B. `https://legal.example.com/...`) zu hosten, damit sie außerhalb des PWA-Service-Worker-Scopes liegen.
+
+* Führender und nachfolgender Whitespace wird entfernt; ein leerer Wert deaktiviert den jeweiligen Link (`null` in
+  `/api/v1/meta`).
+* Nicht-leere Werte müssen eine gültige absolute URL mit Schema `http` oder `https`, nicht-leerem Host, ohne
+  eingebetteten Whitespace oder Steuerzeichen und mit maximal 2048 Zeichen sein. Ungültige Werte brechen den Serverstart
+  sofort mit einer Fehlermeldung ab (*Fail-Fast*).
+* Für öffentliche Instanzen wird empfohlen, Datenschutz- und Impressumsseiten auf einer separaten Domain oder Subdomain
+  (z. B. `https://legal.example.com/...`) zu hosten, damit sie außerhalb des PWA-Service-Worker-Scopes liegen.
 
 ## 10. Backend-Logging & Datensparsamkeit
 
