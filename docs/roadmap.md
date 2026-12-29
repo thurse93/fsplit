@@ -8,35 +8,59 @@
 
 ### Übersichtstabelle
 
-| Paket  | Spec vor Code? | Abhängig von | Kurzbeschreibung |
-| :---   | :--- | :--- | :--- |
+| Paket | Spec vor Code? | Abhängig von | Kurzbeschreibung |
+| :--- | :--- | :--- | :--- |
+| **WP-01** | Nein *(internes Refactoring, `docs/protocol.md` §3.2 unverändert)* | – | Zentrale Event-Registry in `web/src/domain/` einführen (`parseEntryDeleteData` ergänzen, Parser & Reducer-Handler zentral bündeln, `switch` in `reducer.ts` ablösen) |
+| **WP-02** | Nein | WP-01 | `SyncEngine` (`createLocalGroup`, `enqueueGroupEvents`) fail-fast an die zentrale Event-Validierung anbinden und den `group.meta.update`-Sonderfall für `cachedName` zentralisieren |
 
-### Arbeitspakete
+---
 
-#### WP-00: <Titel>
+#### WP-01: Zentrale Event-Registry im Domänenkern
 
-- **Spec vor Code?:** <Ja / Nein (mit kurzer Begründung)>
-- **Betroffene Dateien:**
-  - Produktion: <keine / `pfad/zur/dateiA.tsx`, `pfad/zur/dateiB.go`, ...>
-  - Doku: <keine / `docs/dokuseite.md`, ..>
-  - Tests: <keine / `pfad/zum/testA.test.ts`, `pfad/zum/testB_test.go`, ...>
-- **Benötigte Notebook-Quellen:**
-  - Snapshot-Profile: <`meta.md`, `spec.md`, ...>
-  - `web_ui_focus`: `UI_FOCUS_INCLUDE="pfad/zur/fokusdatei.ts,pfad/zur/anderenFokusdatei.tsx"`
-  - Manuell im Chat: <kein / `pfad/zur/date`, ...>
-- **Start-Briefing für den Umsetzungs-Chat:** <Knappe aber vollständige Beschreibung der Aufgabe>
-- **Verifikation (Definition of Done):** <`make lint`, `make test-web`, ... / Neuer Test: `einTest.test.ts` → „prüfe XY ab“>
+* **Spec vor Code:** Nein *(Protokoll und Event-Format aus `docs/protocol.md` §3.2 bleiben unverändert)*
+* **Abhängig von:** –
+* **Ziel:** Alle v1-Eventtypen (`group.init`, `group.meta.update`, `participant.upsert`, `participant.delete`, `entry.upsert`, `entry.delete`) an einer einzigen Stelle in `web/src/domain/` registrieren, sodass Typen, Validierung und Projektions-Handler nicht mehr auseinanderdriften.
+* **Betroffene Dateien:**
+  * `web/src/domain/types.ts`
+  * `web/src/domain/validation.ts`
+  * `web/src/domain/reducer.ts`
+  * `web/src/domain/index.ts`
+  * *(optional neu)* `web/src/domain/eventRegistry.ts`
+  * Domain-Unit-Tests in `web/src/domain/`
+* **Umsetzung:**
+  1. `parseEntryDeleteData` in `web/src/domain/validation.ts` ergänzen (analog zu `parseParticipantDeleteData`) und die Inline-Prüfung aus `reducer.ts` entfernen.
+  2. Schlanke, abhängigkeitsfreie, typisierte Event-Registry einführen, die pro `DomainEventPayload['type']` Parser und Reducer-Handler bündelt und Vollständigkeit gegen `DomainEventPayload` zur Compile-Zeit erzwingt.
+  3. Zentralen Einstiegspunkt `parseDomainEventPayload(raw: unknown): DomainEventPayload | null` aus `web/src/domain/index.ts` exportieren.
+  4. Den manuellen `switch (eventType)` in `projectGroupState` (`reducer.ts`) durch den Registry-Lookup ersetzen; unbekannte Eventtypen und unbekannte Zusatzfelder werden weiterhin still ignoriert (Forward-Compatibility).
+* **Akzeptanzkriterien & Tests:**
+  * Alle bestehenden Reducer-, LWW-, Konflikt- und Forward-Compatibility-Tests bleiben ohne Anpassung der Fachlogik grün.
+  * Neue Unit-Tests decken `parseEntryDeleteData` und `parseDomainEventPayload` ab (gültige Payloads, ungültige Felder, unbekannter `type`, Zusatzfelder).
+  * Ein fehlender Registry-Eintrag für einen Eventtyp aus `DomainEventPayload` wird von `tsc --noEmit` als Compile-Fehler gemeldet.
+
+#### WP-02: Schreibpfad der `SyncEngine` an die Event-Registry anbinden
+
+* **Spec vor Code:** Nein
+* **Abhängig von:** WP-01
+* **Ziel:** Verhindern, dass fehlerhafte Payloads verschlüsselt in die Outbox gelangen, und Event-spezifische Metadaten-Logik aus `SyncEngine` herauslösen.
+* **Betroffene Dateien:**
+  * `web/src/sync/engine.ts`
+  * `web/src/sync/sync.test.ts`
+  * *(optional kleiner Metadaten-Helper in `web/src/domain/`)*
+* **Umsetzung:**
+  1. In `SyncEngine.enqueueGroupEvents` jedes übergebene `DomainEventPayload` vor `encryptEvent` über die zentrale Event-Validierung aus WP-01 prüfen und normalisieren (*fail-fast* mit klarem Fehler, bevor eine IndexedDB-Transaktion geöffnet wird).
+  2. `SyncEngine.createLocalGroup` konsistent über dieselbe zentrale Event-Validierung führen, statt Einzelparser parallel zu verdrahten.
+  3. Die Sonderabfrage `payload.type === 'group.meta.update'` für das `cachedName`-Update aus `enqueueGroupEvents` in einen zentralen Helper (z. B. `extractGroupMetadataPatch(payload)`) auslagern.
+* **Akzeptanzkriterien & Tests:**
+  * `enqueueGroupEvents` weist ungültige Payloads vor dem Verschlüsseln ab, ohne Einträge in `outbox` anzulegen oder `cachedName` zu verändern.
+  * Normalisierte Werte (z. B. getrimmter Gruppenname) werden identisch im verschlüsselten Payload und im lokalen `cachedName`-Patch gespeichert.
+  * Alle bestehenden Tests in `web/src/sync/sync.test.ts` sowie neue Tests für Fail-Fast-Validierung und `cachedName`-Patch laufen grün (`npx tsc --noEmit`, ESLint und Vitest ohne Fehler).
 
 ---
 
 ## Abschnitt B: Architektur- & Wartbarkeits-Notizen für Post-v1
 
-1. **Event-Schema und Validierung zentralisieren**
-   - **Betroffene Stellen:** `web/src/domain/types.ts`, `web/src/domain/validation.ts`, `web/src/domain/reducer.ts`, `web/src/sync/engine.ts`, `docs/protocol.md` §3.2.
-   - **Warum es später wehtut:** Multi-Payer-UI und neue Eventtypen müssen heute Typen, Validierung, Reducer und Pending-Overlay parallel erweitern; Drift zwischen Schema und Projektion ist vorprogrammiert.
-   - **Sinnvoller Zeitpunkt/Hebel:** Vor dem ersten Multi-Payer-UI-Paket eine zentrale Event-Schema-Tabelle/Validator-Schicht einführen, in der neue Eventtypen nur einmal registriert werden.
 
-2. **i18n-Namespaces und Key-Parität für weitere Sprachen/RTL**
+1. **i18n-Namespaces und Key-Parität für weitere Sprachen/RTL**
    - **Betroffene Stellen:** `web/src/i18n/en.ts`, `web/src/i18n/de.ts`, `web/src/i18n/core.ts`, `web/src/components/*`, `web/src/screens/*`.
    - **Warum es später wehtut:** Flache Keys ohne automatisierten Paritäts-/Plural-Test lassen Key-Drift und fehlende RTL-Texte erst beim Sprachpaket auffallen.
    - **Sinnvoller Zeitpunkt/Hebel:** Beim ersten zusätzlichen Sprachpaket Namespaces, Key-Paritätstest und RTL-Lint-Guard einführen.
