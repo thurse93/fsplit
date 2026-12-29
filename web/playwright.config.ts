@@ -48,9 +48,17 @@ export default defineConfig({
         viewport: { width: 390, height: 844 },
       },
     },
+    {
+      name: 'webkit',
+      use: {
+        ...devices['iPhone 14'],
+        // Verify WebCrypto, IndexedDB, and core flows on WebKit with a compact phone viewport.
+        viewport: { width: 390, height: 844 },
+      },
+    },
   ],
   webServer: {
-    command: '../build/fsplit',
+    command: process.env.FSPLIT_E2E_BINARY ?? '../build/fsplit',
     env: {
       FSPLIT_LISTEN_ADDR: `127.0.0.1:${port}`,
       FSPLIT_SQLITE_PATH: sqlitePath,

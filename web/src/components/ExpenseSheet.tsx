@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useId, useMemo, useRef, useState } from 'preact/hooks';
 import {
   calculateExpenseSplit,
   type ExpenseEntry,
@@ -104,7 +104,7 @@ export function ExpenseSheet({
   const [submitting, setSubmitting] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) {
       initializedSessionRef.current = null;
       return;

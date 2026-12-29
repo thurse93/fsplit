@@ -669,6 +669,65 @@ describe('SyncEngine lifecycle & synchronization', () => {
     expect(server.groups.get(created.group.groupId)?.events).toHaveLength(3);
   });
 
+  it('handles 409 group_conflict as conflict outcome', async () => {
+    server.offline = true;
+    const created = await engineA.createLocalGroup({
+      name: 'Conflicting Group',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    expect(created.group.status).toBe('local_pending');
+    expect(created.pendingCount).toBe(3);
+
+    // Pre-populate the same groupId on the server with a different access token and init event
+    // so POST /api/v1/groups responds with 409 group_conflict.
+    server.groups.set(created.group.groupId, {
+      accessToken: 'different-server-access-token',
+      events: [
+        {
+          seq: 1,
+          eventId: crypto.randomUUID(),
+          v: 1,
+          iv: 'AAAAAAAAAAAAAAAA',
+          payload: 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB',
+        },
+      ],
+      expired: false,
+    });
+    server.recordedPushRequests.length = 0;
+    server.offline = false;
+
+    const outcome = await engineA.syncGroup(created.group.groupId);
+    expect(outcome.status).toBe('conflict');
+    if (outcome.status === 'conflict') {
+      expect(outcome.groupStatus).toBe('local_pending');
+      expect(outcome.pendingCount).toBe(3);
+      expect(outcome.error).toBeInstanceOf(ApiError);
+      expect(outcome.error.kind).toBe('http');
+      expect(outcome.error.status).toBe(409);
+      expect(outcome.error.code).toBe('group_conflict');
+      expect(outcome.error.isConflict).toBe(true);
+    }
+
+    expect(server.recordedPushRequests).toMatchObject([
+      { path: '/api/v1/groups', eventCount: 3, status: 409 },
+    ]);
+
+    // Local group remains in local_pending with its outbox intact and readable.
+    const stored = await storageA.getGroup(created.group.groupId);
+    expect(stored?.status).toBe('local_pending');
+    expect(stored?.lastSyncedSeq).toBe(0);
+    expect(await storageA.countOutboxEvents(created.group.groupId)).toBe(3);
+    expect(await storageA.listConfirmedEvents(created.group.groupId)).toEqual([]);
+
+    const loaded = await engineA.loadGroupState(created.group.groupId);
+    expect(loaded?.state.initialized).toBe(true);
+    expect(loaded?.state.name).toBe('Conflicting Group');
+    expect(loaded?.pendingCount).toBe(3);
+  });
+
   it('transitions active group permanently to expired on 404 (zombie-group protection) with no further requests', async () => {
     const created = await engineA.createLocalGroup({
       name: 'Expiring Group',

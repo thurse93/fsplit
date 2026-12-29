@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { registerSilentPwa, requestPersistentStorage, type VisibilityDocumentLike } from './pwa';
+import {
+  registerSilentPwa,
+  requestPersistentStorage,
+  ServiceWorkerContainerLike,
+  ServiceWorkerRegistrationLike,
+  type VisibilityDocumentLike,
+} from './pwa';
 
 function createFakeDoc(initialState: DocumentVisibilityState = 'visible') {
   let state: DocumentVisibilityState = initialState;
@@ -126,5 +132,78 @@ describe('registerSilentPwa', () => {
     expect(update).toHaveBeenCalledTimes(1);
 
     dispose();
+  });
+
+  it('checks for SW update on visibilitychange', async () => {
+    const update = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+    const registration: ServiceWorkerRegistrationLike = { update };
+
+    let resolveRegister: ((reg: ServiceWorkerRegistrationLike) => void) | undefined;
+    const register = vi.fn(
+      () =>
+        new Promise<ServiceWorkerRegistrationLike>((resolve) => {
+          resolveRegister = resolve;
+        }),
+    );
+    const serviceWorker: ServiceWorkerContainerLike = { register };
+
+    const listeners = new Set<() => void>();
+    let visibilityState: DocumentVisibilityState = 'hidden';
+    const doc: VisibilityDocumentLike = {
+      get visibilityState() {
+        return visibilityState;
+      },
+      addEventListener: vi.fn((type, listener) => {
+        if (type === 'visibilitychange') {
+          listeners.add(listener);
+        }
+      }),
+      removeEventListener: vi.fn((type, listener) => {
+        if (type === 'visibilitychange') {
+          listeners.delete(listener);
+        }
+      }),
+    };
+
+    const fireVisibilityChange = (nextState: DocumentVisibilityState) => {
+      visibilityState = nextState;
+      for (const listener of listeners) {
+        listener();
+      }
+    };
+
+    const dispose = registerSilentPwa({
+      enabled: true,
+      serviceWorker,
+      doc,
+    });
+
+    expect(register).toHaveBeenCalledWith('/sw.js', { scope: '/' });
+    expect(update).not.toHaveBeenCalled();
+
+    // Returning to foreground before register() settles queues one update check.
+    fireVisibilityChange('visible');
+    expect(update).not.toHaveBeenCalled();
+
+    resolveRegister?.(registration);
+    await Promise.resolve();
+    expect(update).toHaveBeenCalledTimes(1);
+
+    // Backgrounding must not trigger an update check.
+    fireVisibilityChange('hidden');
+    expect(update).toHaveBeenCalledTimes(1);
+
+    // Returning to foreground after registration triggers another update check,
+    // and rejected update() calls are swallowed silently.
+    update.mockRejectedValueOnce(new Error('offline'));
+    fireVisibilityChange('visible');
+    await Promise.resolve();
+    expect(update).toHaveBeenCalledTimes(2);
+
+    // Cleanup detaches the listener and ignores subsequent visibility events.
+    dispose();
+    expect(doc.removeEventListener).toHaveBeenCalledTimes(1);
+    fireVisibilityChange('visible');
+    expect(update).toHaveBeenCalledTimes(2);
   });
 });

@@ -336,7 +336,7 @@ should be backed up regularly.
 
 - **Go** (version defined in `go.mod`)
 - **Node.js & npm** (see `web/package.json`)
-- **Docker** *(optional, for local PostgreSQL tests and container builds)*
+- **Docker** *(optional, for local PostgreSQL tests, WebKit E2E tests, and container builds)*
 
 ### First-Time Setup
 
@@ -388,17 +388,18 @@ make dev-web
 
 ### Testing & Code Quality
 
-| Command                 | Description                                                                                                                       |
-|:------------------------|:----------------------------------------------------------------------------------------------------------------------------------|
-| `make build`            | Builds `web/dist` and compiles the single binary to `./build/fsplit`.                                                             |
-| `make format`           | Formats Go (`gofmt`) and frontend files, including auto-fixable lint rules.                                                       |
-| `make lint`             | Runs `gofmt` check, `go vet`, frontend format/lint checks, and TypeScript `typecheck`.                                            |
-| `make test-go`          | Runs Go tests with `-race` (skips PostgreSQL integration tests unless `FSPLIT_TEST_POSTGRES_DSN` is set).                         |
-| `make test-go-postgres` | Runs the PostgreSQL tests with `-race` against an ephemeral container (or an existing DSN).   |
-| `make test-web`         | Runs Vitest unit and component tests.                                                                                             |
-| `make test-e2e`         | Builds `./build/fsplit` and runs the Playwright E2E test suite.                                                                   |
-| `make test`             | Runs the default test suites (`test-go`, `test-web`, `test-e2e`). Run `make test-go-postgres` separately to verify PostgreSQL.    |
-| `make clean`            | Removes `build/`, `web/dist/*`, and Playwright test artifacts.                                                                    |
+| Command                 | Description                                                                                                                                                           |
+|:------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `make build`            | Builds `web/dist` and compiles the single binary to `./build/fsplit`.                                                                                                 |
+| `make format`           | Formats Go (`gofmt`) and frontend files, including auto-fixable lint rules.                                                                                           |
+| `make lint`             | Runs `gofmt` check, `go vet`, frontend format/lint checks, and TypeScript `typecheck`.                                                                                |
+| `make test-go`          | Runs Go tests with `-race` (skips PostgreSQL integration tests unless `FSPLIT_TEST_POSTGRES_DSN` is set).                                                             |
+| `make test-go-postgres` | Runs the PostgreSQL tests with `-race` against an ephemeral container (or an existing DSN).                                                                           |
+| `make test-web`         | Runs Vitest unit and component tests.                                                                                                                                 |
+| `make test-e2e`         | Builds `./build/fsplit` and runs the Playwright E2E test suite in Chromium.                                                                                           |
+| `make test-e2e-webkit`  | Builds a static Linux binary and runs the Playwright E2E test suite in WebKit inside an ephemeral Playwright container (or natively via `FSPLIT_E2E_WEBKIT_NATIVE=1`). |
+| `make test`             | Runs the default test suites (`test-go`, `test-web`, `test-e2e`). Run `make test-go-postgres` and `make test-e2e-webkit` separately to verify PostgreSQL and WebKit.  |
+| `make clean`            | Removes `build/`, `web/dist/*`, and Playwright test artifacts.                                                                                                        |
 
 ### Developing & Testing with Local PostgreSQL
 

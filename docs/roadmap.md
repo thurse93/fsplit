@@ -1,6 +1,6 @@
 * **Aktuelle Phase:** Abschluss v1
-* **Aktive Notebook-Quellen:** `meta.md`, `e2e.md`, `web_core.md`, `web_ui_shared`
-* **Exakter nächster Schritt:** WP-10: Verbleibende Testlücken: 409-Konflikt, Netzabbruch, WebKit, SW-Update
+* **Aktive Notebook-Quellen:** `meta.md`, `specs.md`
+* **Exakter nächster Schritt:** WP-11: Doku-Widersprüche in `architecture.md`, `roadmap.md` und `ui.md` bereinigen
 
 ---
 
@@ -10,25 +10,10 @@
 
 | Paket | Priorität | Findings | Spec vor Code? | Abhängig von | Kurzbeschreibung |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| WP-10 | P1 | F-11 | Nein | WP-07 | Verbleibende Testlücken: 409, Netzabbruch, WebKit, SW-Update |
 | WP-11 | P2 | F-13, F-14, F-16 | Nein | — | Doku-Widersprüche in `architecture.md`, `roadmap.md` und `ui.md` bereinigen |
 | WP-12 | P2 | F-15 | Nein | — | Physische Gradient-Richtung in `ShareGroupSheet` durch logische ersetzen |
 
 ### Arbeitspakete
-
-#### WP-10: Verbleibende Testlücken: 409-Konflikt, Netzabbruch, WebKit, SW-Update
-*(Priorität: P1 | Findings: F-11)*
-
-- **Spec vor Code?:** Nein – reine Test-/Tooling-Ergänzung; bestehende Specs bleiben unverändert.
-- **Betroffene Dateien:**
-  - Tooling: `web/playwright.config.ts` (WebKit-Projekt), `Makefile` (`setup` installiert WebKit)
-  - Tests: `web/src/sync/sync.test.ts`, `web/src/pwa.test.ts`, `web/e2e/resilience.spec.ts` (neu)
-- **Benötigte Notebook-Quellen:**
-  - Snapshot-Profile: `meta`, `e2e`, `web_core`, `web_ui_shared`
-  - `web_ui_focus`: nicht benötigt
-  - Manuell im Chat: `web/src/sync/sync.test.ts`, `web/src/pwa.test.ts`
-- **Start-Briefing für den Umsetzungs-Chat:** Arbeitspaket WP-10 (F-11): Es fehlen Tests für den 409-Konfliktpfad, Netzabbruch mitten im Sync, WebKit/Safari und SW-Updates. Ergänze in `sync.test.ts` einen 409-Test, in `pwa.test.ts` einen `visibilitychange`-Update-Check, in `web/e2e/resilience.spec.ts` einen Abbruch-/Recovery-Test und in `web/playwright.config.ts` ein WebKit-Projekt (inkl. `make setup` für WebKit). Nicht Teil des Pakets: Tests, die bereits in WP-02/WP-04/WP-05/WP-07 entstehen (korrupte Events, Fokus-Trap, Touch-Targets, Multi-Tab).
-- **Verifikation (Definition of Done):** `make lint`, `make test-web`, `make test-e2e`, `make build`. Neue Tests: `sync.test.ts` → „handles 409 group_conflict as conflict outcome“; `pwa.test.ts` → „checks for SW update on visibilitychange“; `resilience.spec.ts` → „recovers from aborted pull/append“; WebKit-Projekt führt bestehende Smoke-/Core-Journey-Tests aus.
 
 #### WP-11: Doku-Widersprüche in `architecture.md`, `roadmap.md` und `ui.md` bereinigen
 *(Priorität: P2 | Findings: F-13, F-14, F-16)*

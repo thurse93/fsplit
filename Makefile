@@ -1,4 +1,4 @@
-.PHONY: setup hooks build-web build licenses dev-api dev-web format lint test-go test-go-postgres test-web test-e2e test clean
+.PHONY: setup hooks build-web build licenses dev-api dev-web format lint test-go test-go-postgres test-web test-e2e test-e2e-webkit test clean
 
 setup:
 	npm --prefix web install
@@ -83,7 +83,38 @@ test-web:
 	npm --prefix web run test
 
 test-e2e: build
-	npm --prefix web run test:e2e
+	npm --prefix web run test:e2e -- --project=chromium
+
+test-e2e-webkit: build-web
+	@set -eu; \
+	if [ "$${FSPLIT_E2E_WEBKIT_NATIVE:-0}" = "1" ]; then \
+		mkdir -p build; \
+		go build -o build/fsplit ./cmd/fsplit; \
+		npm --prefix web run test:e2e -- --project=webkit; \
+		exit 0; \
+	fi; \
+	if ! command -v docker >/dev/null 2>&1; then \
+		echo "Error: docker is required for WebKit E2E tests (or set FSPLIT_E2E_WEBKIT_NATIVE=1)." >&2; \
+		exit 1; \
+	fi; \
+	pw_version=$$(node --input-type=module -e "import { readFileSync } from 'node:fs'; console.log(JSON.parse(readFileSync('web/node_modules/@playwright/test/package.json', 'utf8')).version)"); \
+	image="$${FSPLIT_PLAYWRIGHT_IMAGE:-mcr.microsoft.com/playwright:v$${pw_version}-noble}"; \
+	mkdir -p build; \
+	CGO_ENABLED=0 GOOS=linux go build -o build/fsplit-linux ./cmd/fsplit; \
+	set -- --rm --init --ipc=host; \
+	if ! docker --version 2>&1 | grep -qi podman && ! docker info 2>/dev/null | grep -Eiq 'rootless: true|name=rootless'; then \
+		set -- "$$@" --user "$$(id -u):$$(id -g)"; \
+	fi; \
+	echo "Running WebKit E2E tests in $$image..."; \
+	docker run "$$@" \
+		-e HOME=/tmp \
+		-e XDG_CACHE_HOME=/tmp/.cache \
+		-e XDG_CONFIG_HOME=/tmp/.config \
+		-e FSPLIT_E2E_BINARY=../build/fsplit-linux \
+		-v "$$(pwd):/work" \
+		-w /work/web \
+		"$$image" \
+		./node_modules/.bin/playwright test --project=webkit
 
 test: test-go test-web test-e2e
 
