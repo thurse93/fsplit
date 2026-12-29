@@ -1,6 +1,6 @@
 * **Aktuelle Phase:** Abschluss v1
-* **Aktive Notebook-Quellen:** `meta.md`, `specs.md`, `web_core.md`, `e2e.md` *(für WP-03)*
-* **Exakter nächster Schritt:** WP-03 (F-03) – Retrybares 404 für importierte, noch nicht angelegte Gruppen
+* **Aktive Notebook-Quellen:** `meta.md`, `spec_ui.md`, `web_ui_shared.md`, `web_ui_focus.md`, `e2e.md` *(für WP-04)*
+* **Exakter nächster Schritt:** WP-04 (F-04, F-12) – Fokus-Trap/Escape im Bestätigungsdialog und Fokusführung der Gruppen-Tabs
 
 ---
 
@@ -10,7 +10,6 @@
 
 | Paket | Priorität | Findings | Spec vor Code? | Abhängig von | Kurzbeschreibung |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| WP-03 | P0 | F-03 | Ja – `docs/protocol.md` §8.1/§8.3 | WP-02 | Retrybares 404 für importierte, noch nicht angelegte Gruppen |
 | WP-04 | P1 | F-04, F-12 | Ja – `docs/ui.md` §6.5 | — | Fokus-Trap/Escape im Bestätigungsdialog und Fokusführung der Tabs |
 | WP-05 | P1 | F-05, F-06 | Nein | WP-04 | 44-px-Touch-Targets und Safe-Area-Padding des Sticky-Headers |
 | WP-06 | P1 | F-07 | Nein | WP-05 | IdentityModal bei parallel gelöschtem Teilnehmer nicht blockieren |
@@ -22,22 +21,6 @@
 | WP-12 | P2 | F-15 | Nein | — | Physische Gradient-Richtung in `ShareGroupSheet` durch logische ersetzen |
 
 ### Arbeitspakete
-
-#### WP-03: Retrybares 404 für importierte, noch nicht angelegte Gruppen
-*(Priorität: P0 | Findings: F-03)*
-
-- **Spec vor Code?:** Ja – zuerst `docs/protocol.md` (Abschnitt 8.1/8.3) um den retrybaren 404-Fall bei `active` mit `lastSyncedSeq === 0` ergänzen.
-- **Betroffene Dateien:**
-  - Produktion: `web/src/sync/engine.ts` (`runSingleSyncCycle`)
-  - Doku: `docs/protocol.md` (§8.1, §8.3)
-  - Tests: `web/src/sync/sync.test.ts`, `web/e2e/link-transfer.spec.ts`
-  - Nicht geändert: `web/src/storage/linkTransfer.ts` (Import bleibt `active` mit `lastSyncedSeq: 0`), `web/src/screens/HomeScreen.tsx` (ruft weiterhin `syncStoredGroups` auf)
-- **Benötigte Notebook-Quellen:**
-  - Snapshot-Profile: `meta`, `specs`, `web_core`, `e2e`
-  - `web_ui_focus`: nicht benötigt
-  - Manuell im Chat: `web/src/sync/sync.test.ts`
-- **Start-Briefing für den Umsetzungs-Chat:** Arbeitspaket WP-03 (F-03): Importierte Gruppenlinks werden als `active` gespeichert; ist die Gruppe auf dem Erstgerät noch `local_pending`, markiert der erste 404-Sync sie fälschlich dauerhaft als `expired`. Behandle in `runSingleSyncCycle` einen 404 bei `status === 'active'` und `lastSyncedSeq === 0` als retrybar und lasse den Status `active`; der Import bleibt bewusst `active` mit `lastSyncedSeq: 0`, weil der Importer kein `group.init` besitzt. Aktualisiere zuerst `docs/protocol.md` §8.1/§8.3 und ergänze Tests in `sync.test.ts` und `link-transfer.spec.ts`. Nicht Teil des Pakets: Änderungen an `linkTransfer.ts`, am Exportformat oder eine neue UI-Meldung für den retrybaren Fall.
-- **Verifikation (Definition of Done):** `make lint`, `make test-web`, `make test-e2e`, `make build`. Neue Tests: `sync.test.ts` → „treats 404 on active group with lastSyncedSeq 0 as retryable“; `link-transfer.spec.ts` → „imported pending group becomes active after creator syncs“.
 
 #### WP-04: Fokus-Trap/Escape im Bestätigungsdialog und Fokusführung der Gruppen-Tabs
 *(Priorität: P1 | Findings: F-04, F-12)*

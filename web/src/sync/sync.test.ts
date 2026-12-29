@@ -2,7 +2,13 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { generateGroupSecret, type EncryptedEventEnvelope } from '../crypto';
 import type { DomainEventPayload } from '../domain';
-import { FsplitStorage, openFsplitStorage } from '../storage';
+import {
+  FsplitStorage,
+  importLinksIntoStorage,
+  LINKS_EXPORT_FORMAT,
+  LINKS_EXPORT_VERSION,
+  openFsplitStorage,
+} from '../storage';
 import {
   ApiError,
   FetchApiClient,
@@ -665,6 +671,101 @@ describe('SyncEngine lifecycle & synchronization', () => {
         data: { name: 'Should Fail' },
       }),
     ).rejects.toThrow();
+  });
+
+  it('treats 404 on active group with lastSyncedSeq 0 as retryable', async () => {
+    // Device A creates a group while offline so it stays local_pending and does not exist on the server yet.
+    server.offline = true;
+    const created = await engineA.createLocalGroup({
+      name: 'Pending Import Group',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    expect(created.group.status).toBe('local_pending');
+
+    // Device B is online and imports the exported group link (stored as active with lastSyncedSeq: 0).
+    server.offline = false;
+    const exportJson = JSON.stringify({
+      format: LINKS_EXPORT_FORMAT,
+      version: LINKS_EXPORT_VERSION,
+      origin: 'https://fsplit.test',
+      exportedAt: '2026-08-03T10:00:00Z',
+      groups: [
+        {
+          name: created.group.cachedName,
+          v: LINKS_EXPORT_VERSION,
+          secret: created.keys.secret,
+          selfParticipantId: created.group.selfParticipantId,
+        },
+      ],
+    });
+    const imported = await importLinksIntoStorage(storageB, exportJson, 'https://fsplit.test');
+    expect(imported).toEqual({
+      ok: true,
+      importedGroupIds: [created.group.groupId],
+      importedCount: 1,
+      skippedCount: 0,
+    });
+
+    const beforeSyncB = await storageB.getGroup(created.group.groupId);
+    expect(beforeSyncB?.status).toBe('active');
+    expect(beforeSyncB?.lastSyncedSeq).toBe(0);
+
+    // First sync on Device B hits 404 because Device A has not synced yet -> must remain active & retryable.
+    const firstSyncB = await engineB.syncGroup(created.group.groupId);
+    expect(firstSyncB.status).toBe('offline_or_error');
+    if (firstSyncB.status === 'offline_or_error') {
+      expect(firstSyncB.groupStatus).toBe('active');
+      expect(firstSyncB.pendingCount).toBe(0);
+      expect(firstSyncB.error.isNotFound).toBe(true);
+    }
+
+    const after404B = await storageB.getGroup(created.group.groupId);
+    expect(after404B?.status).toBe('active');
+    expect(after404B?.lastSyncedSeq).toBe(0);
+
+    // Device A comes online and syncs the group to the server.
+    const syncA = await engineA.syncGroup(created.group.groupId);
+    expect(syncA).toEqual({
+      status: 'synced',
+      groupStatus: 'active',
+      pulledCount: 0,
+      pushedCount: 3,
+      lastSyncedSeq: 3,
+    });
+
+    // Retry on Device B now succeeds and hydrates confirmed events and cached metadata.
+    const retrySyncB = await engineB.syncGroup(created.group.groupId);
+    expect(retrySyncB).toEqual({
+      status: 'synced',
+      groupStatus: 'active',
+      pulledCount: 3,
+      pushedCount: 0,
+      lastSyncedSeq: 3,
+    });
+
+    const afterRetryB = await storageB.getGroup(created.group.groupId);
+    expect(afterRetryB?.status).toBe('active');
+    expect(afterRetryB?.lastSyncedSeq).toBe(3);
+    expect(afterRetryB?.cachedName).toBe('Pending Import Group');
+    expect(afterRetryB?.cachedCurrency).toBe('EUR');
+    expect(afterRetryB?.selfParticipantId).toBe(created.group.selfParticipantId);
+
+    const loadedB = await engineB.loadGroupState(created.group.groupId);
+    expect(loadedB?.state.initialized).toBe(true);
+    expect(loadedB?.state.name).toBe('Pending Import Group');
+    expect(loadedB?.state.activeParticipants).toHaveLength(2);
+
+    // Once lastSyncedSeq > 0, a later 404 still transitions the group permanently to expired.
+    const serverGroup = server.groups.get(created.group.groupId);
+    if (serverGroup) {
+      serverGroup.expired = true;
+    }
+    const expiredB = await engineB.syncGroup(created.group.groupId);
+    expect(expiredB).toEqual({ status: 'expired', groupStatus: 'expired' });
+    expect((await storageB.getGroup(created.group.groupId))?.status).toBe('expired');
   });
 
   it('triggers post-pull when concurrent remote writes land between pull and push', async () => {

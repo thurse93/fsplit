@@ -743,8 +743,10 @@ export class SyncEngine {
       };
     } catch (error) {
       if (error instanceof ApiError) {
-        // Active group returning 404 transitions permanently to expired (zombie-group protection).
-        if (error.isNotFound && currentStatus === 'active') {
+        // Active groups that have synced at least once transition permanently to expired on 404
+        // (zombie-group protection). Never-synced active groups (lastSyncedSeq === 0, e.g. imported
+        // links whose creator is still offline in local_pending) remain retryable as active.
+        if (error.isNotFound && currentStatus === 'active' && lastSyncedSeq > 0) {
           await this.storage.updateGroup(groupId, { status: 'expired' });
           return { status: 'expired', groupStatus: 'expired' };
         }

@@ -718,8 +718,13 @@ Die vier Zustände aus `docs/architecture.md` werden clientseitig wie folgt gest
     * **Defensives Laden (`decryptConfirmed` / Projektion):** Auch beim lokalen Laden aus IndexedDB überspringt die
       Entschlüsselung eventuell vorhandene nicht entschlüsselbare Einträge und meldet deren Anzahl, statt das Öffnen der
       Gruppe abzubrechen.
-    * Liefert einer der Aufrufe `404 Not Found`, wechselt die Gruppe endgültig in **`expired`** (keine weiteren
-      Sync-Versuche, keine Bearbeitung mehr, lokal dauerhaft lesbar).
+    * Liefert einer der Aufrufe `404 Not Found` und wurde die Gruppe mindestens einmal erfolgreich synchronisiert
+          (`lastSyncedSeq > 0`), wechselt sie endgültig in **`expired`** (keine weiteren Sync-Versuche, keine Bearbeitung
+          mehr, lokal dauerhaft lesbar).
+    * Liefert ein Sync-Versuch bei `status === "active"` und `lastSyncedSeq === 0` ein `404 Not Found` (z. B. nach einem
+      Link-Import, während das Erstgerät die Gruppe noch offline als `local_pending` hält), wird der Fehler als
+      **retrybar** behandelt: Der Status bleibt unverändert `active` (`lastSyncedSeq: 0`), sodass ein späterer Abgleich
+      erfolgreich nachziehen kann, sobald die Gruppe auf dem Server existiert.
     * Bei Netzwerkfehlern, Timeouts oder `5xx` bleibt der Zustand unverändert und die Outbox vollständig erhalten.
 3. **`expired`:** Nur-Lesen-Zustand; rein lokale Anzeige aus IndexedDB ohne Netzwerkzugriffe.
 4. **`not_found` / Erstaufruf:** Ein erstmals geöffneter Link liefert bei `GET .../events?after=0` ein `404 Not Found`.
@@ -797,10 +802,13 @@ JSON-Format (Export als Datei oder Zwischenablage):
 2. Der Client prüft `origin === window.location.origin`. Weicht der Origin ab, wird der gesamte Import mit einer klaren
    Fehlermeldung abgelehnt.
 3. Für jeden gültigen Eintrag wird die `groupId` abgeleitet; bereits lokal vorhandene Gruppen werden unverändert
-   übersprungen, neue Gruppen (inkl. optionaler `selfParticipantId`) lokal ergänzt und anschließend regulär
-   synchronisiert. Gehört die übernommene `selfParticipantId` nach dem Sync weiterhin zu einem aktiven Teilnehmer,
-   entfällt auf dem neuen Gerät der „Wer bist du?“-Dialog; fehlt sie oder wurde der Teilnehmer zwischenzeitlich
-   gelöscht, greift der Dialog regulär als Fallback.
+   übersprungen, neue Gruppen (inkl. optionaler `selfParticipantId`) lokal bewusst mit `status: "active"` und
+   `lastSyncedSeq: 0` ergänzt (da der Importer kein `group.init`-Event besitzt) und anschließend regulär synchronisiert.
+   Ist eine importierte Gruppe zu diesem Zeitpunkt auf dem Server noch nicht vorhanden (z. B. weil das Erstgerät noch im
+   Zustand `local_pending` offline ist), bleibt sie bei `404 Not Found` gemäß Abschnitt 8.1 retrybar im Zustand
+   `active`. Gehört die übernommene `selfParticipantId` nach dem erfolgreichen Sync weiterhin zu einem aktiven
+   Teilnehmer, entfällt auf dem neuen Gerät der „Wer bist du?“-Dialog; fehlt sie oder wurde der Teilnehmer
+   zwischenzeitlich gelöscht, greift der Dialog regulär als Fallback.
 
 ---
 

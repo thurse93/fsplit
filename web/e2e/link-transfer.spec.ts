@@ -143,3 +143,107 @@ test('exports and imports group links across devices with origin validation, sel
 
   errorsA.expectNoErrors();
 });
+
+test('imported pending group becomes active after creator syncs', async ({
+  browser,
+  page: pageA,
+  baseURL,
+}, testInfo) => {
+  const errorsA = attachErrorCollectors(pageA);
+
+  await pageA.goto('/');
+  await expect(pageA.getByRole('button', { name: 'Open app settings' })).toBeVisible();
+
+  // Take Device A offline so the newly created group stays local_pending and does not exist on the server yet.
+  await pageA.context().setOffline(true);
+
+  await createGroup(pageA, {
+    name: 'Pending Transfer',
+    selfName: 'Alex',
+    otherParticipants: ['Sam'],
+  });
+  await expect(pageA.getByRole('heading', { name: 'Pending Transfer' })).toBeVisible();
+  await addExpense(pageA, { amount: '15.00', description: 'Offline Coffee' });
+  await expect(pageA.getByText('Offline Coffee')).toBeVisible();
+
+  await pageA.getByRole('button', { name: 'Back to group overview' }).click();
+  await expect(pageA.getByText('Pending Transfer')).toBeVisible();
+
+  // Export links as a .json file while Device A is still offline.
+  await pageA.getByRole('button', { name: 'Open app settings' }).click();
+  const settingsA = pageA.getByRole('dialog', { name: 'App settings' });
+  await expect(settingsA).toBeVisible();
+
+  const downloadPromise = pageA.waitForEvent('download');
+  await settingsA.getByRole('button', { name: 'Save as file (.json)' }).click();
+  const download = await downloadPromise;
+  const downloadPath = await download.path();
+  if (!downloadPath) {
+    throw new Error('Expected downloaded export file path.');
+  }
+
+  const exportJson = fs.readFileSync(downloadPath, 'utf8');
+  const parsedExport = JSON.parse(exportJson) as ExportedLinksFile;
+  expect(parsedExport.format).toBe('fsplit-links');
+  expect(parsedExport.version).toBe(1);
+  expect(parsedExport.origin).toBe(baseURL);
+  expect(parsedExport.groups).toHaveLength(1);
+
+  await settingsA.getByRole('button', { name: 'Close' }).click();
+  await expect(settingsA).toBeHidden();
+
+  const contextB = await createDeviceContext(browser, testInfo);
+  try {
+    const pageB = await contextB.newPage();
+    const errorsB = attachErrorCollectors(pageB);
+
+    await pageB.goto('/');
+    await pageB.getByRole('button', { name: 'Import groups from another device' }).click();
+    const settingsB = pageB.getByRole('dialog', { name: 'App settings' });
+    await expect(settingsB).toBeVisible();
+
+    // Wait for Device B's initial sync attempt to hit 404 while the group is still local_pending on Device A.
+    const initialNotFoundPromise = pageB.waitForResponse(
+      (response) =>
+        response.request().method() === 'GET' &&
+        /\/api\/v1\/groups\/[^/]+\/events(?:\?|$)/.test(response.url()) &&
+        response.status() === 404,
+    );
+
+    await settingsB.locator('input[type="file"]').setInputFiles({
+      name: 'fsplit-links.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(exportJson, 'utf8'),
+    });
+    await expect(settingsB.getByRole('status')).toContainText(/1 group.*imported/i);
+
+    await settingsB.getByRole('button', { name: 'Close' }).click();
+    await expect(settingsB).toBeHidden();
+    await expect(pageB.getByText('Pending Transfer')).toBeVisible();
+
+    await initialNotFoundPromise;
+
+    // Bring Device A back online and sync the pending group to the server.
+    await pageA.context().setOffline(false);
+    await pageA.locator('main').getByText('Pending Transfer', { exact: true }).click();
+    await waitForHeaderStatus(pageA, 'Synced');
+
+    // Device B must still be able to sync the imported group cleanly (not stuck in expired).
+    await pageB.locator('main').getByText('Pending Transfer', { exact: true }).click();
+    await expect(pageB.getByRole('heading', { name: 'Pending Transfer' })).toBeVisible();
+    await waitForHeaderStatus(pageB, 'Synced');
+    await expect(pageB.getByText('Offline Coffee')).toBeVisible();
+    await expect(pageB.getByRole('dialog', { name: 'Who are you?' })).toHaveCount(0);
+
+    await pageB.getByRole('tab', { name: 'Balances' }).click();
+    const balances = pageB.locator('section[aria-label="Balances by participant"]');
+    const alexRow = balances.locator('li', { hasText: 'Alex' });
+    await expect(alexRow).toContainText('You');
+
+    errorsB.expectNoPageErrors();
+  } finally {
+    await contextB.close();
+  }
+
+  errorsA.expectNoPageErrors();
+});
