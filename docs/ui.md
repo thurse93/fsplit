@@ -403,6 +403,7 @@ Prinzip **„Spät warnen, früh entwarnen“**:
 * **RTL-Vorbereitung:** Strikte Nutzung logischer CSS-/Tailwind-Eigenschaften (`ps-*`, `pe-*`, `ms-*`, `me-*`,
   `start-*`, `end-*`, `text-start`, `text-end`). Richtungsgebundene Icons (Zurück-Pfeil, Transfer-Pfeil) spiegeln im
   RTL-Modus automatisch (`rtl:scale-x-[-1]`). Aktive RTL-Sprachpakete bleiben außerhalb von v1.
+  * Ausnahme: Technische Felder mit erzwungenem `dir="ltr"` (z. B. URLs/Links) und deren Fade-Overlays dürfen physische Richtungen bzw. explizite rtl:-Gegensteuern verwenden, wenn das Spiegeln die Lesbarkeit verschlechtern würde.
 
 ### 6.5 Mobile- & PWA-Ergonomie
 

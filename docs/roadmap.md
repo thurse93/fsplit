@@ -1,6 +1,6 @@
 * **Aktuelle Phase:** Abschluss v1
-* **Aktive Notebook-Quellen:** `meta.md`, `spec_ui.md`, `web_ui_shared.md`, `web_ui_focus.md`
-* **Exakter nächster Schritt:** WP-12: Physische Gradient-Richtung in `ShareGroupSheet` durch logische ersetzen
+* **Aktive Notebook-Quellen:** <Pause zum Füllen von Abschnitt A>
+* **Exakter nächster Schritt:** <Pause zum Füllen von Abschnitt A>
 
 ---
 
@@ -8,26 +8,24 @@
 
 ### Übersichtstabelle
 
-| Paket | Priorität | Findings | Spec vor Code? | Abhängig von | Kurzbeschreibung |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| WP-12 | P2 | F-15 | Nein | — | Physische Gradient-Richtung in `ShareGroupSheet` durch logische ersetzen |
+| Paket  | Spec vor Code? | Abhängig von | Kurzbeschreibung |
+| :---   | :--- | :--- | :--- |
 
 ### Arbeitspakete
 
-#### WP-12: Physische Gradient-Richtung in `ShareGroupSheet` durch logische ersetzen
-*(Priorität: P2 | Findings: F-15)*
+#### WP-00: <Titel>
 
-- **Spec vor Code?:** Nein – `docs/ui.md` §6.4 und `docs/protocol.md` §1.2 verlangen bereits logische CSS-Eigenschaften.
+- **Spec vor Code?:** <Ja / Nein (mit kurzer Begründung)>
 - **Betroffene Dateien:**
-  - Produktion: `web/src/components/ShareGroupSheet.tsx` (Zeile 340)
-  - Doku: keine
-  - Tests: `web/src/components/rtlDirectionGuard.test.ts` (neu)
+  - Produktion: <keine / `pfad/zur/dateiA.tsx`, `pfad/zur/dateiB.go`, ...>
+  - Doku: <keine / `docs/dokuseite.md`, ..>
+  - Tests: <keine / `pfad/zum/testA.test.ts`, `pfad/zum/testB_test.go`, ...>
 - **Benötigte Notebook-Quellen:**
-  - Snapshot-Profile: `meta`, `spec_ui`, `web_ui_shared`, `web_ui_focus`
-  - `web_ui_focus`: `UI_FOCUS_INCLUDE="web/src/components/ShareGroupSheet.tsx"`
-  - Manuell im Chat: keine (neue Testdatei)
-- **Start-Briefing für den Umsetzungs-Chat:** Arbeitspaket WP-12 (F-15): `ShareGroupSheet.tsx` verwendet mit `bg-linear-to-l` eine physische Gradient-Richtung und verstößt gegen die RTL-Vorgabe. Ersetze sie durch eine logische bzw. `rtl:`-fähige Richtung und ergänze einen Guard-Test, der physische Richtungsklassen in TSX-Komponenten verhindert (`rtl:`-Präfixe bleiben erlaubt). Keine Spec-Änderung nötig, da `docs/ui.md` §6.4 und `docs/protocol.md` §1.2 bereits logische CSS-Eigenschaften verlangen. Nicht Teil des Pakets: vollständiger RTL-Audit oder neue Sprachpakete.
-- **Verifikation (Definition of Done):** `make lint`, `make test-web`, `make build`. Neuer Test: `rtlDirectionGuard.test.ts` → „no physical direction utilities in TSX components“.
+  - Snapshot-Profile: <`meta.md`, `spec.md`, ...>
+  - `web_ui_focus`: `UI_FOCUS_INCLUDE="pfad/zur/fokusdatei.ts,pfad/zur/anderenFokusdatei.tsx"`
+  - Manuell im Chat: <kein / `pfad/zur/date`, ...>
+- **Start-Briefing für den Umsetzungs-Chat:** <Knappe aber vollständige Beschreibung der Aufgabe>
+- **Verifikation (Definition of Done):** <`make lint`, `make test-web`, ... / Neuer Test: `einTest.test.ts` → „prüfe XY ab“>
 
 ---
 
@@ -36,22 +34,22 @@
 1. **Event-Schema und Validierung zentralisieren**
    - **Betroffene Stellen:** `web/src/domain/types.ts`, `web/src/domain/validation.ts`, `web/src/domain/reducer.ts`, `web/src/sync/engine.ts`, `docs/protocol.md` §3.2.
    - **Warum es später wehtut:** Multi-Payer-UI und neue Eventtypen müssen heute Typen, Validierung, Reducer und Pending-Overlay parallel erweitern; Drift zwischen Schema und Projektion ist vorprogrammiert.
-   - **Sinnvoller Zeitpunkt/Hebel nach v1:** Vor dem ersten Multi-Payer-UI-Paket eine zentrale Event-Schema-Tabelle/Validator-Schicht einführen, in der neue Eventtypen nur einmal registriert werden.
+   - **Sinnvoller Zeitpunkt/Hebel:** Vor dem ersten Multi-Payer-UI-Paket eine zentrale Event-Schema-Tabelle/Validator-Schicht einführen, in der neue Eventtypen nur einmal registriert werden.
 
 2. **i18n-Namespaces und Key-Parität für weitere Sprachen/RTL**
    - **Betroffene Stellen:** `web/src/i18n/en.ts`, `web/src/i18n/de.ts`, `web/src/i18n/core.ts`, `web/src/components/*`, `web/src/screens/*`.
    - **Warum es später wehtut:** Flache Keys ohne automatisierten Paritäts-/Plural-Test lassen Key-Drift und fehlende RTL-Texte erst beim Sprachpaket auffallen.
-   - **Sinnvoller Zeitpunkt/Hebel nach v1:** Beim ersten zusätzlichen Sprachpaket Namespaces, Key-Paritätstest und RTL-Lint-Guard einführen.
+   - **Sinnvoller Zeitpunkt/Hebel:** Beim ersten zusätzlichen Sprachpaket Namespaces, Key-Paritätstest und RTL-Lint-Guard einführen.
 
 3. **Gemeinsame Gruppen-Index-Abstraktion für Link-Transfer und Link-Vault**
    - **Betroffene Stellen:** `web/src/storage/linkTransfer.ts`, `web/src/storage/db.ts`, `web/src/crypto/link.ts`, `docs/protocol.md` §8.3, `docs/roadmap.md` Backlog „Verschlüsselter Link-Vault“.
    - **Warum es später wehtut:** Der Vault braucht dieselbe Secret-Validierung, Gruppenliste und Merge-Logik wie Import/Export; zwei getrennte Pfade würden `selfParticipantId` und Metadaten unterschiedlich behandeln.
-   - **Sinnvoller Zeitpunkt/Hebel nach v1:** Vor dem Vault-Prototyp die Index-Operationen (list/merge/validate) aus `linkTransfer.ts` in ein eigenes Modul extrahieren.
+   - **Sinnvoller Zeitpunkt/Hebel:** Vor dem Vault-Prototyp die Index-Operationen (list/merge/validate) aus `linkTransfer.ts` in ein eigenes Modul extrahieren.
 
 4. **Sync-Engine in testbare Phasen zerlegen**
    - **Betroffene Stellen:** `web/src/sync/engine.ts` (`runSingleSyncCycle`), `web/src/sync/apiClient.ts`, `web/src/storage/db.ts`.
    - **Warum es später wehtut:** Pull, Push, Post-Pull, Statusübergänge und Fehlerklassifikation liegen in einem Pfad; Vault-Sync oder Hintergrund-Sync würden ihn weiter aufblähen und schwer isoliert testbar machen.
-   - **Sinnvoller Zeitpunkt/Hebel nach v1:** Nach v1 den Zyklus in kleine Phasen (pull/push/post-pull/status) zerlegen, bevor ein Vault- oder Hintergrund-Sync dazukommt.
+   - **Sinnvoller Zeitpunkt/Hebel:** Den Zyklus in kleine Phasen (pull/push/post-pull/status) zerlegen, bevor ein Vault- oder Hintergrund-Sync dazukommt.
 
 5. **Inkrementelle Domänenprojektion für Auswertungen und große Gruppen**
    - **Betroffene Stellen:** `web/src/domain/reducer.ts` (`projectGroupState`), `web/src/domain/balances.ts`, `web/src/storage/db.ts`, `docs/roadmap.md` Backlog „Weiterführende Auswertungen & Diagramme“.
