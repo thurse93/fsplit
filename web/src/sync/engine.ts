@@ -556,11 +556,11 @@ export class SyncEngine {
       lastOpenedAt: this.now(),
     };
 
-    await this.storage.saveOpenedRemoteGroup(record, validToStore);
+    const savedGroup = await this.storage.saveOpenedRemoteGroup(record, validToStore);
 
     return {
       status: 'opened',
-      group: record,
+      group: savedGroup,
       state,
       keys,
       skippedCorruptCount,

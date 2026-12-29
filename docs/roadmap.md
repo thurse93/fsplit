@@ -1,6 +1,6 @@
 * **Aktuelle Phase:** Abschluss v1
 * **Aktive Notebook-Quellen:** `meta.md`, `specs.md`, `web_core.md` *(für WP-07)*
-* **Exakter nächster Schritt:** WP-07 (F-08) – `selfParticipantId` beim Öffnen einer Remote-Gruppe im Multi-Tab-Kontext erhalten
+* **Exakter nächster Schritt:**  WP-08 (F-09): Safe-Integer-Guards in Salden und Reducer
 
 ---
 
@@ -10,7 +10,6 @@
 
 | Paket | Priorität | Findings | Spec vor Code? | Abhängig von | Kurzbeschreibung |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| WP-07 | P1 | F-08 | Nein | WP-03 | `selfParticipantId` beim Öffnen einer Remote-Gruppe im Multi-Tab-Kontext erhalten |
 | WP-08 | P1 | F-09 | Ja – `docs/protocol.md` §4.2/§4.3 | WP-02 | Safe-Integer-Guards in Salden und Reducer |
 | WP-09 | P1 | F-10 | Nein | — | PostgreSQL-Contract-Suite über Make-Target reproduzierbar ausführen |
 | WP-10 | P1 | F-11 | Nein | WP-07 | Verbleibende Testlücken: 409, Netzabbruch, WebKit, SW-Update |
@@ -18,21 +17,6 @@
 | WP-12 | P2 | F-15 | Nein | — | Physische Gradient-Richtung in `ShareGroupSheet` durch logische ersetzen |
 
 ### Arbeitspakete
-
-#### WP-07: `selfParticipantId` beim Öffnen einer Remote-Gruppe im Multi-Tab-Kontext erhalten
-*(Priorität: P1 | Findings: F-08)*
-
-- **Spec vor Code?:** Nein – `docs/protocol.md` §8.2 definiert `selfParticipantId` als lokale Metadaten; keine Vertragsänderung.
-- **Betroffene Dateien:**
-  - Produktion: `web/src/storage/db.ts` (`saveOpenedRemoteGroup`), `web/src/sync/engine.ts` (`openGroupFromSecret`)
-  - Doku: keine
-  - Tests: `web/src/storage/storage.test.ts`, `web/src/sync/sync.test.ts`
-- **Benötigte Notebook-Quellen:**
-  - Snapshot-Profile: `meta`, `specs`, `web_core`
-  - `web_ui_focus`: nicht benötigt
-  - Manuell im Chat: `web/src/storage/storage.test.ts`, `web/src/sync/sync.test.ts`
-- **Start-Briefing für den Umsetzungs-Chat:** Arbeitspaket WP-07 (F-08): `saveOpenedRemoteGroup` überschreibt mit einem bedingungslosen `put` eine bereits gesetzte `selfParticipantId` aus einem anderen Tab. Stelle auf ein transaktionales Read-Modify-Write um, das vorhandene lokale Metadaten erhält, und sichere `openGroupFromSecret` dagegen ab. Ergänze Unit-Tests in `web/src/storage/storage.test.ts` und `web/src/sync/sync.test.ts`. Nicht Teil des Pakets: Multi-Tab-E2E oder Änderungen an der IndexedDB-Schema-Version.
-- **Verifikation (Definition of Done):** `make lint`, `make test-web`, `make build`. Neue Tests: `storage.test.ts` → „saveOpenedRemoteGroup preserves existing selfParticipantId“; `sync.test.ts` → „openGroupFromSecret does not clear selfParticipantId“.
 
 #### WP-08: Safe-Integer-Guards in Salden und Reducer
 *(Priorität: P1 | Findings: F-09)*

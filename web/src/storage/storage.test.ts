@@ -235,6 +235,53 @@ describe('FsplitStorage', () => {
     expect((await storage.getGroup(keys.groupId))?.lastSyncedSeq).toBe(5);
     expect((await storage.listConfirmedEvents(keys.groupId)).map((ev) => ev.seq)).toEqual([5]);
   });
+
+  it('saveOpenedRemoteGroup preserves existing selfParticipantId', async () => {
+    const groupId = 'group-multi-tab-1';
+    const secret = 'A'.repeat(43);
+
+    await storage.putGroup({
+      groupId,
+      secret,
+      status: 'active',
+      lastSyncedSeq: 2,
+      cachedName: 'Trip',
+      cachedCurrency: 'EUR',
+      lastOpenedAt: 2_000,
+      selfParticipantId: 'participant-alice',
+    });
+
+    const saved = await storage.saveOpenedRemoteGroup(
+      {
+        groupId,
+        secret,
+        status: 'active',
+        lastSyncedSeq: 1,
+        cachedName: 'Trip',
+        cachedCurrency: 'EUR',
+        lastOpenedAt: 1_500,
+      },
+      [
+        {
+          groupId,
+          seq: 1,
+          eventId: 'evt-1',
+          v: 1,
+          iv: 'iv-1',
+          payload: 'payload-1',
+        },
+      ],
+    );
+
+    expect(saved.selfParticipantId).toBe('participant-alice');
+    expect(saved.lastSyncedSeq).toBe(2);
+    expect(saved.lastOpenedAt).toBe(2_000);
+
+    const persisted = await storage.getGroup(groupId);
+    expect(persisted?.selfParticipantId).toBe('participant-alice');
+    expect(persisted?.lastSyncedSeq).toBe(2);
+    expect(persisted?.lastOpenedAt).toBe(2_000);
+  });
 });
 
 describe('Link Export / Import', () => {

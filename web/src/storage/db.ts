@@ -212,22 +212,39 @@ export class FsplitStorage {
   }
 
   /**
-   * Atomically saves a newly opened remote group together with its initial confirmed events.
+   * Persists a newly opened remote group together with its confirmed events.
+   * Uses a transactional read-modify-write so local metadata (such as
+   * `selfParticipantId` written concurrently by another tab) is preserved.
    */
   async saveOpenedRemoteGroup(
-    record: GroupRecord,
+    group: GroupRecord,
     confirmedEvents: readonly StoredConfirmedEvent[],
-  ): Promise<void> {
+  ): Promise<GroupRecord> {
     const tx = this.db.transaction(['groups', 'events'], 'readwrite');
     const groupStore = tx.objectStore('groups');
     const eventsStore = tx.objectStore('events');
 
-    await groupStore.put(record);
+    const existing = await groupStore.get(group.groupId);
+    const merged: GroupRecord = existing
+      ? {
+          ...group,
+          lastSyncedSeq: Math.max(existing.lastSyncedSeq, group.lastSyncedSeq),
+          lastOpenedAt: Math.max(existing.lastOpenedAt, group.lastOpenedAt),
+          ...(group.selfParticipantId !== undefined
+            ? { selfParticipantId: group.selfParticipantId }
+            : existing.selfParticipantId !== undefined
+              ? { selfParticipantId: existing.selfParticipantId }
+              : {}),
+        }
+      : group;
+
+    await groupStore.put(merged);
     for (const ev of confirmedEvents) {
       await eventsStore.put(ev);
     }
-
     await tx.done;
+
+    return merged;
   }
 
   /**

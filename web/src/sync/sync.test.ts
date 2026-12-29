@@ -1188,6 +1188,60 @@ describe('SyncEngine lifecycle & synchronization', () => {
     expect(loaded?.state.name).toBe('Preexisting Corrupt');
     expect(loaded?.skippedCorruptCount).toBe(1);
   });
+
+  it('openGroupFromSecret does not clear selfParticipantId', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Multi-Tab Trip',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    await engineA.syncGroup(created.group.groupId);
+
+    const samId = created.state.activeParticipants[1]?.participantId;
+    expect(samId).toBeDefined();
+    if (!samId) return;
+
+    // Simulate another tab on Device B saving the group and setting selfParticipantId
+    // while this tab's initial pull is still in flight.
+    let injected = false;
+    const raceFetch: typeof fetch = async (input, init) => {
+      const response = await server.fetchFn(input, init);
+      const url = typeof input === 'string' ? input : input.toString();
+      if (!injected && (init?.method ?? 'GET') === 'GET' && url.includes('/events')) {
+        injected = true;
+        await storageB.putGroup({
+          groupId: created.group.groupId,
+          secret: created.keys.secret,
+          status: 'active',
+          lastSyncedSeq: 3,
+          cachedName: 'Multi-Tab Trip',
+          cachedCurrency: 'EUR',
+          lastOpenedAt: 1_000,
+          selfParticipantId: samId,
+        });
+      }
+      return response;
+    };
+
+    const raceEngineB = new SyncEngine({
+      storage: storageB,
+      api: new FetchApiClient({ fetchFn: raceFetch, baseUrl: 'https://fsplit.test' }),
+      now: () => 2_000,
+    });
+
+    const result = await raceEngineB.openGroupFromSecret(created.keys.secret);
+    expect(result.status).toBe('opened');
+    if (result.status !== 'opened') return;
+
+    expect(result.group.selfParticipantId).toBe(samId);
+    expect(result.group.lastOpenedAt).toBe(2_000);
+
+    const persisted = await storageB.getGroup(created.group.groupId);
+    expect(persisted?.selfParticipantId).toBe(samId);
+    expect(persisted?.lastOpenedAt).toBe(2_000);
+  });
 });
 
 describe('parseAnnouncementText (XSS-safe token parser)', () => {
