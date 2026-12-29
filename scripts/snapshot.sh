@@ -15,10 +15,10 @@ BASE_IGNORE="${OUT_DIR}/**,repo_snapshot.md,**/package-lock.json,**/pnpm-lock.ya
 TEST_IGNORE="**/*_test.go,**/*.test.ts,**/*.test.tsx,**/*.spec.ts"
 
 # Active UI focus files for the current work package (update per task in docs/roadmap.md)
+# Active UI focus files for the current work package (update per task in docs/roadmap.md)
 UI_FOCUS_INCLUDE="\
-web/src/components/ConfirmRemoveGroupDialog.tsx,\
-web/src/components/GroupSettingsSheet.tsx,\
-web/src/screens/GroupScreen.tsx\
+web/src/screens/GroupScreen.tsx,\
+web/src/components/AppSettingsSheet.tsx\
 "
 
 # Default profiles generated when no arguments are passed.

@@ -139,8 +139,8 @@ Erreichbar über `⚙` im Header der Startseite, gegliedert in zwei Abschnitte:
       precached (offline lesbar); im lokalen Dev-Modus ohne Build-Asset erscheint statt HTML-Fallback ein kurzer
       Hinweis.
     * **Optionale Betreiber-Links:** Falls `legal.privacyUrl` oder `legal.imprintUrl` konfiguriert sind, werden
-      **Datenschutz** und **Impressum** hier zusätzlich gespiegelt (gleiche Link-Semantik wie im Startseiten-Footer:
-      kein `target="_blank"`, `referrerPolicy="no-referrer"`).
+      **Datenschutz** und **Impressum** hier zusätzlich barrierefrei mit regulärem `≥ 44 px`-Touch-Ziel gespiegelt
+      (gleiche Link-Semantik wie im Startseiten-Footer: kein `target="_blank"`, `referrerPolicy="no-referrer"`).
 
 ### 3.4 Bottom-Sheet „Gruppe per Link öffnen“
 
@@ -174,9 +174,12 @@ Zweizeiliger, ruhiger Sticky-Header mit maximal zwei Aktions-Icons auf der `end`
 ```
 
 * **`start`-Seite:** Zurück-Button (`←`) zur Startseite.
-* **Mitte:** Gruppenname (einzeilig mit Ellipsis) und darunter die **antippbare Sync-Status-Unterzeile**.
-  Ein Tipp auf die Unterzeile stößt jederzeit einen manuellen Sync über den Sync-Lifecycle der Gruppenansicht an (kein
-  Pull-to-Refresh in v1; Ablauf siehe Abschnitt 6.6).
+* **Mitte:** Gruppenname (einzeilig mit Ellipsis) und darunter die **Sync-Status-Unterzeile**.
+  Solange ein manueller Sync möglich ist (alle Zustände außer laufendem Sync und `expired`), bilden **Gruppenname und
+  Sync-Status-Unterzeile gemeinsam ein zusammenhängendes Touch-Ziel (`≥ 44 px` Höhe)**. Ein Tipp auf diesen Titel-/Statusbereich stößt jederzeit einen manuellen Sync über den Sync-Lifecycle der
+  Gruppenansicht an (kein Pull-to-Refresh in v1; Ablauf siehe Abschnitt 6.6). Die Überschriften-Semantik des
+  Gruppennamens (`<h1>`) bleibt dabei vom interaktiven `<button>` getrennt (kein Heading-Element innerhalb von
+  `<button>`).
 * **`end`-Seite:** **Teilen-Icon (`↗`)** und **Gruppen-Einstellungen-Icon (`⚙`)**.
 
 ### 4.2 Lokale Identität („Das bin ich“) & „Wer bist du?“-Dialog
@@ -289,7 +292,7 @@ Erreichbar über `⚙` im Gruppen-Header, gegliedert in drei Abschnitte:
 
 | Zustand / Fall                                      | Header-Unterzeile                                                                                      | Verhalten & Nutzerhinweis                                                                                                                                                                                                                                                                                                               |
 |:----------------------------------------------------|:-------------------------------------------------------------------------------------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **`local_pending`** *(offline erstellt)*            | `Nur lokal` bzw. `Nur lokal · X ausstehend`                                                            | Voll bedienbar. Tipp auf Unterzeile versucht `POST /api/v1/groups`. Beim Teilen greift die Offline-Warnung (5.2), beim lokalen Entfernen die Datenverlust-Warnung.                                                                                                                                                                      |
+| **`local_pending`** *(offline erstellt)*            | `Nur lokal` bzw. `Nur lokal · X ausstehend`                                                            | Voll bedienbar. Tipp auf den Titel-/Statusbereich im Header versucht `POST /api/v1/groups`. Beim Teilen greift die Offline-Warnung (5.2), beim lokalen Entfernen die Datenverlust-Warnung. |
 | **`active`** *(mind. 1× synchronisiert)*            | `Synchronisiert` · `Synchronisiere…` · `Offline · X ausstehend` · `Sync fehlgeschlagen · X ausstehend` | Regulärer Sync (Öffnen, `visibilitychange`, `online`-Reconnect, nach Eingabe, manueller Tipp; siehe Abschnitt 6.6). Bei `404` dauerhafter Wechsel zu `expired`.                                                                                                                                                                         |
 | **`expired`** *(serverseitig bereinigt)*            | `Abgelaufen · Nur Lesen`                                                                               | Keine weiteren Sync-Versuche. Info-Banner unter dem Header (*„Diese Gruppe ist auf dem Server abgelaufen oder nicht mehr vorhanden. Lokale Einträge bleiben dauerhaft lesbar.“*). `+`-Button und Ausgleichen-Buttons ausgeblendet; Einträge öffnen schreibgeschützt; Gruppenname/Teilnehmer gesperrt; lokales Entfernen bleibt möglich. |
 | **`not_found`** *(Erstaufruf, Server `404`)*        | Eigener Screen                                                                                         | Erklärt die drei möglichen Ursachen (ungültiger Link, abgelaufen, Ersteller noch offline). Aktionen: **„Erneut prüfen“** und **„Zur Übersicht“**. Wird nicht als aktive Gruppe gespeichert.                                                                                                                                             |
@@ -404,7 +407,9 @@ Prinzip **„Spät warnen, früh entwarnen“**:
 
 ### 6.5 Mobile- & PWA-Ergonomie
 
-* **Touch-Ziele:** Mindestens `44 × 44 px` für alle interaktiven Elemente. Einzige Außnahme: Betreiber-Footer
+* **Touch-Ziele:** Mindestens `44 × 44 px` für alle interaktiven Elemente. **Einzige Ausnahme:** die kompakten Links im
+  optionalen Betreiber-Footer auf der Startseite (`Datenschutz`/`Impressum`), da beide Links barrierefrei mit regulärem
+  `≥ 44 px`-Touch-Ziel in den App-Einstellungen („Über fsplit“) gespiegelt sind.
 * **Safe-Areas & Tastatur:** Berücksichtigung von `env(safe-area-inset-top/bottom)`. Bottom-Sheets nutzen dynamische
   Viewport-Höhen (`dvh`) mit fixierter Kopf-/Aktionsleiste und scrollbarem Formularbereich, sodass mobile
   Bildschirmtastaturen den Speichern-Button nicht verdecken.

@@ -24,17 +24,17 @@
 #### WP-05: 44-px-Touch-Targets und Safe-Area-Padding des Sticky-Headers
 *(Priorität: P1 | Findings: F-05, F-06)*
 
-- **Spec vor Code?:** Nein – `docs/ui.md` §6.5 (44×44 px, Safe-Areas) ist bereits verbindlich.
+- **Spec vor Code?:** Nein – `docs/ui.md` §3.3, §4.1, §5.1 und §6.5 (kombiniertes Header-Touch-Ziel, Betreiber-Footer-Ausnahme inkl. Spiegelung in den App-Einstellungen, Safe-Areas) sind bereits verbindlich.
 - **Betroffene Dateien:**
-  - Produktion: `web/src/screens/HomeScreen.tsx` (Footer-Links), `web/src/screens/GroupScreen.tsx` (`headerSubtitle`-Sync-Status-Button), `web/src/components/AppShell.tsx` (Sticky-Header/Safe-Area)
+  - Produktion: `web/src/components/AppShell.tsx` (Header-Mittelbereich als gemeinsames Touch-Ziel & Sticky-Header/Safe-Area), `web/src/screens/GroupScreen.tsx` (Anbindung des kombinierten Titel-/Status-Touch-Ziels)
   - Doku: keine
   - Tests: `web/e2e/accessibility.spec.ts` (erweitern), `web/e2e/pwa.spec.ts` (erweitern)
 - **Benötigte Notebook-Quellen:**
   - Snapshot-Profile: `meta`, `spec_ui`, `web_ui_shared`, `web_ui_focus`, `e2e`
-  - `web_ui_focus`: `UI_FOCUS_INCLUDE="web/src/screens/HomeScreen.tsx,web/src/screens/GroupScreen.tsx"`
+  - `web_ui_focus`: `UI_FOCUS_INCLUDE="web/src/screens/GroupScreen.tsx,web/src/components/AppSettingsSheet.tsx"`
   - Manuell im Chat: keine
-- **Start-Briefing für den Umsetzungs-Chat:** Arbeitspaket WP-05 (F-05, F-06): Footer-Links und der Sync-Status-Button unterschreiten 44 px, und der Sticky-Header verliert bei sichtbarem Announcement-Banner das Safe-Area-Top-Padding. Setze `min-h-11`/`min-w-11` auf die betroffenen interaktiven Elemente und halte `pt-safe` unabhängig vom Banner am Sticky-Header. Ergänze Bounding-Box-Checks in `web/e2e/accessibility.spec.ts` und einen Header-Check in `web/e2e/pwa.spec.ts`. Nicht Teil des Pakets: Änderungen an der Banner-Logik oder am Layout der Sheets.
-- **Verifikation (Definition of Done):** `make lint`, `make test-e2e`, `make build`. Neue Tests: `accessibility.spec.ts` → „footer links and sync status meet 44px touch target“; `pwa.spec.ts` → „sticky header keeps safe-area padding with announcement banner“.
+- **Start-Briefing für den Umsetzungs-Chat:** Arbeitspaket WP-05 (F-05, F-06): Der Sync-Status-Button im Gruppen-Header unterschreitet 44 px, und der Sticky-Header verliert bei sichtbarem Announcement-Banner das Safe-Area-Top-Padding. Erweitere das Touch-Ziel im Gruppen-Header ohne zusätzlichen Platzbedarf auf den gesamten Titel-/Statusbereich (Gruppenname + Sync-Status-Unterzeile, `min-h-11`) mit sauberer HTML-/A11y-Semantik (kein `<h1>` im `<button>`, stattdessen z. B. Overlay-Button via `absolute inset-0`), und halte `pt-safe` unabhängig vom Banner dauerhaft am `<header>`. Der Betreiber-Footer auf der Startseite bleibt gemäß `docs/ui.md` §6.5 bewusst kompakt; prüfe stattdessen, dass die in `AppSettingsSheet` („Über fsplit“) gespiegelten Betreiber-Links mindestens 44 px erreichen (und passe sie bei Bedarf an). Ergänze in `web/e2e/accessibility.spec.ts` generische 44-px-Bounding-Box-Checks (mit expliziter Ausnahme für den Startseiten-Footer) sowie explizite Checks für den Gruppen-Header-Sync-Button und die gespiegelten Betreiber-Links in den App-Einstellungen; ergänze in `web/e2e/pwa.spec.ts` einen Header-Check. Nicht Teil des Pakets: Änderungen an der Banner-Logik, am kompakten Betreiber-Footer auf der Startseite oder am sonstigen Layout der Sheets.
+- **Verifikation (Definition of Done):** `make lint`, `make test-e2e`, `make build`. Neue Tests: `accessibility.spec.ts` → 44-px-Touch-Target-Prüfung (mit Ausnahme für den Startseiten-Betreiber-Footer), inkl. Gruppen-Header-Sync-Button und gespiegelten Betreiber-Links in den App-Einstellungen; `pwa.spec.ts` → „sticky header keeps safe-area padding with announcement banner“.
 
 #### WP-06: IdentityModal bei parallel gelöschtem Teilnehmer nicht blockieren
 *(Priorität: P1 | Findings: F-07)*
