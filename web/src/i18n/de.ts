@@ -94,6 +94,8 @@ export const de: Messages = {
   'group.statusLocalPending': 'Nur lokal',
   'group.statusLocalPendingCount': 'Nur lokal · {{count}} ausstehend',
   'group.statusLocalPendingOffline': 'Nur lokal · Offline',
+  'group.statusFailed': 'Fehlgeschlagen · Tippen zum Wiederholen',
+  'group.statusFailedPendingCount': 'Fehlgeschlagen · {{count}} ausstehend',
   'group.statusActive': 'Synchronisiert',
   'group.statusPendingCount': '{{count}} ausstehend',
   'group.statusOffline': 'Offline · Tippen zum Prüfen',

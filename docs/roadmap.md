@@ -1,5 +1,5 @@
 * **Aktuelle Phase:** Abschlussarbeiten der vereinheitlichten Codebase
-* **Exakter nächster Schritt:** WP-11 — Geworfene Sync-/Storage-Fehler im Gruppenstatus absichern
+* **Exakter nächster Schritt:** WP-12 — Teststrategie und Abschlussstatus synchronisieren
 
 ---
 
@@ -9,7 +9,8 @@
 
 | Paket | Status | Spec vor Code? | Abhängig von | Kurzbeschreibung |
 | :--- | :--- | :--- | :--- | :--- |
-| **WP-11** | ⏳ Offen | Nein, solange bestehende Fehleranzeige erhalten bleibt | – | Geworfene Sync-/Storage-Fehler dürfen keinen falschen Status „Synchronisiert“ hinterlassen |
+| **WP-10** | ✅ Erledigt | Ja, falls neue Fehlertexte/-zustände nötig sind | – | Gerätewechsel-Import atomar machen und Storage-Fehler sichtbar behandeln |
+| **WP-11** | ✅ Erledigt | Nein, bestehende Fehleranzeige um einen separaten Fehlzustand ergänzt | – | Geworfene Sync-/Storage-Fehler dürfen keinen falschen Status „Synchronisiert“ hinterlassen |
 | **WP-12** | ⏳ Offen | Nein | WP-11 | Teststrategie und Abschlussstatus mit dem geprüften Gesamtstand synchronisieren |
 
 ---
@@ -17,6 +18,27 @@
 ### Arbeitspakete
 
 Für alle Pakete gilt: Keine neuen Features oder UX-Änderungen außerhalb der beschriebenen Fehlerpfade. Abweichungen von bestehenden Verträgen zuerst in der betroffenen Spec dokumentieren. Am Paketende Status und exakten nächsten Schritt hier aktualisieren.
+
+#### WP-10 — Gerätewechsel-Import atomar machen und Fehler sichtbar behandeln
+
+**Ziel:** Verhindern, dass ein fehlgeschlagener Link-Import nur einen Teil der Gruppen speichert oder im UI als Datei-Lesefehler bzw. unbehandelte Promise-Rejection endet. Fehler beim Erstellen eines Exports sollen ebenfalls sichtbar rückgemeldet werden.
+
+**Spec vor Code?** Für die atomare Persistenz und Fehlerbehandlung ist keine Protokolländerung nötig. Falls dafür neue sichtbare Fehlermeldungen oder Zustände eingeführt werden, zuerst `docs/ui.md` Abschnitt 3.3 aktualisieren; normale Import-/Export-Abläufe bleiben unverändert.
+
+**Dateien:**
+- **Ändern:** `web/src/storage/db.ts`, `web/src/storage/linkTransfer.ts`, `web/src/components/AppSettingsTransferSection.tsx`, `web/src/i18n/en.ts`, `web/src/i18n/de.ts`.
+- **Tests:** `web/src/storage/storage.test.ts` und `web/e2e/link-transfer.spec.ts`; bestehende Import-/Export-Assertions erhalten.
+- **Prozessdatei:** `scripts/snapshot.sh` am Paketabschluss auf den folgenden UI-Fokus setzen.
+
+**Umsetzung:**
+1. Importdaten weiterhin vollständig validieren und Schlüssel vor dem Schreiben ableiten; danach neue Gruppen in einer IndexedDB-Transaktion atomar einfügen. Bereits vorhandene und innerhalb derselben Datei doppelte Gruppen bleiben unverändert/übersprungen, und die bisherigen Zähler bleiben korrekt.
+2. Schlägt die Transaktion fehl, darf keine Teilmenge des Imports dauerhaft übernommen werden. Storage-Fehler in der UI als Importfehler anzeigen, den Busy-Zustand zuverlässig zurücksetzen und nach Fehlern keinen Erfolg melden.
+3. Fehler beim Lesen der Gruppenliste für Datei- oder Zwischenablage-Export ebenfalls in der bestehenden Feedbackfläche anzeigen, statt sie unbehandelt aus den Event-Handlern laufen zu lassen.
+4. Keine Änderungen an Origin-Bindung, Importformat, Secret-Validierung, Importreihenfolge oder UX erfolgreicher Transfers.
+
+**Positivbeispiele:** `web/src/storage/db.ts` verwendet bereits IndexedDB-Transaktionen für zusammengehörige Schreibvorgänge; `web/src/storage/linkTransfer.ts` kapselt Schema-/Origin-Validierung. `web/e2e/link-transfer.spec.ts` deckt den regulären Gerätewechselvertrag ab.
+
+**Definition of Done:** Ein Fehler beim Schreiben einer beliebigen Gruppe hinterlässt keine teilweise importierte Gruppe-Menge; UI zeigt bei Import- und Export-Storagefehlern eine lokalisierte Rückmeldung in beiden v1-Sprachen. Duplikat-/Skip-Verhalten und erfolgreiche Transfers bleiben unverändert. Gezielte Tests sowie `make test-web`, `make test-e2e` und `make lint` bestehen.
 
 #### WP-11 — Fehlerhafte Sync-Durchläufe im Gruppenstatus abbilden
 

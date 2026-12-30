@@ -10,6 +10,7 @@ import type { SyncOutcome } from '../sync/engine';
 export type GroupHeaderStatus =
   | { readonly kind: 'syncing'; readonly tappable: false }
   | { readonly kind: 'expired'; readonly tappable: false }
+  | { readonly kind: 'failed'; readonly pendingCount: number; readonly tappable: true }
   | { readonly kind: 'conflict'; readonly tappable: true }
   | {
       readonly kind: 'local_pending_offline';
@@ -31,6 +32,7 @@ export interface ResolveHeaderStatusInput {
   readonly pendingCount: number;
   readonly syncing: boolean;
   readonly lastOutcome: Pick<SyncOutcome, 'status'> | null;
+  readonly operationFailed: boolean;
 }
 
 /**
@@ -65,6 +67,14 @@ export function resolveGroupHeaderStatus(input: ResolveHeaderStatusInput): Group
 
   if (input.syncing) {
     return { kind: 'syncing', tappable: false };
+  }
+
+  if (input.operationFailed) {
+    return {
+      kind: 'failed',
+      pendingCount: input.pendingCount,
+      tappable: true,
+    };
   }
 
   if (input.lastOutcome?.status === 'conflict') {

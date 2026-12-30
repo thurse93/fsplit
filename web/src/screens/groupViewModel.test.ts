@@ -71,6 +71,7 @@ describe('resolveGroupHeaderStatus', () => {
         pendingCount: 0,
         syncing: true,
         lastOutcome: null,
+        operationFailed: false,
       }),
     ).toEqual({ kind: 'expired', tappable: false });
   });
@@ -82,6 +83,7 @@ describe('resolveGroupHeaderStatus', () => {
         pendingCount: 2,
         syncing: true,
         lastOutcome: null,
+        operationFailed: false,
       }),
     ).toEqual({ kind: 'syncing', tappable: false });
   });
@@ -93,6 +95,7 @@ describe('resolveGroupHeaderStatus', () => {
         pendingCount: 3,
         syncing: false,
         lastOutcome: null,
+        operationFailed: false,
       }),
     ).toEqual({ kind: 'local_pending', pendingCount: 3, tappable: true });
 
@@ -102,8 +105,21 @@ describe('resolveGroupHeaderStatus', () => {
         pendingCount: 3,
         syncing: false,
         lastOutcome: { status: 'offline_or_error' },
+        operationFailed: false,
       }),
     ).toEqual({ kind: 'local_pending_offline', pendingCount: 3, tappable: true });
+  });
+
+  it('returns failed instead of synced after an unexpected operation error', () => {
+    expect(
+      resolveGroupHeaderStatus({
+        groupStatus: 'active',
+        pendingCount: 2,
+        syncing: false,
+        lastOutcome: { status: 'synced' },
+        operationFailed: true,
+      }),
+    ).toEqual({ kind: 'failed', pendingCount: 2, tappable: true });
   });
 
   it('returns offline, pending, conflict, and synced accurately for active groups', () => {
@@ -113,6 +129,7 @@ describe('resolveGroupHeaderStatus', () => {
         pendingCount: 2,
         syncing: false,
         lastOutcome: { status: 'conflict' },
+        operationFailed: false,
       }),
     ).toEqual({ kind: 'conflict', tappable: true });
 
@@ -122,6 +139,7 @@ describe('resolveGroupHeaderStatus', () => {
         pendingCount: 1,
         syncing: false,
         lastOutcome: { status: 'offline_or_error' },
+        operationFailed: false,
       }),
     ).toEqual({ kind: 'offline', pendingCount: 1, tappable: true });
 
@@ -131,6 +149,7 @@ describe('resolveGroupHeaderStatus', () => {
         pendingCount: 2,
         syncing: false,
         lastOutcome: null,
+        operationFailed: false,
       }),
     ).toEqual({ kind: 'pending', pendingCount: 2, tappable: true });
 
@@ -140,6 +159,7 @@ describe('resolveGroupHeaderStatus', () => {
         pendingCount: 0,
         syncing: false,
         lastOutcome: null,
+        operationFailed: false,
       }),
     ).toEqual({ kind: 'synced', tappable: true });
   });

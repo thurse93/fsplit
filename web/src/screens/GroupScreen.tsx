@@ -71,6 +71,7 @@ export function GroupScreen({
   const [visibleEntryCount, setVisibleEntryCount] = useState(FEED_WINDOW_SIZE);
   const [syncing, setSyncing] = useState(false);
   const [lastOutcome, setLastOutcome] = useState<SyncOutcome | null>(null);
+  const [operationFailed, setOperationFailed] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
 
@@ -103,7 +104,11 @@ export function GroupScreen({
 
   const reloadFromStorage = useCallback(async (): Promise<LoadedGroup | null> => {
     const fresh = await engine.loadGroupState(groupId);
-    if (!mountedRef.current || !fresh) {
+    if (!mountedRef.current) {
+      return null;
+    }
+    if (!fresh) {
+      onBackToOverview();
       return null;
     }
     setLoaded(fresh);
@@ -111,29 +116,47 @@ export function GroupScreen({
       setCorruptWarningCount((prev) => Math.max(prev, fresh.skippedCorruptCount));
     }
     return fresh;
-  }, [engine, groupId]);
+  }, [engine, groupId, onBackToOverview]);
 
   const syncAndReload = useCallback(async (): Promise<void> => {
+    const runId = syncRunRef.current + 1;
+    syncRunRef.current = runId;
+
     let current;
     try {
       current = await storage.getGroup(groupId);
     } catch {
+      if (mountedRef.current && syncRunRef.current === runId) {
+        setOperationFailed(true);
+        setLastOutcome(null);
+      }
       return;
     }
-    if (!mountedRef.current || !current || current.status === 'expired') {
+    if (!mountedRef.current || syncRunRef.current !== runId) {
+      return;
+    }
+    if (!current) {
+      onBackToOverview();
+      return;
+    }
+    if (current.status === 'expired') {
       return;
     }
 
-    const runId = syncRunRef.current + 1;
-    syncRunRef.current = runId;
     setSyncing(true);
+    setOperationFailed(false);
 
     let outcome: SyncOutcome | null = null;
+    let reloadFailed = false;
     try {
       try {
         outcome = await engine.syncGroup(groupId);
       } catch {
         // Unexpected sync errors still trigger a local reload to keep UI consistent.
+        if (mountedRef.current && syncRunRef.current === runId) {
+          setOperationFailed(true);
+          setLastOutcome(null);
+        }
       }
 
       if (!mountedRef.current) {
@@ -144,17 +167,23 @@ export function GroupScreen({
         await reloadFromStorage();
       } catch {
         // Keep the last valid local state visible instead of getting stuck in syncing state.
+        if (mountedRef.current && syncRunRef.current === runId) {
+          reloadFailed = true;
+          setOperationFailed(true);
+          setLastOutcome(null);
+        }
       }
 
       if (!mountedRef.current) {
         return;
       }
 
-      if (syncRunRef.current === runId && outcome) {
+      if (syncRunRef.current === runId && outcome && !reloadFailed) {
         if (outcome.status === 'synced' && (outcome.skippedCorruptCount ?? 0) > 0) {
           const skipped = outcome.skippedCorruptCount ?? 0;
           setCorruptWarningCount((prev) => prev + skipped);
         }
+        setOperationFailed(false);
         setLastOutcome(outcome);
       }
     } finally {
@@ -162,7 +191,7 @@ export function GroupScreen({
         setSyncing(false);
       }
     }
-  }, [engine, groupId, reloadFromStorage, storage]);
+  }, [engine, groupId, onBackToOverview, reloadFromStorage, storage]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -204,7 +233,11 @@ export function GroupScreen({
       // Re-read the latest persisted group state before writing selfParticipantId so a
       // concurrently deleted participant cannot be selected.
       const fresh = await engine.loadGroupState(groupId);
-      if (!mountedRef.current || !fresh) {
+      if (!mountedRef.current) {
+        return;
+      }
+      if (!fresh) {
+        onBackToOverview();
         return;
       }
 
@@ -222,7 +255,7 @@ export function GroupScreen({
       await storage.updateGroup(groupId, { selfParticipantId: participantId });
       await reloadFromStorage();
     },
-    [engine, groupId, reloadFromStorage, storage],
+    [engine, groupId, onBackToOverview, reloadFromStorage, storage],
   );
 
   const handleCreateAndSelectSelf = useCallback(
@@ -388,6 +421,7 @@ export function GroupScreen({
     pendingCount,
     syncing,
     lastOutcome,
+    operationFailed,
   });
 
   const headerStatusText = (() => {
@@ -396,6 +430,10 @@ export function GroupScreen({
         return t('group.statusSyncing');
       case 'expired':
         return t('group.statusExpired');
+      case 'failed':
+        return headerStatus.pendingCount > 0
+          ? t('group.statusFailedPendingCount', { count: headerStatus.pendingCount })
+          : t('group.statusFailed');
       case 'conflict':
         return t('group.statusConflict');
       case 'local_pending_offline':
@@ -420,6 +458,8 @@ export function GroupScreen({
       case 'expired':
       case 'conflict':
         return 'text-amber-700 dark:text-amber-400';
+      case 'failed':
+        return 'text-red-700 dark:text-red-400';
       case 'offline':
       case 'local_pending_offline':
       case 'local_pending':

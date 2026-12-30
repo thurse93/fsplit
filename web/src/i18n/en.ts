@@ -90,6 +90,8 @@ export const en = {
   'group.statusLocalPending': 'Local only',
   'group.statusLocalPendingCount': 'Local only · {{count}} pending',
   'group.statusLocalPendingOffline': 'Local only · Offline',
+  'group.statusFailed': 'Failed · Tap to retry',
+  'group.statusFailedPendingCount': 'Failed · {{count}} pending',
   'group.statusActive': 'Synced',
   'group.statusPendingCount': '{{count}} pending',
   'group.statusOffline': 'Offline · Tap to retry',
