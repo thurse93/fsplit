@@ -322,7 +322,7 @@ export function NewGroupSheet({
     <BottomSheet
       open={open}
       onClose={handleSheetClose}
-      onEscape={currencyPickerOpen ? closeCurrencyPicker : handleSheetClose}
+      onEscape={currencyPickerOpen ? closeCurrencyPicker : undefined}
       title={currencyPickerOpen ? t('newGroup.currencyPickerTitle') : t('newGroup.title')}
       headerStart={
         currencyPickerOpen ? (
