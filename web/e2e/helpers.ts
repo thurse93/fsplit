@@ -154,6 +154,7 @@ export interface AddExpenseOptions {
   readonly amount: string;
   readonly description: string;
   readonly sharesByName?: Readonly<Record<string, string>>;
+  readonly exactByName?: Readonly<Record<string, string>>;
 }
 
 export async function addExpense(page: Page, options: AddExpenseOptions): Promise<void> {
@@ -168,6 +169,15 @@ export async function addExpense(page: Page, options: AddExpenseOptions): Promis
     await dialog.locator('[aria-label="Split mode"]').getByText('Shares', { exact: true }).click();
     for (const [name, shares] of Object.entries(options.sharesByName)) {
       await dialog.getByRole('textbox', { name: `Shares for ${name}`, exact: true }).fill(shares);
+    }
+  }
+
+  if (options.exactByName) {
+    await dialog.locator('[aria-label="Split mode"]').getByText('Exact', { exact: true }).click();
+    for (const [name, exactAmount] of Object.entries(options.exactByName)) {
+      await dialog
+        .getByRole('textbox', { name: `Exact amount for ${name}`, exact: true })
+        .fill(exactAmount);
     }
   }
 
