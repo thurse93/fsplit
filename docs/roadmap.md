@@ -1,5 +1,5 @@
-* **Aktuelle Phase:** v1-Abschlussstand vereinheitlicht
-* **Exakter nächster Schritt:** Kein aktives Arbeitspaket; Post-v1-Themen bleiben im Backlog
+* **Aktuelle Phase:** Contribution-, CI- und Release-Workflow nach `docs/ci.md` umsetzen
+* **Exakter nächster Schritt:** WP-13 – PR-CI mit den günstigen Prüfungen einrichten
 
 ---
 
@@ -7,19 +7,64 @@
 
 ### Übersichtstabelle
 
-| Abgeschlossenes Paket | Status | Ergebnis |
+| Arbeitspaket | Status | Ergebnis |
 | :--- | :--- | :--- |
-| **WP-10** | ✅ Erledigt | Gerätewechsel-Import ist atomar; Import-/Export-Storagefehler werden lokalisiert sichtbar gemacht. |
-| **WP-11** | ✅ Erledigt | Geworfene Lade-/Sync-/Storagefehler hinterlassen keinen falschen Status „Synchronisiert“; lokale Daten bleiben sichtbar. |
-| **WP-12** | ✅ Erledigt | Teststrategie und Abschlussstatus sind mit dem geprüften Gesamtstand synchronisiert. |
+| **WP-13: PR-CI** | ⬜ Offen | Schlanke, sichere PR-Prüfungen mit Caching auf GitHub Actions. |
+| **WP-14: Dependency-Management** | ⬜ Offen | Dependabot erstellt Update- und, soweit unterstützt, Sicherheits-PRs; Merge bleibt manuell. |
+| **WP-15: Release-Kandidat** | ⬜ Offen | Manueller vollständiger Testlauf baut ein eindeutig nachgewiesenes Multi-Arch-Staging-Image. |
+| **WP-16: Release** | ⬜ Offen | Manuelle Freigabe veröffentlicht das geprüfte Image unverändert samt GitHub Release. |
+| **WP-17: Betrieb und Dokumentation** | ⬜ Offen | Staging-Zugang, Ressourcenpflege und GitHub-Einstellungen sind geprüft und dokumentiert. |
 
-### Aktive Abschlussarbeiten
+### Offene Arbeitspakete
 
-Keine. Die v1-Abschlusschecks werden über die folgenden Makefile-Targets ausgeführt:
+`docs/ci.md` ist die fachliche Grundlage für alle Pakete. Die folgenden Punkte konkretisieren deren Umfang und
+Abschlusskriterien; es werden noch keine Workflows durch diese Roadmap eingerichtet.
 
-* `make test` — Go- und Vitest-Testschichten sowie die Chromium-Playwright-Suite
-* `make lint` — Go-Formatierung und Vet sowie Frontend-Format-, ESLint- und TypeScript-Prüfung
-* `make test-go-postgres` — PostgreSQL-Store-Contract-Tests, mit Docker als Fallback oder gegen `FSPLIT_TEST_POSTGRES_DSN`
+#### WP-13: PR-CI
+
+* Linux-Workflow für PRs mit `make lint`, `make test-go`, `make test-web` und `make test-e2e` einrichten;
+  Toolchain-Versionen mit `go.mod`, Lockfile und Dockerfile abstimmen.
+* Go- und npm-Caches, minimale Token-Rechte und Abbruch überholter PR-Läufe umsetzen. PostgreSQL und WebKit
+  bleiben dem Kandidatenlauf vorbehalten.
+* **Abschluss:** Erfolgreiche und fehlschlagende Prüfungen sowie Ausführung für Fork- und Dependabot-PRs
+  geprüft; keine Secrets oder Veröffentlichungsrechte im PR-Kontext.
+
+#### WP-14: Dependency-Management
+
+* Dependabot für Go, npm, Docker und GitHub Actions sowie Dependency Graph, Alerts und Security Updates
+  konfigurieren. Routine-Updates sinnvoll gruppieren; der Maintainer merged selbst.
+* Gepinnte Docker-/Actions-Referenzen und deren tatsächliche Update-Erkennung prüfen; die Abdeckung der
+  PostgreSQL- und Playwright-Testimages klären und verbleibende Grenzen dokumentieren.
+* **Abschluss:** Unterstützte Update-PRs und Sicherheitseinstellungen überprüft; Lücken und das Vorgehen bei
+  nicht automatisch behebbaren Alerts sind sichtbar dokumentiert.
+
+#### WP-15: Release-Kandidat
+
+* Manuellen Kandidatenlauf für eine geplante finale Version und einen festen Default-Branch-Commit einrichten.
+  Vor dem Image-Build `make lint`, `make test-go`, `make test-go-postgres`, `make test-web`,
+  `make test-e2e` und `make test-e2e-webkit` erfolgreich ausführen; PostgreSQL und WebKit jeweils einmal.
+* Multi-Arch-Image für `linux/amd64` und `linux/arm64` nach GHCR veröffentlichen, amd64-Image per Healthcheck
+  prüfen und Commit, Version, Run/Attempt und Manifest-Digest als Kandidatennachweis bereitstellen.
+* **Abschluss:** Erfolgreicher Kandidat ist auf Staging per Digest nutzbar; fehlgeschlagene oder abgebrochene
+  Läufe sind nicht freigabefähig. Fehlerfälle und Retry-/Attempt-Zuordnung sind geprüft.
+
+#### WP-16: Release
+
+* Nach WP-15 manuellen Freigabelauf implementieren, der den erfolgreichen Kandidaten und seinen Nachweis prüft.
+  Kein erneuter Build und keine erneute Ausführung der teuren Tests.
+* Dasselbe Multi-Arch-Manifest mit Versions-Tag und `latest` versehen; Git-Tag auf dem Kandidaten-Commit sowie
+  GitHub Release mit generierten Release Notes, Lizenzdateien und Prüfsummen erstellen.
+* **Abschluss:** Digest-Gleichheit ist geprüft; widersprüchliche oder abgelaufene Nachweise, Versionskonflikte,
+  parallele Releases und Wiederanläufe nach Teilfehlern sind sicher behandelt und überprüft.
+
+#### WP-17: Betrieb und Dokumentation
+
+* Nach WP-15 und WP-16 privaten Staging-Zugang, Digest-Pull, Retention und sichere Image-Bereinigung sowie
+  Billing und Budgets prüfen; `README.md` und Contribution-Hinweise an die tatsächlichen Abläufe anpassen.
+* Repository-/GHCR-Sichtbarkeit und Branch Protection für die Public-Schaltung vorbereiten; Einschränkungen
+  des privaten Free-Repositories berücksichtigen.
+* **Abschluss:** Der Release-Ablauf ist praktisch nachvollziehbar und dokumentiert. Einstellungen, die erst nach
+  Public-Schaltung geprüft oder aktiviert werden können, sind als konkrete Nacharbeiten festgehalten.
 
 ---
 
