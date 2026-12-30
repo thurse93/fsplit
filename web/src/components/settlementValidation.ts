@@ -1,5 +1,6 @@
 import {
   formatMinorUnitsToInput,
+  isValidIsoDate,
   MAX_NOTE_LENGTH,
   parseMoneyInput,
   type GroupState,
@@ -8,7 +9,7 @@ import {
   type SettlementEntry,
   type SuggestedTransfer,
 } from '../domain';
-import { getTodayLocalIsoDate, isValidIsoDate } from './expenseValidation';
+import { getTodayLocalIsoDate } from './formDate';
 
 export const MAX_SETTLEMENT_NOTE_LENGTH = MAX_NOTE_LENGTH;
 export const SETTLEMENT_NOTE_COUNTER_THRESHOLD = Math.max(0, MAX_SETTLEMENT_NOTE_LENGTH - 40);

@@ -1,6 +1,7 @@
 import {
   calculateExpenseSplit,
   formatMinorUnitsToInput,
+  isValidIsoDate,
   parseMoneyInput,
   type ExpenseEntry,
   type ExpenseSplit,
@@ -8,6 +9,7 @@ import {
   type MoneyParseErrorCode,
   type ProjectedExpenseEntry,
 } from '../domain';
+import { getTodayLocalIsoDate } from './formDate';
 
 export const MAX_EXPENSE_DESCRIPTION_LENGTH = 200;
 export const EXPENSE_DESCRIPTION_COUNTER_THRESHOLD = 160;
@@ -93,39 +95,7 @@ export interface SharesSplitPreview {
 
 export type ExpenseSplitPreview = EqualSplitPreview | ExactSplitPreview | SharesSplitPreview;
 
-const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const NON_NEGATIVE_INT_RE = /^\d+$/;
-
-/**
- * Formats a Date instance as a local calendar date string ("YYYY-MM-DD").
- */
-export function getTodayLocalIsoDate(now: Date = new Date()): string {
-  const year = String(now.getFullYear()).padStart(4, '0');
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
-/**
- * Validates that a string is a real Gregorian calendar date in YYYY-MM-DD format.
- */
-export function isValidIsoDate(value: string): boolean {
-  const match = ISO_DATE_RE.exec(value);
-  if (!match || !match[1] || !match[2] || !match[3]) {
-    return false;
-  }
-
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  const utcDate = new Date(Date.UTC(year, month - 1, day));
-
-  return (
-    utcDate.getUTCFullYear() === year &&
-    utcDate.getUTCMonth() === month - 1 &&
-    utcDate.getUTCDate() === day
-  );
-}
 
 /**
  * Parses a non-negative integer share weight. Empty strings represent 0 (not participating).

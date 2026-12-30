@@ -24,6 +24,7 @@ import {
   type SettlementFormErrors,
   type SettlementPrefill,
 } from './settlementValidation';
+import { focusAndScroll } from './formFocus';
 
 export interface SettlementSheetProps {
   readonly open: boolean;
@@ -37,14 +38,6 @@ export interface SettlementSheetProps {
   readonly prefill: SettlementPrefill | null;
   readonly onSave: (entry: SettlementEntry) => Promise<void>;
   readonly onDelete: (entry: ProjectedSettlementEntry) => Promise<void>;
-}
-
-function focusAndScroll(element: HTMLElement | null): void {
-  if (!element) {
-    return;
-  }
-  element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  element.focus();
 }
 
 export function SettlementSheet({

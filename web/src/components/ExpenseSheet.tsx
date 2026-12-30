@@ -35,6 +35,7 @@ import {
   type ExpenseFormErrors,
   type ExpenseSplitMode,
 } from './expenseValidation';
+import { focusAndScroll } from './formFocus';
 
 export interface ExpenseSheetProps {
   readonly open: boolean;
@@ -49,14 +50,6 @@ export interface ExpenseSheetProps {
 }
 
 const SPLIT_MODES: readonly ExpenseSplitMode[] = ['equal', 'exact', 'shares'];
-
-function focusAndScroll(element: HTMLElement | null): void {
-  if (!element) {
-    return;
-  }
-  element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  element.focus();
-}
 
 export function ExpenseSheet({
   open,

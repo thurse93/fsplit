@@ -4,8 +4,6 @@ import {
   buildExpenseParticipantOptions,
   computeSplitPreview,
   createExpenseFormDraft,
-  getTodayLocalIsoDate,
-  isValidIsoDate,
   MAX_EXPENSE_DESCRIPTION_LENGTH,
   parseShareInput,
   validateExpenseDraft,
@@ -37,20 +35,7 @@ const BOB: Participant = { participantId: 'p-bob', name: 'Bob', deleted: false }
 const CARA: Participant = { participantId: 'p-cara', name: 'Cara', deleted: false };
 const REMOVED_DAN: Participant = { participantId: 'p-dan', name: 'Dan', deleted: true };
 
-describe('date and share helpers', () => {
-  it('formats local date as YYYY-MM-DD', () => {
-    expect(getTodayLocalIsoDate(new Date(2026, 2, 5))).toBe('2026-03-05');
-  });
-
-  it('validates real calendar dates and rejects impossible dates', () => {
-    expect(isValidIsoDate('2026-05-14')).toBe(true);
-    expect(isValidIsoDate('2024-02-29')).toBe(true);
-    expect(isValidIsoDate('2026-02-29')).toBe(false);
-    expect(isValidIsoDate('2026-02-31')).toBe(false);
-    expect(isValidIsoDate('2026-13-01')).toBe(false);
-    expect(isValidIsoDate('14.05.2026')).toBe(false);
-  });
-
+describe('share helpers', () => {
   it('parses share inputs strictly as non-negative integers', () => {
     expect(parseShareInput('')).toEqual({ ok: true, shares: 0 });
     expect(parseShareInput(' 0 ')).toEqual({ ok: true, shares: 0 });
