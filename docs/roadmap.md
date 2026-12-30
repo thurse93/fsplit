@@ -1,5 +1,5 @@
 * **Aktuelle Phase:** Vereinheitlichung der Codebase
-* **Exakter nächster Schritt:** WP-08 — Teilnehmerverwaltung aus `GroupSettingsSheet` extrahieren
+* **Exakter nächster Schritt:** WP-09 — Transfer- und About-Bereiche aus `AppSettingsSheet` extrahieren
 
 ---
 
@@ -16,7 +16,7 @@
 | **WP-05** | ✅ Erledigt | Nein *(UX bleibt unverändert)* | – | `GroupScreen` entlang Feed und Salden aufteilen |
 | **WP-06** | ✅ Erledigt | Nein *(UX bleibt unverändert)* | WP-01 | Split-UI aus `ExpenseSheet` extrahieren |
 | **WP-07** | ✅ Erledigt | Nein *(bestehende Modulgrenze beibehalten)* | – | Verantwortung und Modulgrenze der `SyncEngine` entschieden |
-| **WP-08** | ⬜ Offen | Nein *(UX bleibt unverändert)* | – | Teilnehmerverwaltung aus `GroupSettingsSheet` extrahieren |
+| **WP-08** | ✅ Erledigt | Nein *(UX bleibt unverändert)* | – | Teilnehmerverwaltung aus `GroupSettingsSheet` extrahieren |
 | **WP-09** | ⬜ Offen | Nein *(UX bleibt unverändert)* | – | Transfer- und About-Bereiche aus `AppSettingsSheet` extrahieren |
 
 ---
