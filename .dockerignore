@@ -13,9 +13,8 @@ compose*.yaml
 docker-compose*.yml
 docker-compose*.yaml
 
-# Documentation, snapshots, helper scripts & local tooling
+# Documentation, helper scripts & local tooling
 docs/
-snapshots/
 scripts/*
 !scripts/collect-go-licenses.sh
 README.md
