@@ -1,5 +1,5 @@
 * **Aktuelle Phase:** Vereinheitlichung der Codebase
-* **Exakter nächster Schritt:** WP-07 — Verantwortung und Modulgrenze der `SyncEngine` entscheiden
+* **Exakter nächster Schritt:** WP-08 — Teilnehmerverwaltung aus `GroupSettingsSheet` extrahieren
 
 ---
 
@@ -15,7 +15,7 @@
 | **WP-04** | ✅ Erledigt | Nein *(nur Testorganisation)* | – | Domain-Tests in fachliche Suiten zerlegen |
 | **WP-05** | ✅ Erledigt | Nein *(UX bleibt unverändert)* | – | `GroupScreen` entlang Feed und Salden aufteilen |
 | **WP-06** | ✅ Erledigt | Nein *(UX bleibt unverändert)* | WP-01 | Split-UI aus `ExpenseSheet` extrahieren |
-| **WP-07** | ⬜ Offen | Ja, falls eine dauerhafte Architekturgrenze geändert wird | – | Verantwortung und Modulgrenze der `SyncEngine` entscheiden |
+| **WP-07** | ✅ Erledigt | Nein *(bestehende Modulgrenze beibehalten)* | – | Verantwortung und Modulgrenze der `SyncEngine` entschieden |
 | **WP-08** | ⬜ Offen | Nein *(UX bleibt unverändert)* | – | Teilnehmerverwaltung aus `GroupSettingsSheet` extrahieren |
 | **WP-09** | ⬜ Offen | Nein *(UX bleibt unverändert)* | – | Transfer- und About-Bereiche aus `AppSettingsSheet` extrahieren |
 
@@ -138,6 +138,10 @@ Für alle Pakete gilt: Verhalten und UX bleiben erhalten, sofern das Paket nicht
 **Ziel:** Festhalten, welche Aufgaben bewusst in der `SyncEngine` als Orchestrator bleiben und ob eine vorhandene Grenze eine konkrete, unabhängige Extraktion rechtfertigt. Keine Aufteilung allein zur Reduzierung der Zeilenzahl.
 
 **Spec vor Code?** Ja, falls die Entscheidung eine dauerhafte Modulverantwortung oder Schnittstelle ändert: zuerst `docs/architecture.md` ergänzen, danach Code. Bei der Entscheidung, die bestehende Grenze beizubehalten, ist keine Spec-Änderung nötig.
+
+**Entscheidung:** Die bestehende Grenze wird beibehalten. Die `SyncEngine` bleibt die orchestrierende Fassade für Gruppenanlage/-öffnung, lokale Projektion, Pull/Push-Lifecycle und gruppenweise Serialisierung; HTTP, Instanz-Metadaten, URL-/Sicherheitsprüfung und Sync-Fehlerklassifikation bleiben in spezialisierten Nachbarn. Keine Extraktion nur wegen Dateigröße.
+
+Das Event-Limit begründet keinen eigenen „vollgelaufenen“ Lifecycle-Zustand; weiterhin bleibt `expired` die gemeinsame Nur-Lesen-Wirkung. Neue Zahler und zusätzliche Meta-Quellen sind derzeit keine Module, die eine neue Sync-Grenze rechtfertigen. Die mittel- bis langfristige verschlüsselte Link-Vault-/Recovery-Funktion erhält später eine gemeinsame Gruppenindex-Abstraktion für Import/Export und Vault, nicht jetzt einen vorgezogenen Schnitt in der `SyncEngine`.
 
 **Dateien:**
 - **Ändern:** `web/src/sync/engine.ts` nur, falls eine begründete Extraktion umgesetzt wird; `docs/architecture.md` nur, falls eine dauerhaft relevante Verantwortungsgrenze festgelegt wird.

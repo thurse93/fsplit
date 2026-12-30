@@ -702,6 +702,9 @@ Die vier Zustände aus `docs/architecture.md` werden clientseitig wie folgt gest
    **`expired`**, andernfalls als `active`. Lässt sich kein gültiges `group.init` entschlüsseln, wird der Erstaufruf
    als `corrupted` abgewiesen und nicht lokal persistiert.
 
+* **Modulgrenze der `SyncEngine`:** Die `SyncEngine` orchestriert den Synchronisations-Lifecycle und bleibt die gemeinsame Fassade für lokale Gruppen, Projektion und Serverabgleich. Weitere Aufteilung erfolgt nur bei einem klaren, unabhängig nutzbaren Verantwortungsbereich.
+
+
 #### Schnittstellen-Vertrag zur UI-Schicht
 
 Entsprechend der strikten Trennung zwischen UI-Schicht und frameworkfreier Kernlogik (Abschnitt 1.2) gelten für Speicher
