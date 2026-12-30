@@ -51,6 +51,7 @@ export interface GroupScreenProps {
 type GroupTab = 'expenses' | 'balances';
 
 const GROUP_TABS: readonly GroupTab[] = ['expenses', 'balances'];
+const FEED_WINDOW_SIZE = 100;
 
 /**
  * Main group screen with sticky header & tappable sync status, expired read-only banner,
@@ -76,6 +77,7 @@ export function GroupScreen({
 
   const [loaded, setLoaded] = useState<LoadedGroup>(initialLoaded);
   const [activeTab, setActiveTab] = useState<GroupTab>('expenses');
+  const [visibleEntryCount, setVisibleEntryCount] = useState(FEED_WINDOW_SIZE);
   const [syncing, setSyncing] = useState(false);
   const [lastOutcome, setLastOutcome] = useState<SyncOutcome | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -359,6 +361,7 @@ export function GroupScreen({
 
   const { group, state, pendingCount } = loaded;
   const isExpired = group.status === 'expired';
+  const visibleEntries = state.entries.slice(0, visibleEntryCount);
   const displayName = state.name || group.cachedName || t('home.unnamedGroup');
   const showIdentityModal = needsIdentitySelection(group, state);
 
@@ -773,11 +776,28 @@ export function GroupScreen({
                   </button>
                 </section>
               ) : (
-                <ul class="space-y-2.5">
-                  {state.entries.map((entry) =>
-                    entry.kind === 'expense' ? renderExpenseRow(entry) : renderSettlementRow(entry),
-                  )}
-                </ul>
+                <>
+                  <ul class="space-y-2.5">
+                    {visibleEntries.map((entry) =>
+                      entry.kind === 'expense'
+                        ? renderExpenseRow(entry)
+                        : renderSettlementRow(entry),
+                    )}
+                  </ul>
+                  {visibleEntries.length < state.entries.length ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setVisibleEntryCount((current) =>
+                          Math.min(current + FEED_WINDOW_SIZE, state.entries.length),
+                        )
+                      }
+                      class="inline-flex min-h-11 w-full items-center justify-center rounded-xl px-4 py-2.5 text-sm font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:text-zinc-400 dark:hover:bg-zinc-800/70 dark:hover:text-zinc-100"
+                    >
+                      {t('group.showOlderEntries')}
+                    </button>
+                  ) : null}
+                </>
               )}
             </div>
           ) : (

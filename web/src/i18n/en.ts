@@ -95,10 +95,10 @@ export const en = {
   'group.statusOffline': 'Offline · Tap to retry',
   'group.statusOfflinePendingCount': 'Offline · {{count}} pending',
   'group.statusConflict': 'Sync conflict · Local only',
-  'group.statusExpired': 'Expired · Read-only',
-  'group.expiredBannerTitle': 'Group expired',
+  'group.statusExpired': 'Read-only',
+  'group.expiredBannerTitle': 'Group is read-only',
   'group.expiredBannerBody':
-    'This group expired on the server and is now read-only on this device.',
+    'This group is read-only because it expired on the server or reached its event limit. Local entries remain available to view.',
   'group.corruptEventsBannerTitle': 'Some entries could not be read',
   'group.corruptEventsBannerBodyOne':
     '1 corrupted entry was skipped during sync. All other group data remains available.',
@@ -108,6 +108,7 @@ export const en = {
   'group.tabsAriaLabel': 'Group views',
   'group.tabExpenses': 'Expenses',
   'group.tabBalances': 'Balances',
+  'group.showOlderEntries': 'Show older entries',
   'group.totalExpensesLabel': 'Total expenses',
   'group.addExpenseFab': 'Add expense',
   'group.expensesEmptyTitle': 'No expenses yet',
@@ -188,7 +189,7 @@ export const en = {
   'removeGroup.bodyLocalPending':
     '“{{name}}” was never synchronized with the server. Removing it from this device will permanently delete all local data.',
   'removeGroup.bodyExpired':
-    '“{{name}}” has expired on the server. Removing it from this device will permanently delete your local read-only copy.',
+    '“{{name}}” is read-only. Removing it from this device will permanently delete your local copy.',
   'removeGroup.confirmButton': 'Remove group',
   'removeGroup.removingButton': 'Removing…',
 
@@ -296,7 +297,7 @@ export const en = {
   'expense.sharesDecreaseAriaLabel': 'Decrease shares for {{name}}',
   'expense.sharesIncreaseAriaLabel': 'Increase shares for {{name}}',
   'expense.sharesInputAriaLabel': 'Shares for {{name}}',
-  'expense.readOnlyExpiredBanner': 'This group has expired. Entries are read-only.',
+  'expense.readOnlyExpiredBanner': 'This group is read-only. Entries can no longer be edited.',
   'expense.readOnlyMultiPayerTitle': 'Multiple payers (read-only)',
   'expense.readOnlyMultiPayerBody':
     'This expense was created with multiple payers in a newer app version and cannot be edited here to avoid overwriting data.',
@@ -330,7 +331,7 @@ export const en = {
   'settlement.editTitle': 'Edit settlement',
   'settlement.viewTitle': 'Settlement details',
   'settlement.readOnlyExpiredBanner':
-    'This group has expired and is read-only. Settlements can no longer be edited or deleted.',
+    'This group is read-only. Settlements can no longer be edited or deleted.',
   'settlement.amountLabel': 'Amount',
   'settlement.fromLabel': 'From',
   'settlement.toLabel': 'To',
@@ -372,9 +373,9 @@ export const en = {
     '1 new change is not synced yet. Others will see the latest state once you are back online.',
   'share.activePendingMany':
     '{{count}} new changes are not synced yet. Others will see the latest state once you are back online.',
-  'share.expiredTitle': 'Link expired',
+  'share.expiredTitle': 'Group is read-only',
   'share.expiredBody':
-    'This group no longer exists on the server. Sharing this link will not allow others to open the group.',
+    'The link may still open this read-only group on other devices if the server still has it.',
   'share.qrCodeAriaLabel': 'QR code for group {{name}}',
   'share.qrCodeHint': 'Scan with a smartphone camera to open this group.',
   'share.copyLinkButton': 'Copy link',

@@ -99,10 +99,10 @@ export const de: Messages = {
   'group.statusOffline': 'Offline · Tippen zum Prüfen',
   'group.statusOfflinePendingCount': 'Offline · {{count}} ausstehend',
   'group.statusConflict': 'Sync-Konflikt · Nur lokal',
-  'group.statusExpired': 'Abgelaufen · Nur Lesen',
-  'group.expiredBannerTitle': 'Gruppe abgelaufen',
+  'group.statusExpired': 'Nur Lesen',
+  'group.expiredBannerTitle': 'Gruppe im Nur-Lesen-Modus',
   'group.expiredBannerBody':
-    'Diese Gruppe ist auf dem Server abgelaufen und auf diesem Gerät nur noch lesbar.',
+    'Diese Gruppe ist schreibgeschützt, weil sie auf dem Server abgelaufen ist oder das Event-Limit erreicht hat. Lokale Einträge bleiben lesbar.',
   'group.corruptEventsBannerTitle': 'Einzelne Einträge nicht lesbar',
   'group.corruptEventsBannerBodyOne':
     '1 beschädigter Eintrag wurde beim Abgleich übersprungen. Alle übrigen Gruppendaten bleiben nutzbar.',
@@ -112,6 +112,7 @@ export const de: Messages = {
   'group.tabsAriaLabel': 'Gruppenansichten',
   'group.tabExpenses': 'Ausgaben',
   'group.tabBalances': 'Salden',
+  'group.showOlderEntries': 'Ältere Einträge anzeigen',
   'group.totalExpensesLabel': 'Gesamtausgaben',
   'group.addExpenseFab': 'Ausgabe hinzufügen',
   'group.expensesEmptyTitle': 'Noch keine Ausgaben',
@@ -194,7 +195,7 @@ export const de: Messages = {
   'removeGroup.bodyLocalPending':
     '„{{name}}“ wurde noch nie mit dem Server synchronisiert. Wenn du sie jetzt entfernst, gehen alle lokalen Daten unwiderruflich verloren.',
   'removeGroup.bodyExpired':
-    '„{{name}}“ ist auf dem Server abgelaufen. Wenn du sie entfernst, wird deine lokale Lese-Kopie unwiderruflich gelöscht.',
+    '„{{name}}“ ist schreibgeschützt. Wenn du sie von diesem Gerät entfernst, wird deine lokale Kopie unwiderruflich gelöscht.',
   'removeGroup.confirmButton': 'Gruppe entfernen',
   'removeGroup.removingButton': 'Wird entfernt…',
 
@@ -306,7 +307,8 @@ export const de: Messages = {
   'expense.sharesDecreaseAriaLabel': 'Anteile für {{name}} verringern',
   'expense.sharesIncreaseAriaLabel': 'Anteile für {{name}} erhöhen',
   'expense.sharesInputAriaLabel': 'Anteile für {{name}}',
-  'expense.readOnlyExpiredBanner': 'Diese Gruppe ist abgelaufen. Einträge sind schreibgeschützt.',
+  'expense.readOnlyExpiredBanner':
+    'Diese Gruppe ist schreibgeschützt. Einträge können nicht mehr bearbeitet werden.',
   'expense.readOnlyMultiPayerTitle': 'Mehrere Zahler (schreibgeschützt)',
   'expense.readOnlyMultiPayerBody':
     'Diese Ausgabe wurde in einer neueren App-Version mit mehreren Zahlern erstellt und ist hier zum Schutz vor Datenverlust schreibgeschützt.',
@@ -341,7 +343,7 @@ export const de: Messages = {
   'settlement.editTitle': 'Ausgleichszahlung bearbeiten',
   'settlement.viewTitle': 'Ausgleichszahlung',
   'settlement.readOnlyExpiredBanner':
-    'Diese Gruppe ist abgelaufen und schreibgeschützt. Ausgleichszahlungen können nicht mehr bearbeitet oder gelöscht werden.',
+    'Diese Gruppe ist schreibgeschützt. Ausgleichszahlungen können nicht mehr bearbeitet oder gelöscht werden.',
   'settlement.amountLabel': 'Betrag',
   'settlement.fromLabel': 'Von',
   'settlement.toLabel': 'An',
@@ -386,9 +388,9 @@ export const de: Messages = {
     '1 neue Änderung ist noch nicht synchronisiert. Andere sehen den aktuellen Stand, sobald du wieder online bist.',
   'share.activePendingMany':
     '{{count}} neue Änderungen sind noch nicht synchronisiert. Andere sehen den aktuellen Stand, sobald du wieder online bist.',
-  'share.expiredTitle': 'Link abgelaufen',
+  'share.expiredTitle': 'Gruppe ist schreibgeschützt',
   'share.expiredBody':
-    'Diese Gruppe existiert auf dem Server nicht mehr. Über diesen Link können andere die Gruppe nicht mehr öffnen.',
+    'Der Link kann diese schreibgeschützte Gruppe auf anderen Geräten noch öffnen, solange sie auf dem Server verfügbar ist.',
   'share.qrCodeAriaLabel': 'QR-Code für Gruppe {{name}}',
   'share.qrCodeHint': 'Mit einer Smartphone-Kamera scannen, um diese Gruppe zu öffnen.',
   'share.copyLinkButton': 'Link kopieren',

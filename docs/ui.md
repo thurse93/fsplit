@@ -215,7 +215,12 @@ auf Protokoll, Sync oder Berechtigungen):
       kompakter Hinweis wie *„für 3 von 5“* oder *„ungleich“*) und Betrag auf der `end`-Seite (`tabular-nums`).
     * **Ausgleichszahlung (`settlement`):** Visuell klar von Ausgaben abgehoben (Transfer-Pfeil `Alex → Sam`, optionale
       Notiz, zurückhaltende Typografie/Farbgebung).
-    * **Antippen:** Öffnet das jeweilige Bearbeiten-Sheet (im Zustand `expired` als schreibgeschützte Detailansicht).
+    * **Antippen:** Öffnet das jeweilige Bearbeiten-Sheet (im Zustand `expired` als schreibgeschützte Detailansicht
+      ohne Annahme über die Ursache des Nur-Lesen-Zustands).
+    * **Feed-Windowing:** Initial werden höchstens 100 Einträge gerendert. Am Listenende lädt ein barrierefreier Button
+      **„Ältere Einträge anzeigen“** schrittweise jeweils bis zu 100 weitere Einträge nach (Touch-Ziel mindestens 44 px).
+      Bei höchstens 100 Einträgen wird kein Button angezeigt. Beim Wechsel der Gruppe beginnt das Fenster wieder bei
+      den neuesten 100 Einträgen; Gesamtausgaben und Salden berücksichtigen weiterhin alle Einträge.
 * **Primäraktion:** Prominenter **`+`-Button** unten auf der `end`-Seite (im Zustand `expired` ausgeblendet).
 
 ### 4.4 Bottom-Sheet „Ausgabe erfassen / bearbeiten“
@@ -294,7 +299,7 @@ Erreichbar über `⚙` im Gruppen-Header, gegliedert in drei Abschnitte:
 |:----------------------------------------------------|:----------------------------------------------------------------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **`local_pending`** *(offline erstellt)*            | `Nur lokal` bzw. `Nur lokal · X ausstehend`                                       | Voll bedienbar. Tipp auf den Titel-/Statusbereich im Header versucht `POST /api/v1/groups`. Beim Teilen greift die Offline-Warnung (5.2), beim lokalen Entfernen die Datenverlust-Warnung.                                                                                                                                              |
 | **`active`** *(mind. 1× synchronisiert)*            | `Synchronisiert` · `Synchronisiere…` · `Offline` bzw. `Offline · X ausstehend`    | Regulärer Sync (Öffnen, `visibilitychange`, `online`-Reconnect, nach Eingabe, manueller Tipp; siehe Abschnitt 6.6). Alle Netzwerk- und Sync-Fehler werden in v1 einheitlich als `Offline` (bei ungesendeten Änderungen als `Offline · X ausstehend`) angezeigt. Bei `404` dauerhafter Wechsel zu `expired`.                             |
-| **`expired`** *(serverseitig bereinigt)*            | `Abgelaufen · Nur Lesen`                                                          | Keine weiteren Sync-Versuche. Info-Banner unter dem Header (*„Diese Gruppe ist auf dem Server abgelaufen oder nicht mehr vorhanden. Lokale Einträge bleiben dauerhaft lesbar.“*). `+`-Button und Ausgleichen-Buttons ausgeblendet; Einträge öffnen schreibgeschützt; Gruppenname/Teilnehmer gesperrt; lokales Entfernen bleibt möglich. |
+| **`expired`** *(serverseitig bereinigt oder Event-Limit erreicht)* | `Nur Lesen` | Keine weiteren Sync-Versuche. Info-Banner unter dem Header erklärt, dass die Gruppe wegen serverseitigem Ablauf oder erreichtem Event-Limit schreibgeschützt ist und lokale Einträge lesbar bleiben. `+`-Button und Ausgleichen-Buttons ausgeblendet; Einträge öffnen schreibgeschützt; Gruppenname/Teilnehmer gesperrt; lokales Entfernen bleibt möglich. |
 | **`not_found`** *(Erstaufruf, Server `404`)*        | Eigener Screen                                                                    | Erklärt die drei möglichen Ursachen (ungültiger Link, abgelaufen, Ersteller noch offline). Aktionen: **„Erneut prüfen“** und **„Zur Übersicht“**. Wird nicht als aktive Gruppe gespeichert.                                                                                                                                             |
 | **Erstaufruf offline / Netzwerkfehler**             | Eigener Screen                                                                    | Zeigt kein „Nicht gefunden“, sondern *„Keine Verbindung – Gruppe kann derzeit nicht geladen werden.“* + **„Erneut prüfen“** und **„Zur Übersicht“**.                                                                                                                                                                                    |
 | **Ungültiger / nicht unterstützter Link**           | Eigener Screen                                                                    | Klare Meldung (*„Ungültiger Gruppenlink“* bzw. *„Nicht unterstützte Link-Version – bitte App aktualisieren“*). Aktion: **„Zur Übersicht“**.                                                                                                                                                                                             |
@@ -314,7 +319,8 @@ Erreichbar über `⚙` im Gruppen-Header, gegliedert in drei Abschnitte:
       bewusst möglich, aber niemals unbemerkt.
     * **`active` mit ungesendeten Änderungen (`outbox > 0`):** Dezenterer Hinweis (*„X neue Änderungen sind noch nicht
       synchronisiert. Andere sehen den aktuellen Stand, sobald du wieder online bist.“*).
-    * **`expired`:** Deutlicher Hinweis, dass der Link auf dem Server nicht mehr existiert; QR-Code wird ausgeblendet.
+    * **`expired`:** Deutlicher, ursachenunabhängiger Hinweis auf den Nur-Lesen-Zustand und darauf, dass der Link auf dem
+      Server eventuell nicht mehr verfügbar ist; QR-Code wird ausgeblendet.
 
 ### 5.3 Undo (Rückgängig beim Löschen)
 

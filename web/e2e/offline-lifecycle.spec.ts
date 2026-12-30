@@ -111,10 +111,12 @@ test('transitions expired groups to read-only, prevents zombie recreation, and a
   expireGroupInSqlite(groupUrl);
   await contextA.setOffline(false);
 
-  await waitForHeaderStatus(pageA, 'Expired · Read-only');
-  await expect(pageA.getByText('Group expired', { exact: true })).toBeVisible();
+  await waitForHeaderStatus(pageA, 'Read-only');
+  await expect(pageA.getByText('Group is read-only', { exact: true })).toBeVisible();
   await expect(
-    pageA.getByText('This group expired on the server and is now read-only on this device.'),
+    pageA.getByText(
+      'This group is read-only because it expired on the server or reached its event limit. Local entries remain available to view.',
+    ),
   ).toBeVisible();
 
   // Editing actions and FAB must be hidden; entries open read-only.
@@ -124,7 +126,7 @@ test('transitions expired groups to read-only, prevents zombie recreation, and a
   const expenseDetails = pageA.getByRole('dialog', { name: 'Expense details' });
   await expect(expenseDetails).toBeVisible();
   await expect(
-    expenseDetails.getByText('This group has expired. Entries are read-only.'),
+    expenseDetails.getByText('This group is read-only. Entries can no longer be edited.'),
   ).toBeVisible();
   await expect(expenseDetails.getByRole('button', { name: 'Save' })).toHaveCount(0);
   await expect(expenseDetails.getByRole('button', { name: 'Delete expense' })).toHaveCount(0);
@@ -140,7 +142,7 @@ test('transitions expired groups to read-only, prevents zombie recreation, and a
   await pageA.getByRole('button', { name: 'Share group' }).click();
   const shareDialog = pageA.getByRole('dialog', { name: 'Share group' });
   await expect(shareDialog).toBeVisible();
-  await expect(shareDialog.getByText('Link expired', { exact: true })).toBeVisible();
+  await expect(shareDialog.getByText('Group is read-only', { exact: true })).toBeVisible();
   await expect(shareDialog.getByRole('img')).toHaveCount(0);
   await shareDialog.getByRole('button', { name: 'Close' }).click();
   await expect(shareDialog).toBeHidden();
@@ -165,7 +167,7 @@ test('transitions expired groups to read-only, prevents zombie recreation, and a
 
   await pageA.reload();
   await expect(pageA.getByRole('heading', { name: 'Expiring Weekend' })).toBeVisible();
-  await waitForHeaderStatus(pageA, 'Expired · Read-only');
+  await waitForHeaderStatus(pageA, 'Read-only');
   await expect(pageA.getByText('Cabin Rental')).toBeVisible();
   expect(postExpireGroupRequests).toEqual([]);
 
@@ -182,7 +184,7 @@ test('transitions expired groups to read-only, prevents zombie recreation, and a
     name: 'Remove group from this device?',
   });
   await expect(confirmDialog).toBeVisible();
-  await expect(confirmDialog).toContainText('has expired on the server');
+  await expect(confirmDialog).toContainText('is read-only');
   await confirmDialog.getByRole('button', { name: 'Remove group' }).click();
 
   await expect(pageA.getByRole('heading', { name: 'No groups yet' })).toBeVisible();
