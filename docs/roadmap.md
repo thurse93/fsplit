@@ -1,5 +1,5 @@
 * **Aktuelle Phase:** Contribution-, CI- und Release-Workflow nach `docs/ci.md` umsetzen
-* **Exakter nächster Schritt:** WP-16 – manuellen Freigabelauf implementieren
+* **Exakter nächster Schritt:** WP-17 – Betrieb und Dokumentation abschließen
 
 ---
 
@@ -12,7 +12,7 @@
 | **WP-13: PR-CI** | ✅ Erledigt | Schlanke, sichere PR-Prüfungen mit Caching auf GitHub Actions. |
 | **WP-14: Dependency-Management** | ✅ Erledigt | Dependabot erstellt Update- und, soweit unterstützt, Sicherheits-PRs; Merge bleibt manuell. |
 | **WP-15: Release-Kandidat** | ✅ Erledigt | Manueller vollständiger Testlauf baut ein eindeutig nachgewiesenes Multi-Arch-Staging-Image. |
-| **WP-16: Release** | ⬜ Offen | Manuelle Freigabe veröffentlicht das geprüfte Image unverändert samt GitHub Release. |
+| **WP-16: Release** | ✅ Erledigt | Manueller Freigabelauf veröffentlicht das geprüfte Image unverändert samt GitHub Release. |
 | **WP-17: Betrieb und Dokumentation** | ⬜ Offen | Staging-Zugang, Ressourcenpflege und GitHub-Einstellungen sind geprüft und dokumentiert. |
 
 ### Offene Arbeitspakete

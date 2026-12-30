@@ -1,7 +1,6 @@
 # Contribution-, CI- und Release-Konzept
 
-**Status:** Teilweise implementiert. WP-13 und WP-15 sind umgesetzt; Release-, Dependency- und Betriebsabläufe
-werden in späteren Arbeitspaketen umgesetzt.
+**Status:** Teilweise implementiert. WP-13 bis WP-16 sind umgesetzt; der Betriebsablauf wird in WP-17 umgesetzt.
 
 ## Ziele und Leitplanken
 
