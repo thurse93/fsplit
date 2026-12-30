@@ -186,7 +186,7 @@ This public endpoint requires no bearer token.
   "popularCurrencies": ["USD", "EUR", "GBP"],
   "legal": {
     "privacyUrl": null,
-    "imprintUrl": null
+    "legalUrl": null
   },
   "limits": {
     "groupTtlDays": 365,

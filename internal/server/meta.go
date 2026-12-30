@@ -17,7 +17,7 @@ type announcementResponse struct {
 
 type legalResponse struct {
 	PrivacyURL *string `json:"privacyUrl"`
-	ImprintURL *string `json:"imprintUrl"`
+	LegalURL   *string `json:"legalUrl"`
 }
 
 type limitsResponse struct {
@@ -53,7 +53,7 @@ func handleMeta(
 	rawAnnouncement string,
 	popularCurrencies []string,
 	rawPrivacyURL string,
-	rawImprintURL string,
+	rawLegalURL string,
 	groupTTLDays int,
 	groupMaxEvents int,
 ) http.HandlerFunc {
@@ -79,7 +79,7 @@ func handleMeta(
 		PopularCurrencies: currencies,
 		Legal: legalResponse{
 			PrivacyURL: optionalTrimmedString(rawPrivacyURL),
-			ImprintURL: optionalTrimmedString(rawImprintURL),
+			LegalURL:   optionalTrimmedString(rawLegalURL),
 		},
 		Limits: limitsResponse{
 			GroupTTLDays:   optionalPositiveInt(groupTTLDays),

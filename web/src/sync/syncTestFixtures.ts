@@ -38,7 +38,7 @@ export class MockServer {
   readonly groups = new Map<string, MockServerGroup>();
   announcement: ServerAnnouncement | null = null;
   popularCurrencies: readonly string[] = ['USD', 'EUR', 'GBP'];
-  legal: MetaLegalResponse | undefined = { privacyUrl: null, imprintUrl: null };
+  legal: MetaLegalResponse | undefined = { privacyUrl: null, legalUrl: null };
   offline = false;
   failNextPushAfterWrite = false;
   requestCount = 0;

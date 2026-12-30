@@ -9,8 +9,8 @@ describe('parseSafeHttpUrl', () => {
     expect(parseSafeHttpUrl('  https://legal.example.com/privacy?a=1#s  ')).toBe(
       'https://legal.example.com/privacy?a=1#s',
     );
-    expect(parseSafeHttpUrl('http://legal.example.com:8080/imprint')).toBe(
-      'http://legal.example.com:8080/imprint',
+    expect(parseSafeHttpUrl('http://legal.example.com:8080/legal')).toBe(
+      'http://legal.example.com:8080/legal',
     );
     expect(parseSafeHttpUrl(maxValid)).toBe(maxValid);
   });

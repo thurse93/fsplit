@@ -125,7 +125,7 @@ test('interactive controls meet 44px touch target minimum (except compact home f
         announcement: null,
         legal: {
           privacyUrl: 'https://example.org/privacy',
-          imprintUrl: 'https://example.org/imprint',
+          legalUrl: 'https://example.org/legal',
         },
       }),
     });
@@ -145,7 +145,7 @@ test('interactive controls meet 44px touch target minimum (except compact home f
   await expectTouchTargetsAtLeast44Px(settingsDialog);
 
   const aboutSection = settingsDialog.locator('section[aria-label="About fsplit"]');
-  for (const linkName of ['Privacy', 'Imprint'] as const) {
+  for (const linkName of ['Privacy', 'Legal'] as const) {
     const link = aboutSection.getByRole('link', { name: linkName });
     await link.scrollIntoViewIfNeeded();
     await expect(link).toBeVisible();

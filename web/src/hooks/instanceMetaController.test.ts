@@ -177,7 +177,7 @@ describe('InstanceMetaController', () => {
       popularCurrencies: undefined,
       legal: {
         privacyUrl: 'https://legal.example.com/privacy',
-        imprintUrl: null,
+        legalUrl: null,
       },
       limits: EMPTY_LIMITS,
     };
@@ -193,7 +193,7 @@ describe('InstanceMetaController', () => {
 
     await controller.refresh();
     expect(legalHistory).toEqual([
-      { privacyUrl: 'https://legal.example.com/privacy', imprintUrl: null },
+      { privacyUrl: 'https://legal.example.com/privacy', legalUrl: null },
     ]);
 
     // Offline/error refresh must retain session-loaded legal links.
@@ -208,7 +208,7 @@ describe('InstanceMetaController', () => {
       popularCurrencies: undefined,
       legal: {
         privacyUrl: 'https://legal.example.com/privacy',
-        imprintUrl: null,
+        legalUrl: null,
       },
       limits: EMPTY_LIMITS,
     };
@@ -225,8 +225,8 @@ describe('InstanceMetaController', () => {
     };
     await controller.refresh();
     expect(legalHistory).toEqual([
-      { privacyUrl: 'https://legal.example.com/privacy', imprintUrl: null },
-      { privacyUrl: null, imprintUrl: null },
+      { privacyUrl: 'https://legal.example.com/privacy', legalUrl: null },
+      { privacyUrl: null, legalUrl: null },
     ]);
 
     controller.dispose();
@@ -251,7 +251,7 @@ describe('InstanceMetaController', () => {
           popularCurrencies: undefined,
           legal: {
             privacyUrl: 'https://legal.example.com/privacy-v2',
-            imprintUrl: 'https://legal.example.com/imprint-v2',
+            legalUrl: 'https://legal.example.com/legal-v2',
           },
           limits: EMPTY_LIMITS,
         });
@@ -273,7 +273,7 @@ describe('InstanceMetaController', () => {
       popularCurrencies: undefined,
       legal: {
         privacyUrl: 'https://legal.example.com/stale',
-        imprintUrl: null,
+        legalUrl: null,
       },
       limits: EMPTY_LIMITS,
     });
@@ -282,7 +282,7 @@ describe('InstanceMetaController', () => {
     expect(legalHistory).toEqual([
       {
         privacyUrl: 'https://legal.example.com/privacy-v2',
-        imprintUrl: 'https://legal.example.com/imprint-v2',
+        legalUrl: 'https://legal.example.com/legal-v2',
       },
     ]);
 

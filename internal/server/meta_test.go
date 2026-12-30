@@ -196,8 +196,8 @@ func TestMetaLegalURLs(t *testing.T) {
 		if v, exists := legal["privacyUrl"]; !exists || v != nil {
 			t.Fatalf("expected privacyUrl=null, got exists=%v val=%#v", exists, v)
 		}
-		if v, exists := legal["imprintUrl"]; !exists || v != nil {
-			t.Fatalf("expected imprintUrl=null, got exists=%v val=%#v", exists, v)
+		if v, exists := legal["legalUrl"]; !exists || v != nil {
+			t.Fatalf("expected legalUrl=null, got exists=%v val=%#v", exists, v)
 		}
 	})
 
@@ -206,7 +206,7 @@ func TestMetaLegalURLs(t *testing.T) {
 			fstest.MapFS{},
 			nil,
 			server.WithPrivacyURL("  https://legal.example.com/privacy  "),
-			server.WithImprintURL("https://legal.example.com/imprint"),
+			server.WithLegalURL("https://legal.example.com/legal"),
 		)
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/meta", nil)
 		rec := httptest.NewRecorder()
@@ -219,7 +219,7 @@ func TestMetaLegalURLs(t *testing.T) {
 		var body struct {
 			Legal struct {
 				PrivacyURL *string `json:"privacyUrl"`
-				ImprintURL *string `json:"imprintUrl"`
+				LegalURL   *string `json:"legalUrl"`
 			} `json:"legal"`
 		}
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
@@ -228,8 +228,8 @@ func TestMetaLegalURLs(t *testing.T) {
 		if body.Legal.PrivacyURL == nil || *body.Legal.PrivacyURL != "https://legal.example.com/privacy" {
 			t.Fatalf("unexpected privacyUrl: %#v", body.Legal.PrivacyURL)
 		}
-		if body.Legal.ImprintURL == nil || *body.Legal.ImprintURL != "https://legal.example.com/imprint" {
-			t.Fatalf("unexpected imprintUrl: %#v", body.Legal.ImprintURL)
+		if body.Legal.LegalURL == nil || *body.Legal.LegalURL != "https://legal.example.com/legal" {
+			t.Fatalf("unexpected legalUrl: %#v", body.Legal.LegalURL)
 		}
 	})
 }
