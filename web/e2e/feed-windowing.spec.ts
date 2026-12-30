@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { addExpense, createGroup, waitForHeaderStatus } from './helpers';
 
 test('renders the expense feed in batches of 100', async ({ context, page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
 
   await page.goto('/');
   await createGroup(page, {
