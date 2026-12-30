@@ -1,5 +1,5 @@
 * **Aktuelle Phase:** Vereinheitlichung der Codebase
-* **Exakter nächster Schritt:** WP-02 — View-Model-Dateiendung und Smoke-Test bereinigen
+* **Exakter nächster Schritt:** WP-03 — Sync-Tests in fachliche Suiten zerlegen
 
 ---
 
@@ -10,7 +10,7 @@
 | Paket | Status | Spec vor Code? | Abhängig von | Kurzbeschreibung |
 | :--- | :--- | :--- | :--- | :--- |
 | **WP-01** | ✅ Erledigt | Nein *(verhaltensneutrales Refactoring)* | – | Gemeinsame Formularhilfen und Datumsvalidierung konsolidieren |
-| **WP-02** | ⬜ Offen | Nein | – | Reines View-Model korrekt benennen und Smoke-Test prüfen |
+| **WP-02** | ✅ Erledigt | Nein | – | Reines View-Model korrekt benennen und Smoke-Test prüfen |
 | **WP-03** | ⬜ Offen | Nein *(nur Testorganisation)* | – | Sync-Tests in fachliche Suiten zerlegen |
 | **WP-04** | ⬜ Offen | Nein *(nur Testorganisation)* | – | Domain-Tests in fachliche Suiten zerlegen |
 | **WP-05** | ⬜ Offen | Nein *(UX bleibt unverändert)* | – | `GroupScreen` entlang Feed und Salden aufteilen |
