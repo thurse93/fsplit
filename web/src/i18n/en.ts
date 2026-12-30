@@ -208,6 +208,7 @@ export const en = {
   'settings.exportDownloaded': 'Export file saved.',
   'settings.exportCopied': 'Copied to clipboard.',
   'settings.exportCopyFailed': 'Could not access the clipboard. Use “Save as file” instead.',
+  'settings.exportStorageError': 'Could not read the groups for export.',
   'settings.importHeading': 'Import links',
   'settings.importFileButton': 'Choose file (.json)',
   'settings.importTextareaLabel': 'Or paste exported JSON',
@@ -225,6 +226,7 @@ export const en = {
     'This export belongs to {{importOrigin}}, not {{expectedOrigin}}. Imports are only allowed for the same instance.',
   'settings.importErrorInvalidGroups':
     'The export contains invalid or corrupted group entries. Nothing was imported.',
+  'settings.importErrorStorage': 'Could not store the imported groups. Nothing was imported.',
   'settings.importSuccessNoneInFile': 'The export did not contain any groups.',
   'settings.importSuccessAllExistingOne': '1 group was already on this device.',
   'settings.importSuccessAllExistingMany': 'All {{count}} groups were already on this device.',

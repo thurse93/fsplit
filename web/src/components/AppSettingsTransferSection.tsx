@@ -16,6 +16,7 @@ type ExportFeedback =
   | { readonly kind: 'copied' }
   | { readonly kind: 'downloaded' }
   | { readonly kind: 'copy_failed' }
+  | { readonly kind: 'storage_failed' }
   | null;
 
 type ImportFeedback =
@@ -69,11 +70,18 @@ export function AppSettingsTransferSection({
     setImportText('');
     setImporting(false);
 
-    void storage.listGroups().then((groups) => {
-      if (!cancelled) {
-        setGroupCount(groups.length);
-      }
-    });
+    void storage
+      .listGroups()
+      .then((groups) => {
+        if (!cancelled) {
+          setGroupCount(groups.length);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setExportFeedback({ kind: 'storage_failed' });
+        }
+      });
 
     if (initialSection === 'import') {
       window.requestAnimationFrame(() => {
@@ -107,26 +115,36 @@ export function AppSettingsTransferSection({
   };
 
   const handleDownloadExport = async () => {
-    const json = await buildExportJson();
-    if (!json) return;
+    try {
+      const json = await buildExportJson();
+      if (!json) return;
 
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const datePart = new Date().toISOString().slice(0, 10);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `fsplit-links-${datePart}.json`;
-    document.body.append(anchor);
-    anchor.click();
-    anchor.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const datePart = new Date().toISOString().slice(0, 10);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `fsplit-links-${datePart}.json`;
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 
-    setExportFeedback({ kind: 'downloaded' });
-    scheduleClearExportFeedback();
+      setExportFeedback({ kind: 'downloaded' });
+      scheduleClearExportFeedback();
+    } catch {
+      setExportFeedback({ kind: 'storage_failed' });
+    }
   };
 
   const handleCopyExport = async () => {
-    const json = await buildExportJson(0);
+    let json: string | null;
+    try {
+      json = await buildExportJson(0);
+    } catch {
+      setExportFeedback({ kind: 'storage_failed' });
+      return;
+    }
     if (!json) return;
 
     if (!navigator.clipboard?.writeText) {
@@ -162,6 +180,8 @@ export function AppSettingsTransferSection({
         });
       case 'invalid_groups':
         return t('settings.importErrorInvalidGroups');
+      case 'storage_error':
+        return t('settings.importErrorStorage');
     }
   };
 
@@ -207,8 +227,13 @@ export function AppSettingsTransferSection({
       }
 
       setImportText('');
-      const updatedGroups = await storage.listGroups();
-      setGroupCount(updatedGroups.length);
+      try {
+        const updatedGroups = await storage.listGroups();
+        setGroupCount(updatedGroups.length);
+      } catch {
+        setImportFeedback({ kind: 'error', message: t('settings.importErrorStorage') });
+        return;
+      }
       setImportFeedback({
         kind: 'success',
         message: formatImportSuccess(result.importedCount, result.skippedCount),
@@ -217,6 +242,8 @@ export function AppSettingsTransferSection({
       if (result.importedGroupIds.length > 0) {
         onGroupsImported?.(result.importedGroupIds);
       }
+    } catch {
+      setImportFeedback({ kind: 'error', message: t('settings.importErrorStorage') });
     } finally {
       setImporting(false);
     }
@@ -313,6 +340,12 @@ export function AppSettingsTransferSection({
           <p role="alert" class="flex items-center gap-1.5 text-xs text-red-600 dark:text-red-400">
             <AlertCircleIcon class="size-3.5 shrink-0" />
             <span>{t('settings.exportCopyFailed')}</span>
+          </p>
+        ) : null}
+        {exportFeedback?.kind === 'storage_failed' ? (
+          <p role="alert" class="flex items-center gap-1.5 text-xs text-red-600 dark:text-red-400">
+            <AlertCircleIcon class="size-3.5 shrink-0" />
+            <span>{t('settings.exportStorageError')}</span>
           </p>
         ) : null}
       </div>

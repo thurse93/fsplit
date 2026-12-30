@@ -127,6 +127,9 @@ Erreichbar über `⚙` im Header der Startseite, gegliedert in zwei Abschnitte:
       der Gruppenliste
       und regulärer Sync der neu ergänzten Gruppen im Lifecycle der Startseite (siehe Abschnitt 6.6);
       bei Abweichung oder defekter Datei vollständige Ablehnung mit konkreter Inline-Fehlermeldung.
+      Kann eine Export-Liste nicht gelesen oder ein Import nicht atomar gespeichert werden, bleibt der bisherige lokale
+      Zustand unverändert und die bestehende Feedbackfläche zeigt eine lokalisierte Fehlermeldung. Dabei wird weder ein
+      Export-Erfolg noch ein Import-Erfolg gemeldet.
 3. **Über fsplit:**
     * **App-Info:** Name (`fsplit`), Build-Version (zur Build-Zeit eingebettet, daher auch offline sichtbar; Standard
       `dev`) und dezentes Lizenz-Badge (`MIT`).

@@ -170,6 +170,40 @@ export class FsplitStorage {
     await this.db.put('groups', record);
   }
 
+  /**
+   * Atomically inserts a batch of new groups, skipping records that already exist
+   * or are duplicated within the batch.
+   */
+  async importGroups(
+    records: readonly GroupRecord[],
+  ): Promise<{ readonly importedGroupIds: readonly string[]; readonly skippedCount: number }> {
+    const tx = this.db.transaction('groups', 'readwrite');
+    const store = tx.objectStore('groups');
+    const seen = new Set<string>();
+    const importedGroupIds: string[] = [];
+    let skippedCount = 0;
+
+    for (const record of records) {
+      if (seen.has(record.groupId)) {
+        skippedCount += 1;
+        continue;
+      }
+      seen.add(record.groupId);
+
+      const existing = await store.get(record.groupId);
+      if (existing) {
+        skippedCount += 1;
+        continue;
+      }
+
+      await store.put(record);
+      importedGroupIds.push(record.groupId);
+    }
+
+    await tx.done;
+    return { importedGroupIds, skippedCount };
+  }
+
   async updateGroup(groupId: string, patch: GroupMetadataPatch): Promise<GroupRecord | undefined> {
     const tx = this.db.transaction('groups', 'readwrite');
     const store = tx.objectStore('groups');

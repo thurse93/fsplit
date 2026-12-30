@@ -215,6 +215,7 @@ export const de: Messages = {
   'settings.exportCopied': 'In Zwischenablage kopiert.',
   'settings.exportCopyFailed':
     'Zugriff auf die Zwischenablage fehlgeschlagen. Nutze stattdessen „Als Datei speichern“.',
+  'settings.exportStorageError': 'Die Gruppen konnten nicht für den Export gelesen werden.',
   'settings.importHeading': 'Links importieren',
   'settings.importFileButton': 'Datei auswählen (.json)',
   'settings.importTextareaLabel': 'Oder exportiertes JSON einfügen',
@@ -232,6 +233,8 @@ export const de: Messages = {
     'Dieser Export stammt von {{importOrigin}}, nicht von {{expectedOrigin}}. Importe sind nur für dieselbe Instanz zulässig.',
   'settings.importErrorInvalidGroups':
     'Der Export enthält ungültige oder beschädigte Gruppeneinträge. Es wurde nichts importiert.',
+  'settings.importErrorStorage':
+    'Die importierten Gruppen konnten nicht gespeichert werden. Es wurde nichts importiert.',
   'settings.importSuccessNoneInFile': 'Der Export enthielt keine Gruppen.',
   'settings.importSuccessAllExistingOne': '1 Gruppe war bereits auf diesem Gerät vorhanden.',
   'settings.importSuccessAllExistingMany':

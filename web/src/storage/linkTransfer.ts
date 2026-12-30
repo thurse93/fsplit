@@ -240,9 +240,8 @@ export async function importLinksIntoStorage(
     return validation;
   }
 
-  const importedGroupIds: string[] = [];
-  let skippedCount = 0;
   const seenGroupIds = new Set<string>();
+  const records: GroupRecord[] = [];
 
   for (let i = 0; i < validation.payload.groups.length; i += 1) {
     const entry = validation.payload.groups[i];
@@ -250,16 +249,9 @@ export async function importLinksIntoStorage(
 
     const keys = await deriveGroupKeys(entry.secret);
     if (seenGroupIds.has(keys.groupId)) {
-      skippedCount += 1;
       continue;
     }
     seenGroupIds.add(keys.groupId);
-
-    const existing = await storage.getGroup(keys.groupId);
-    if (existing) {
-      skippedCount += 1;
-      continue;
-    }
 
     const record: GroupRecord = {
       groupId: keys.groupId,
@@ -274,15 +266,23 @@ export async function importLinksIntoStorage(
         ? { selfParticipantId: entry.selfParticipantId }
         : {}),
     };
-
-    await storage.putGroup(record);
-    importedGroupIds.push(keys.groupId);
+    records.push(record);
   }
 
-  return {
-    ok: true,
-    importedGroupIds,
-    importedCount: importedGroupIds.length,
-    skippedCount,
-  };
+  try {
+    const result = await storage.importGroups(records);
+    const duplicateCount = validation.payload.groups.length - records.length;
+    return {
+      ok: true,
+      importedGroupIds: result.importedGroupIds,
+      importedCount: result.importedGroupIds.length,
+      skippedCount: result.skippedCount + duplicateCount,
+    };
+  } catch {
+    return {
+      ok: false,
+      code: 'storage_error',
+      message: 'Could not store imported groups.',
+    };
+  }
 }

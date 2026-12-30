@@ -95,7 +95,8 @@ export type LinksImportErrorCode =
   | 'unsupported_version'
   | 'invalid_origin'
   | 'origin_mismatch'
-  | 'invalid_groups';
+  | 'invalid_groups'
+  | 'storage_error';
 
 export type LinksImportValidationResult =
   | {

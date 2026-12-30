@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deriveGroupKeys, generateGroupSecret } from '../crypto';
 import {
   buildLinksExport,
@@ -487,6 +487,104 @@ describe('Link Export / Import', () => {
 
   afterEach(() => {
     storage.close();
+  });
+
+  it('imports groups in one transaction and skips existing groups and duplicates', async () => {
+    const secret1 = generateGroupSecret();
+    const secret2 = generateGroupSecret();
+    const keys1 = await deriveGroupKeys(secret1);
+    const keys2 = await deriveGroupKeys(secret2);
+
+    await storage.putGroup({
+      groupId: keys1.groupId,
+      secret: secret1,
+      status: 'active',
+      lastSyncedSeq: 0,
+      cachedName: 'Existing',
+      cachedCurrency: '',
+      lastOpenedAt: 100,
+    });
+
+    const payload = buildLinksExport(
+      [
+        {
+          groupId: keys1.groupId,
+          secret: secret1,
+          status: 'active',
+          lastSyncedSeq: 0,
+          cachedName: 'Existing',
+          cachedCurrency: '',
+          lastOpenedAt: 100,
+        },
+        {
+          groupId: keys2.groupId,
+          secret: secret2,
+          status: 'active',
+          lastSyncedSeq: 0,
+          cachedName: 'New',
+          cachedCurrency: '',
+          lastOpenedAt: 100,
+        },
+        {
+          groupId: keys2.groupId,
+          secret: secret2,
+          status: 'active',
+          lastSyncedSeq: 0,
+          cachedName: 'New',
+          cachedCurrency: '',
+          lastOpenedAt: 100,
+        },
+      ],
+      'https://split.example.org',
+      '2026-08-10T12:00:00Z',
+    );
+
+    const result = await importLinksIntoStorage(
+      storage,
+      JSON.stringify(payload),
+      'https://split.example.org',
+      9000,
+    );
+
+    expect(result).toEqual({
+      ok: true,
+      importedGroupIds: [keys2.groupId],
+      importedCount: 1,
+      skippedCount: 2,
+    });
+  });
+
+  it('returns a storage error instead of reporting success when the import transaction fails', async () => {
+    const secret = generateGroupSecret();
+    const payload = buildLinksExport(
+      [
+        {
+          groupId: 'unused',
+          secret,
+          status: 'active',
+          lastSyncedSeq: 0,
+          cachedName: 'New',
+          cachedCurrency: '',
+          lastOpenedAt: 100,
+        },
+      ],
+      'https://split.example.org',
+      '2026-08-10T12:00:00Z',
+    );
+
+    vi.spyOn(storage, 'importGroups').mockRejectedValue(new Error('quota exceeded'));
+
+    const result = await importLinksIntoStorage(
+      storage,
+      JSON.stringify(payload),
+      'https://split.example.org',
+      9000,
+    );
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'storage_error',
+    });
   });
 
   it('round-trips export and import including optional selfParticipantId while skipping already stored groups', async () => {
