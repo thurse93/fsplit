@@ -61,7 +61,7 @@ export function AppSettingsSheet({
     <BottomSheet
       open={open}
       onClose={onClose}
-      onEscape={isLicensesView ? handleCloseLicenses : onClose}
+      onEscape={isLicensesView ? handleCloseLicenses : undefined}
       title={isLicensesView ? t('settings.licensesTitle') : t('settings.title')}
       headerStart={
         isLicensesView ? (
