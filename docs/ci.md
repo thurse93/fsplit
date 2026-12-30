@@ -1,7 +1,7 @@
 # Contribution-, CI- und Release-Konzept
 
-**Status:** Entwurf, noch nicht implementiert. Dieses Dokument beschreibt das Zielbild und die
-Entscheidungen für spätere Arbeitspakete; bestehende Befehle und GitHub-Einstellungen ändern sich dadurch nicht.
+**Status:** Teilweise implementiert. WP-13 richtet die PR-CI ein; Kandidaten-, Release-, Dependency- und
+Betriebsabläufe werden in späteren Arbeitspaketen umgesetzt.
 
 ## Ziele und Leitplanken
 
