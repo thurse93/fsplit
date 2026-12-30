@@ -1,5 +1,5 @@
 * **Aktuelle Phase:** Contribution-, CI- und Release-Workflow nach `docs/ci.md` umsetzen
-* **Exakter nächster Schritt:** WP-14 – Dependabot und Sicherheits-Updates einrichten
+* **Exakter nächster Schritt:** WP-15 – Release-Kandidaten-Lauf einrichten
 
 ---
 
@@ -10,7 +10,7 @@
 | Arbeitspaket | Status | Ergebnis |
 | :--- | :--- | :--- |
 | **WP-13: PR-CI** | ✅ Erledigt | Schlanke, sichere PR-Prüfungen mit Caching auf GitHub Actions. |
-| **WP-14: Dependency-Management** | ⬜ Offen | Dependabot erstellt Update- und, soweit unterstützt, Sicherheits-PRs; Merge bleibt manuell. |
+| **WP-14: Dependency-Management** | ✅ Erledigt | Dependabot erstellt Update- und, soweit unterstützt, Sicherheits-PRs; Merge bleibt manuell. |
 | **WP-15: Release-Kandidat** | ⬜ Offen | Manueller vollständiger Testlauf baut ein eindeutig nachgewiesenes Multi-Arch-Staging-Image. |
 | **WP-16: Release** | ⬜ Offen | Manuelle Freigabe veröffentlicht das geprüfte Image unverändert samt GitHub Release. |
 | **WP-17: Betrieb und Dokumentation** | ⬜ Offen | Staging-Zugang, Ressourcenpflege und GitHub-Einstellungen sind geprüft und dokumentiert. |

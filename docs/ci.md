@@ -136,6 +136,16 @@ Version löschen, auf die ein Release-Tag verweist.
 
 ## Dependency- und CVE-Management
 
+Die Umsetzung für WP-14 liegt in `.github/dependabot.yml`. Wöchentlich prüfen Go-Module, npm-Abhängigkeiten,
+Docker-Basisimages und GitHub Actions auf neue Versionen. Patch-/Minor-Updates werden je Ökosystem gebündelt;
+Major-Updates bleiben einzeln prüfbar. Sicherheits-PRs werden von Dependabot zusätzlich unabhängig vom Wochenplan
+für unterstützte Advisories erstellt; der Maintainer merged weiterhin manuell.
+
+Actions-Referenzen sind in `pr-ci.yml` auf vollständige Commit-SHAs gepinnt. Die Docker-Basisimages in
+`Dockerfile` sind mit Digest plus Tag gepinnt.
+
+Das dynamische Playwright-Testimage in `Makefile` und das PostgreSQL-Testimage in `scripts/dev-postgres.sh` sind von dieser Konvention ausgenommen.
+
 Dependabot erhält wöchentliche **Version Updates** für Go-Module (`/`), npm (`/web`), Docker (`/`) und
 GitHub Actions (`/`). Patch-/Minor-Updates können je Ökosystem gebündelt werden; Major-Updates bleiben zur
 einfacheren Prüfung einzeln. Der Maintainer merged jeden PR selbst. Lockfiles werden mit aktualisiert; CI
@@ -177,11 +187,12 @@ nicht Teil des Entwurfs.
   Speicher-, Traffic- und sonstige Limits trotzdem beachten. Vor Public-Schaltung sind Releases und Testläufe
   daher besonders sparsam zu planen. Budget/Spending Limits und Usage-Dashboard prüfen: Bei ausgeschöpftem
   Kontingent können Läufe blockiert werden; eine dauerhafte Kostenfreiheit ist nicht allein durch YAML garantiert.
-* PRs, insbesondere aus Forks und von Dependabot, laufen ohne veröffentlichende Rechte und ohne Secrets;
-  kein Checkout fremden PR-Codes mit `pull_request_target`. Standard-Token nur lesend; ausschließlich die
-  vertrauenswürdigen manuellen Publish-Jobs erhalten gezielt `packages: write` beziehungsweise
-  `contents: write`. GHCR-Publishing nutzt `GITHUB_TOKEN`, keinen langlebigen persönlichen Schreib-Token.
-  Caches enthalten keine Geheimnisse; unvertrauenswürdige PRs dürfen keine Release-Artefakte bereitstellen.
+* Die PR-CI führt PR-Code ohne veröffentlichende Rechte und ohne Secrets aus. Der separate
+  `pull_request_target`-Workflow für die Playwright-Erinnerung erhält `issues: write`, um Dependabot-PRs
+  zu kommentieren; er checkt keinen PR-Code aus und führt ihn nicht aus. Ausschließlich die vertrauenswürdigen
+  manuellen Publish-Jobs erhalten gezielt `packages: write` beziehungsweise `contents: write`.
+  GHCR-Publishing nutzt `GITHUB_TOKEN`, keinen langlebigen persönlichen Schreib-Token. Caches enthalten keine
+  Geheimnisse; unvertrauenswürdige PRs dürfen keine Release-Artefakte bereitstellen.
 * GHCR-Paketsichtbarkeit und Repository-Verknüpfung nach dem ersten Push prüfen: Ein neues Paket kann zunächst
   privat sein. Für den privaten Staging-Pull benötigt der Server lesenden Zugriff; nach Public-Schaltung muss
   das Paket separat auf öffentliche Lesbarkeit geprüft werden.

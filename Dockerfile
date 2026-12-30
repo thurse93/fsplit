@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 
-ARG NODE_IMAGE=docker.io/library/node:26-alpine
-ARG GO_IMAGE=docker.io/library/golang:1.27-alpine
-ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian13:nonroot
+ARG NODE_IMAGE=docker.io/library/node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
+ARG GO_IMAGE=docker.io/library/golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
+ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 
 # ------------------------------------------------------------------------------
 # Stage 1: Build frontend assets natively on the build host architecture
