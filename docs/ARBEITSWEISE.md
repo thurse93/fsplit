@@ -7,7 +7,7 @@ der konkrete Projektstand liegen getrennt in ihren jeweiligen Fach-Dateien im Re
 
 * **Git-Repo = einzige „Source of Truth“:** Code, Spezifikationen (`docs/`), Skripte (`scripts/`) und Status liegen
   gemeinsam als schlichte Text-/Markdown-Dateien im Repository. Alles bleibt jederzeit lokal und unabhängig nutzbar.
-* **Notebook-Quellen = Langzeitgedächtnis (Modulares Snapshot-Modell):** Um den Kontext auch bei wachsender Codebasis
+* **Notebook-Quellen = Langzeitgedächtnis (Modulares Snapshot-Modell, nur relevant für Gemini Notebooks):** Um den Kontext auch bei wachsender Codebasis
   kompakt und präzise zu halten, erzeugt `./scripts/snapshot.sh` getrennte, klar geschnittene Snapshots im
   git-ignorierten Ordner `snapshots/`. Im Gemini Notebook liegen immer `snapshots/meta.md`, das zur Phase passende
   Spec-Profil (`snapshots/specs.md` bzw. in Phase 4 schlank `snapshots/spec_ui.md`) sowie die **fokussierten
@@ -24,10 +24,10 @@ Inhalte sauber nach Dateien im Git-Repository:
 |:----------------------------------------------|:--------------------------------------------------------------------------------------------------------------------|:---------------------------------------------------------------|
 | `docs/ARBEITSWEISE.md` *(dieses Dokument)*    | Prozess, Rollen, Definition of Done, Regeln für Gemini                                                              | Nur wenn wir den Workflow selbst ändern                        |
 | `docs/architecture.md`, `docs/protocol.md`, … | Verbindliche Entscheidungen, Schnittstellen und explizite *Anti-Goals* („wo wir herkommen“ & „was wir nicht bauen“) | Vor dem Coden und immer **vor** entsprechenden Code-Änderungen |
-| `docs/roadmap.md`                             | Aktueller Fokus, aktive Notebook-Quellen, offene Arbeitspakete bekannte Bugs und der exakte nächste Schritt      | Am Ende jedes abgeschlossenen Chats                            |
-| `scripts/snapshot.sh`                         | Erzeugt per `repomix` die modularen Snapshots unter `snapshots/` inkl. `UI_FOCUS_INCLUDE`                           | Bei Bedarf an Schnitt-/Ausschluss-Regeln oder neuem UI-Fokus   |
+| `docs/roadmap.md`                             | Nur für Gemini Notebooks: Aktueller Fokus, aktive Notebook-Quellen, offene Arbeitspakete bekannte Bugs und der exakte nächste Schritt      | Am Ende jedes abgeschlossenen Chats                            |
+| `scripts/snapshot.sh`                         | Nur für Gemini Notebooks: Erzeugt per `repomix` die modularen Snapshots unter `snapshots/` inkl. `UI_FOCUS_INCLUDE`                           | Bei Bedarf an Schnitt-/Ausschluss-Regeln oder neuem UI-Fokus   |
 
-**Snapshot-Profile (`snapshots/`):**
+**Nur für Gemini-Notebooks: Snapshot-Profile (`snapshots/`):**
 
 | Datei                        | Inhalt                                                                                                                                    | Einsatz im Notebook                                              |
 |:-----------------------------|:------------------------------------------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------------|
@@ -43,7 +43,7 @@ Inhalte sauber nach Dateien im Git-Repository:
 | `snapshots/web_i18n.md`      | Beide Sprachdateien `en.ts` & `de.ts` (nur auf Abruf: `./scripts/snapshot.sh web_i18n`)                                                   | Nur bei Übersetzungs-Audits oder Key-Refaktorings                |
 | `snapshots/e2e.md`           | `web/e2e/` & `web/playwright.config.ts` (nur auf Abruf: `./scripts/snapshot.sh e2e`)                                                      | Nur bei E2E-Testarbeit (Phase 5)                                 |
 
-**Hygiene-Regeln fürs Notebook:**
+**Nur für Gemini Notebooks: Hygiene-Regeln fürs Notebook:**
 
 * **Schlankes Prinzip (Fokus + Verträge statt Monolithen):** Einzelne Snapshots bleiben möglichst deutlich unter
   `100 KB`, damit das Retrieval keine Dateiausschnitte verliert. In Phase 4 liegen statt des monolithischen `specs.md`
