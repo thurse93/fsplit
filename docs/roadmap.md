@@ -1,6 +1,5 @@
-* **Aktuelle Phase:** Abschluss v1
-* **Aktive Notebook-Quellen:** `snapshots/meta.md`, `snapshots/spec_ui.md`, `snapshots/web_core_api.md`, `snapshots/web_ui_shared.md`, `snapshots/web_ui_focus.md`
-* **Exakter nächster Schritt:** Offenen Punkt unter „Bugs & offene Punkte“ prüfen: Sync-Fehlerstatus nach den Umbauten validieren
+* **Aktuelle Phase:** Vereinheitlichung der Codebase
+* **Exakter nächster Schritt:** WP-01 — Gemeinsame Formularhilfen und Datumsvalidierung konsolidieren
 
 ---
 
@@ -10,35 +9,184 @@
 
 | Paket | Status | Spec vor Code? | Abhängig von | Kurzbeschreibung |
 | :--- | :--- | :--- | :--- | :--- |
-| **WP-01** | ✅ Erledigt | Nein *(internes Refactoring, `docs/protocol.md` §3.2 unverändert)* | – | Zentrale Event-Registry in `web/src/domain/` einführen (`parseEntryDeleteData` ergänzen, Parser & Reducer-Handler zentral bündeln, `switch` in `reducer.ts` ablösen) |
-| **WP-02** | ✅ Erledigt | Nein | WP-01 ✅ | `SyncEngine` (`createLocalGroup`, `enqueueGroupEvents`) fail-fast an die zentrale Event-Validierung anbinden und den `group.meta.update`-Sonderfall für `cachedName` zentralisieren |
-| **WP-03** | ✅ Erledigt | Ja (`docs/protocol.md` §8.2) | WP-02 ✅ | Lokale Performance-Optimierungen & unverschlüsselter inkrementeller Projektionscache in `fsplit_db` v1 (`web_core`) |
-| **WP-04** | ✅ Erledigt | Ja (`docs/architecture.md`, `docs/protocol.md`, `README.md`) | – | Konfigurierbares Server-Event-Limit (`FSPLIT_GROUP_MAX_EVENTS`), Read-Only-Durchsetzung (`409` / `limitReached`) & `/api/v1/meta`-Limits (`groupTtlDays`, `maxEventsPerGroup`) (`backend`) |
-| **WP-05PRE** | ✅ Erledigt | Nein *(internes Refactoring, `docs/protocol.md` §8.1 unverändert)* | WP-03 ✅ | `runSingleSyncCycle` in klar geschnittene Phasen (Create/Pull/Push/Post-Pull) und eine reine Fehler-/Statusübergangs-Klassifikation zerlegen (`web_core`) |
-| **WP-05** | ✅ Erledigt | Ja (`docs/protocol.md` §8.1) | WP-04 ✅, WP-05PRE ✅ | Client-Anbindung für Event-Limit & `/api/v1/meta`-Limits in `web_core` (finaler Pull, Outbox-Bereinigung bei Read-Only, `limitReached`-Erkennung) |
-| **WP-06** | ✅ Erledigt | Ja (`docs/ui.md` §4.3, §5.1, §5.2) | WP-05 ✅ | Feed-Windowing im Ausgaben-Tab („Ältere Einträge anzeigen“) & generische Nur-Lesen-Texte in `en.ts`/`de.ts` inkl. E2E-Abdeckung (`web_ui`) |
+| **WP-01** | ⬜ Offen | Nein *(verhaltensneutrales Refactoring)* | – | Gemeinsame Formularhilfen und Datumsvalidierung konsolidieren |
+| **WP-02** | ⬜ Offen | Nein | – | Reines View-Model korrekt benennen und Smoke-Test prüfen |
+| **WP-03** | ⬜ Offen | Nein *(nur Testorganisation)* | – | Sync-Tests in fachliche Suiten zerlegen |
+| **WP-04** | ⬜ Offen | Nein *(nur Testorganisation)* | – | Domain-Tests in fachliche Suiten zerlegen |
+| **WP-05** | ⬜ Offen | Nein *(UX bleibt unverändert)* | – | `GroupScreen` entlang Feed und Salden aufteilen |
+| **WP-06** | ⬜ Offen | Nein *(UX bleibt unverändert)* | WP-01 | Split-UI aus `ExpenseSheet` extrahieren |
+| **WP-07** | ⬜ Offen | Ja, falls eine dauerhafte Architekturgrenze geändert wird | – | Verantwortung und Modulgrenze der `SyncEngine` entscheiden |
+| **WP-08** | ⬜ Offen | Nein *(UX bleibt unverändert)* | – | Teilnehmerverwaltung aus `GroupSettingsSheet` extrahieren |
+| **WP-09** | ⬜ Offen | Nein *(UX bleibt unverändert)* | – | Transfer- und About-Bereiche aus `AppSettingsSheet` extrahieren |
 
 ---
 
-#### WP-06: Feed-Windowing im Ausgaben-Tab & generischere Read-Only-Texte
+### Arbeitspakete
 
-* **Spec vor Code:** Ja – `docs/ui.md` (§4.3 Feed-Windowing, §5.1 & §5.2 generischere Read-Only-Texte für `expired`) zuerst anpassen.
-* **Abhängig von:** WP-05
-* **Ziel:** DOM-Ruckeln bei sehr großen Gruppen im Ausgaben-Tab verhindern und die bestehenden Read-Only-Hinweise so formulieren, dass sie sowohl TTL-Ablauf als auch ein erreichtes Event-Limit verständlich abdecken (ohne Vorwarn-Banner).
-  * Das Windowing bleibt auf den Ausgaben-Feed beschränkt; die Gruppenübersicht wird bei der erwarteten Gruppenzahl unter 100 nicht erweitert.
-* **Betroffene Dateien:**
-  * `docs/ui.md` (§4.3, §5.1, §5.2)
-  * `web/src/screens/GroupScreen.tsx`
-  * `web/src/i18n/en.ts`, `web/src/i18n/de.ts`, `web/src/i18n/i18n.test.ts`
-  * `web/e2e/feed-windowing.spec.ts`, `web/e2e/offline-lifecycle.spec.ts`
-* **Umsetzung:**
-  1. **Feed-Windowing (`GroupScreen.tsx`):** Im Tab *Ausgaben* initial höchstens `100` Einträge rendern. Gibt es weitere ältere Einträge, erscheint am Listenende ein barrierefreier Button („Ältere Einträge anzeigen“ / „Show older entries“, Touch-Ziel `>= 44 px`), der jeweils schrittweise um weitere `100` Einträge erweitert. Beim Gruppenwechsel wird das Fenster wieder zurückgesetzt; Gesamtausgaben und Salden berechnen sich weiterhin über alle Einträge.
-  2. **Generischere Read-Only-Texte (`en.ts` & `de.ts` synchron):** Status-Badge, Info-Banner in der Gruppenansicht und Hinweis im Teilen-Sheet für `status === 'expired'` so anpassen, dass beide Ursachen (auf dem Server abgelaufen oder Event-Limit erreicht) klar und ruhig abgedeckt sind.
-  3. **E2E-Prüfung:** Bestehende `expired`-Assertions an die aktualisierten Texte anpassen und die Windowing-Interaktion mit 100 bzw. 101 Einträgen prüfen.
-* **Akzeptanzkriterien & Tests:**
-  * Große Feeds rendern initial maximal 100 DOM-Einträge und blenden per Klick nachladbar alle weiteren Einträge in 100er-Schritten ein; kleine Gruppen (`<= 100` Einträge) zeigen keinen zusätzlichen Button.
-  * Alle neuen/angepassten i18n-Keys sind in `en.ts` und `de.ts` synchron gepflegt.
-  * `make lint`, `make test-web` und `make test-e2e` laufen fehlerfrei durch.
+Für alle Pakete gilt: Verhalten und UX bleiben erhalten, sofern das Paket nicht ausdrücklich eine Spec-Änderung vorsieht. Am Paketende Status und exakten nächsten Schritt hier aktualisieren. Bei UI-Paketen zusätzlich `UI_FOCUS_INCLUDE` in `scripts/snapshot.sh` auf das nächste UI-Arbeitspaket setzen (siehe `docs/ARBEITSWEISE.md`).
+
+#### WP-01 — Gemeinsame Formularhilfen und Datumsvalidierung konsolidieren
+
+**Ziel:** Doppelte Formularhilfen beseitigen und verhindern, dass die Settlement-Validierung von der Expense-Validierung abhängt. Die zwei `isValidIsoDate`-Implementierungen zusammenführen, indem Formulare die bereits vorhandene Domain-Validierung verwenden.
+
+**Spec vor Code?** Nein. Das Paket ändert weder Datenformat noch Validierungsregeln. Falls beim Abgleich eine Verhaltensänderung nötig erscheint, zuerst `docs/architecture.md` bzw. `docs/ui.md` anpassen und diese aus dem Refactoring ausschließen.
+
+**Dateien:**
+- **Anlegen:** `web/src/components/formDate.ts`, `web/src/components/formFocus.ts`, `web/src/components/formDate.test.ts`.
+- **Ändern:** `web/src/components/ExpenseSheet.tsx`, `SettlementSheet.tsx`, `expenseValidation.ts`, `settlementValidation.ts`, `expenseValidation.test.ts`, `settlementValidation.test.ts`.
+- **Löschen/Verschieben:** keine.
+
+**Umsetzung:**
+1. `getTodayLocalIsoDate` aus `expenseValidation.ts` in `formDate.ts` verschieben; beide Formularvalidatoren importieren die neutrale Datumsfunktion von dort.
+2. Die Duplikat-Implementierung `isValidIsoDate` aus `expenseValidation.ts` entfernen und die bestehende Funktion aus `web/src/domain` verwenden. Die fachliche Validierung bleibt damit an einer Stelle.
+3. Die beiden identischen `focusAndScroll`-Funktionen in `formFocus.ts` zusammenführen und beide Sheets darauf umstellen. Unterschiedliche Session-Initialisierungen der beiden Sheets bleiben getrennt.
+4. Datums- und Fokus-Verhalten in den bestehenden Unit-/E2E-Tests absichern; keine generische Form-Engine einführen.
+
+**Positivbeispiele:** `web/src/domain/validation.ts` ist die bestehende zentrale Quelle für ISO-Datumsvalidierung. Die Validatoren neben ihren Formularen (`expenseValidation.ts` und `settlementValidation.ts`) bleiben das Muster für fachliche Draft-/Formlogik.
+
+**Definition of Done:** Keine Datumsvalidierung ist mehr aus einer anderen Formulardomäne importiert; jeder gemeinsame Fokushelfer hat genau eine Implementierung; Tests decken lokales Datum und ungültige Kalendertage weiterhin ab. `make test-web` und `make lint` bestehen.
+
+#### WP-02 — View-Model-Dateiendung und Smoke-Test bereinigen
+
+**Ziel:** Reines TypeScript nicht als TSX ausweisen und den Smoke-Test auf seinen tatsächlichen Wert prüfen.
+
+**Spec vor Code?** Nein. Keine fachliche oder UI-Verhaltensänderung.
+
+**Dateien:**
+- **Verschieben/Umbenennen:** `web/src/screens/groupViewModel.tsx` → `web/src/screens/groupViewModel.ts`.
+- **Ändern:** `web/src/screens/groupViewModel.test.ts` nur dann, wenn der Import eine explizite Endung oder Anpassung benötigt; `web/src/smoke.test.ts` nur gemäß Entscheidung unten.
+- **Löschen:** `web/src/smoke.test.ts`, falls kein konkretes Test-Setup-Verhalten abgesichert werden muss.
+
+**Umsetzung:** Das View-Model umbenennen, alle Referenzen suchen und Build/Typecheck ausführen. Beim Smoke-Test entscheiden: Wenn er eine reale Vitest/WebCrypto-Voraussetzung prüft, diese explizit und ohne triviale `1 + 1`-Assertion testen; sonst den Test entfernen. Keine neuen Test-Runner-Abhängigkeiten hinzufügen.
+
+**Positivbeispiele:** `web/src/screens/homeGroupStatus.ts` und die dazugehörige `homeGroupStatus.test.ts` verwenden `.ts` für reine Zustandslogik.
+
+**Definition of Done:** Alle Importe lösen auf, die Dateiendung entspricht dem Inhalt und der Smoke-Test prüft entweder einen benannten, relevanten Setup-Vertrag oder existiert nicht mehr. `make test-web` und `make lint` bestehen.
+
+#### WP-03 — Sync-Tests in fachliche Suiten zerlegen
+
+**Ziel:** Die große `sync.test.ts` so aufteilen, dass Zuständigkeit und Fehlerursache einer Suite schnell erkennbar sind, ohne Testaussagen zu verändern.
+
+**Spec vor Code?** Nein. Ausschließlich Umorganisation bestehender Tests und Fixtures.
+
+**Dateien:**
+- **Anlegen:** `web/src/sync/syncEngine.test.ts`, `syncEngineCorruption.test.ts`, `syncInstanceMeta.test.ts`, `syncEngineWritePath.test.ts`, `syncEngineLimits.test.ts`, `announcement.test.ts`, `safeUrl.test.ts`. `syncTestFixtures.ts` nur, wenn mindestens zwei der neuen Integrationstestdateien dieselben Fixtures benötigen.
+- **Ändern:** `web/src/sync/syncTransitions.test.ts`, falls der bestehende `ApiError.isEventLimitReached`-Test dorthin gehört; vorhandene Dateien `popularCurrencies.test.ts` und `syncTransitions.test.ts` ansonsten beibehalten.
+- **Löschen:** `web/src/sync/sync.test.ts`, nachdem jeder Test genau einer neuen Suite zugeordnet und ausgeführt wurde.
+
+**Umsetzung:** Bestehende Tests wie folgt zuordnen: Kernabläufe (Erstellen/Öffnen/Push/Pull/Konflikte) nach `syncEngine.test.ts`; beschädigte Events und Projektion/Snapshot-Recovery nach `syncEngineCorruption.test.ts`; Ankündigungen, Währungen, Legal-Links und Meta-Limits nach `syncInstanceMeta.test.ts`; Write-Path-Prüfungen nach `syncEngineWritePath.test.ts`; Event-Limit-/Ablauf- und Outbox-Aufräumfälle nach `syncEngineLimits.test.ts`. Parser für Ankündigungstext und sichere URLs kommen in ihre Modul-nahen Tests. Bestehende Beschreibungen/Assertions beim Verschieben erhalten; Fixture-Code nur bei realer Mehrfachnutzung teilen.
+
+**Positivbeispiele:** `web/src/sync/syncTransitions.test.ts` und `popularCurrencies.test.ts` zeigen bereits Modul-nahe Testdateien mit passendem thematischem Scope.
+
+**Definition of Done:** Kein bestehender Test fehlt oder wird doppelt ausgeführt; die Testnamen und Assertions bleiben inhaltlich erhalten; wiederverwendete Integration-Fixtures liegen an einer klaren Stelle. `make test-web` und `make lint` bestehen.
+
+#### WP-04 — Domain-Tests in fachliche Suiten zerlegen
+
+**Ziel:** `domain.test.ts` entlang der bereits getrennten Domain-Module auffindbar machen, ohne die fachlichen Assertions neu zu formulieren.
+
+**Spec vor Code?** Nein. Ausschließlich Testorganisation.
+
+**Dateien:**
+- **Anlegen:** `web/src/domain/money.test.ts`, `split.test.ts`, `balances.test.ts`, `reducer.test.ts`, `projection.test.ts`, `validation.test.ts`.
+- **Ändern:** Keine Produktivdateien; Test-Builder gegebenenfalls nur in der Suite belassen, die sie nutzt.
+- **Löschen:** `web/src/domain/domain.test.ts`, nachdem alle Tests verschoben sind.
+
+**Umsetzung:** Geldparsing/-formatierung nach `money.test.ts`, Split-Verteilung nach `split.test.ts`, Gesamtausgaben/Salden/Settlement-Minimierung nach `balances.test.ts`, Eventprojektion nach `reducer.test.ts`, inkrementelle Snapshots nach `projection.test.ts` und Domain-Validierungshelfer nach `validation.test.ts` verschieben. Überlaufprüfungen der jeweils geprüften Funktion zu deren Suite legen. Keine gemeinsame Test-Utility-Datei anlegen, solange keine mehrfach verwendeten Builder entstehen.
+
+**Positivbeispiele:** `web/src/domain/eventRegistry.test.ts` zeigt die passende Nähe zwischen fachlichem Modul und thematisch begrenzter Suite; die Modulstruktur `money.ts`, `split.ts`, `balances.ts` und `reducer.ts` liefert die primären Zielgrenzen.
+
+**Definition of Done:** Alle bisherigen Assertions sind weiterhin vorhanden und eindeutig zugeordnet; Suites lassen sich über ihre Namen dem getesteten Modul zuordnen; `make test-web` und `make lint` bestehen.
+
+#### WP-05 — `GroupScreen` entlang Feed und Salden aufteilen
+
+**Ziel:** Den Gruppen-Screen als Zustands-/Ablauf-Orchestrator lesbarer machen und umfangreiche, fachlich getrennte Tab-Inhalte aus der Komponente herauslösen.
+
+**Spec vor Code?** Nein, solange sichtbare Inhalte, Navigation, Sync-/Undo-Verhalten und Accessibility unverändert bleiben. Eine gewünschte UX-Abweichung zuerst in `docs/ui.md` spezifizieren.
+
+**Dateien:**
+- **Anlegen:** `web/src/screens/group/ExpenseFeed.tsx` und `web/src/screens/group/BalancesPanel.tsx`.
+- **Ändern:** `web/src/screens/GroupScreen.tsx`; bei Bedarf `web/src/screens/groupViewModel.test.ts` nur für neue, dort ausgelagerte reine Ableitungen.
+- **Löschen/Verschieben:** Keine bestehenden Dateien.
+- **Prozessdatei:** `scripts/snapshot.sh` am Paketabschluss auf den nächsten UI-Fokus setzen.
+
+**Umsetzung:** `ExpenseFeed` übernimmt Gesamtausgaben-Zeile, Empty State, gerenderte Eintragszeilen und Windowing samt Callback-Props. `BalancesPanel` übernimmt vorgeschlagene Ausgleichszahlungen und Teilnehmer-Salden. Tabs, Header/Sync-Status, Sheet-Zustände, Mutationen und Undo bleiben in `GroupScreen`; vermeiden, fachliche Seiteneffekte in Präsentationskomponenten zu verschieben.
+
+**Positivbeispiele:** `web/src/screens/groupViewModel.tsx` hält reine Status-/Formatierungsableitungen außerhalb des JSX. `web/e2e/feed-windowing.spec.ts`, `core-journey.spec.ts` und `accessibility.spec.ts` decken relevante bestehende Verhaltensverträge ab.
+
+**Definition of Done:** Die neuen Komponenten besitzen schmale, typisierte Props und keine eigene Sync-/Storage-Orchestrierung; Tabs und Fokussteuerung bleiben barrierefrei. Die genannten E2E-Abläufe bleiben erfolgreich; `make test-web`, `make test-e2e` und `make lint` bestehen.
+
+#### WP-06 — Split-UI aus `ExpenseSheet` extrahieren
+
+**Ziel:** Die Darstellung der drei Split-Modi aus `ExpenseSheet` in eine kohärente Komponente verschieben und das Sheet auf grundlegende Expense-Felder sowie Formularablauf konzentrieren.
+
+**Spec vor Code?** Nein, sofern alle drei Split-Modi und ihre Bedienung unverändert bleiben. UI-Änderungen zuerst in `docs/ui.md` festhalten.
+
+**Dateien:**
+- **Anlegen:** `web/src/components/ExpenseSplitEditor.tsx`, `web/e2e/expense-form.spec.ts`.
+- **Ändern:** `web/src/components/ExpenseSheet.tsx`; `web/src/components/expenseValidation.test.ts` nur, wenn beim Extrahieren eine bisher ungetestete reine Ableitung ergänzt wird.
+- **Löschen/Verschieben:** Keine bestehenden Dateien.
+- **Prozessdatei:** `scripts/snapshot.sh` am Paketabschluss auf den nächsten UI-Fokus setzen.
+
+**Umsetzung:** In `ExpenseSplitEditor` Split-Modus-Wahl, Equal-/Exact-/Shares-Zeilen, Live-Vorschau und Split-Fehlerdarstellung bündeln. Draft und Validierung bleiben in `expenseValidation.ts`; `ExpenseSheet` bleibt Eigentümer von Submit/Delete und reicht kontrollierte Werte, typisierte Callbacks sowie nötige Fokus-Schnittstellen durch. In `expense-form.spec.ts` den Exact-Split als Nutzerablauf absichern; der Default-Equal-Split ist bereits Teil der Gruppenflows, Shares werden in `core-journey.spec.ts` geprüft. Keine allgemeine Formularabstraktion einführen.
+
+**Positivbeispiele:** `web/src/components/expenseValidation.ts` trennt bereits reine Split- und Validierungslogik von der Darstellung; `expenseValidation.test.ts` prüft alle Modi und Preview-Verhalten.
+
+**Definition of Done:** Die Extraktion ändert weder Draft-/Submit-Verhalten noch Fehlerzuordnung, Beschriftungen, Fokus oder ARIA-Beziehungen. Unit-Tests decken alle drei Split-Modi ab, E2E deckt Equal-/Shares-Flows und den Exact-Split ab; `make test-web`, `make test-e2e` und `make lint` bestehen.
+
+#### WP-07 — Verantwortung und Modulgrenze der `SyncEngine` entscheiden
+
+**Ziel:** Festhalten, welche Aufgaben bewusst in der `SyncEngine` als Orchestrator bleiben und ob eine vorhandene Grenze eine konkrete, unabhängige Extraktion rechtfertigt. Keine Aufteilung allein zur Reduzierung der Zeilenzahl.
+
+**Spec vor Code?** Ja, falls die Entscheidung eine dauerhafte Modulverantwortung oder Schnittstelle ändert: zuerst `docs/architecture.md` ergänzen, danach Code. Bei der Entscheidung, die bestehende Grenze beizubehalten, ist keine Spec-Änderung nötig.
+
+**Dateien:**
+- **Ändern:** `web/src/sync/engine.ts` nur, falls eine begründete Extraktion umgesetzt wird; `docs/architecture.md` nur, falls eine dauerhaft relevante Verantwortungsgrenze festgelegt wird.
+- **Anlegen/Verschieben/Löschen:** Keine vorab festgelegten Dateien. Ein neues Modul wird erst nach Auswahl eines konkreten, unabhängig testbaren Ablaufs angelegt.
+- **Testreferenz:** Die in WP-03 gegliederten Engine-Suiten; falls WP-07 vorher bearbeitet wird, `web/src/sync/sync.test.ts`.
+
+**Umsetzung:** Methoden in Gruppen erfassen (Gruppenanlage/-öffnung, lokale Projektion, Sync-Zyklen, Metadaten) und gegen bestehende Nachbarn wie `apiClient.ts`, `syncTransitions.ts`, `announcement.ts`, `safeUrl.ts` und `InstanceMetaController` abgleichen. Eine Extraktion nur dann wählen, wenn sie ein eigenes Verantwortungsmodell und eine kleinere, stabile Schnittstelle ergibt. Die `SyncEngine` darf als Fassade/Orchestrator bestehen bleiben.
+
+**Positivbeispiele:** `web/src/sync/apiClient.ts` kapselt den HTTP-Vertrag; `syncTransitions.ts` kapselt Fehlerklassifikation; `web/src/hooks/instanceMetaController.ts` besitzt bereits die UI-seitigen Meta-Refresh-/Race-Zuständigkeiten.
+
+**Definition of Done:** Eine kurze, verbindliche Entscheidung ist in `docs/architecture.md` dokumentiert, falls sich eine Architekturgrenze ändert; bei einer Extraktion sind Ein-/Ausgaben typisiert und vorhandene Sync-Verträge durch Tests abgesichert. Bei Beibehaltung der Struktur ist der Grund festgehalten und es gibt keinen unnötigen Code-Refactor. `make test-web` und `make lint` bestehen, wenn Code geändert wurde.
+
+#### WP-08 — Teilnehmerverwaltung aus `GroupSettingsSheet` extrahieren
+
+**Ziel:** Teilnehmerliste und ihre Add/Rename/Delete-Interaktionen als eine eigenständige, test- und reviewbare UI-Verantwortung abgrenzen.
+
+**Spec vor Code?** Nein, sofern Regeln und Interaktionen aus `docs/ui.md` unverändert bleiben. Abweichungen zuerst dort spezifizieren.
+
+**Dateien:**
+- **Anlegen:** `web/src/components/GroupParticipantsSection.tsx`.
+- **Ändern:** `web/src/components/GroupSettingsSheet.tsx`; vorhandene Validierungs-/E2E-Tests nur bei nötiger Abdeckungsergänzung.
+- **Löschen/Verschieben:** Keine bestehenden Dateien.
+- **Prozessdatei:** `scripts/snapshot.sh` am Paketabschluss auf den nächsten UI-Fokus setzen.
+
+**Umsetzung:** Teilnehmer hinzufügen, inline umbenennen, löschen und deren Listen-/Fehlerdarstellung in der neuen Section bündeln. `GroupSettingsSheet` bleibt für Öffnen/Schließen, Gruppenname, lokale Identitätswahl und Gruppenentfernung verantwortlich. Die Section erhält typisierte State- und Action-Props; bestehende Löschsperren und Busy-/Error-Zustände erhalten.
+
+**Positivbeispiele:** `web/src/components/groupSettingsValidation.ts` und `groupSettingsValidation.test.ts` halten Participant-Regeln bereits unabhängig von UI. Die E2E-Fälle in `conflicts-and-undo.spec.ts`, `offline-lifecycle.spec.ts` und `accessibility.spec.ts` decken wichtige Teilnehmer-/Dialogflüsse ab.
+
+**Definition of Done:** Teilnehmerregeln, Fokus, Labels/ARIA, Löschschutz und Fehlermeldungen bleiben gleich; bestehende betroffene E2E-Flows bestehen. `make test-web`, `make test-e2e` und `make lint` bestehen.
+
+#### WP-09 — Transfer- und About-Bereiche aus `AppSettingsSheet` extrahieren
+
+**Ziel:** Link-Import/-Export und About/Lizenzen als getrennte Verantwortungen darstellen, ohne die App-Einstellungen oder Gerätewechsel-UX zu verändern.
+
+**Spec vor Code?** Nein, solange Ablauf und sichtbare Inhalte gleich bleiben. Änderungen an Import-/Export- oder About-UX zuerst in `docs/ui.md` spezifizieren.
+
+**Dateien:**
+- **Anlegen:** `web/src/components/AppSettingsTransferSection.tsx` und `web/src/components/AppSettingsAboutSection.tsx`.
+- **Ändern:** `web/src/components/AppSettingsSheet.tsx`; `web/src/components/thirdPartyNotices.test.ts` und `web/e2e/about-and-legal.spec.ts` bzw. `link-transfer.spec.ts` nur, falls durch die Extraktion ein neuer Vertrag berührt wird.
+- **Löschen/Verschieben:** Keine bestehenden Dateien.
+- **Prozessdatei:** `scripts/snapshot.sh` am Paketabschluss auf den nächsten UI-Fokus setzen.
+
+**Umsetzung:** Import-/Export-Steuerelemente, Feedback und zugehörige lokale Interaktion in die Transfer-Section verschieben. About-/Legal-/Lizenzdarstellung samt Drill-in in die About-Section verschieben. Der Sheet-Host behält Modal-Lebenszyklus und Sprachwahl; Zuständigkeit für Lade-/Fehlerzustände wird mit der jeweiligen Section gebündelt statt doppelt gehalten.
+
+**Positivbeispiele:** `web/src/storage/linkTransfer.ts` kapselt Transferlogik außerhalb der UI; `web/src/components/thirdPartyNotices.ts` samt Test kapselt Lizenztextbeschaffung. `web/e2e/about-and-legal.spec.ts` und `link-transfer.spec.ts` prüfen die bestehenden Abläufe.
+
+**Definition of Done:** Beide Sections haben schmale, typisierte Schnittstellen; Export-/Import-, Lizenz-, Legal-Link- und Sprachwahlverhalten bleiben unverändert. Relevante E2E-Tests bestehen; `make test-web`, `make test-e2e` und `make lint` bestehen.
+
+`SettlementSheet` wird zunächst nicht allein wegen seiner Dateigröße zerlegt: Es bildet einen zusammenhängenden Erstellen-/Bearbeiten-/Nur-Lesen-Ablauf ab. WP-01 konsolidiert die dort tatsächlich geteilten Hilfen. Eine spätere Aufteilung braucht einen konkreten unabhängigen Verantwortungsbereich und einen passenden Regressionstest.
 
 ---
 
