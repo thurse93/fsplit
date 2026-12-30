@@ -1,6 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { ActiveAnnouncement, InstanceLegalLinks, InstanceMetaResult } from '../sync/engine';
+import type {
+  ActiveAnnouncement,
+  InstanceLegalLinks,
+  InstanceLimits,
+  InstanceMetaResult,
+} from '../sync/engine';
 import { EMPTY_INSTANCE_LEGAL_LINKS, InstanceMetaController } from './instanceMetaController';
+
+const EMPTY_LIMITS: InstanceLimits = {
+  groupTtlDays: null,
+  groupMaxEvents: null,
+};
 
 function makeAnnouncement(id: string, text: string): ActiveAnnouncement {
   return { id, text, tokens: [{ type: 'text', text }] };
@@ -17,6 +27,7 @@ describe('InstanceMetaController', () => {
         ok: true,
         announcement: makeAnnouncement('a1', 'Maintenance'),
         legal: EMPTY_INSTANCE_LEGAL_LINKS,
+        limits: EMPTY_LIMITS,
         popularCurrencies: ['CHF', 'EUR'],
       }),
       dismissAnnouncement: vi.fn(async () => {}),
@@ -44,6 +55,7 @@ describe('InstanceMetaController', () => {
               ok: true,
               announcement: makeAnnouncement('a1', 'Online notice'),
               legal: EMPTY_INSTANCE_LEGAL_LINKS,
+              limits: EMPTY_LIMITS,
               popularCurrencies: ['CHF', 'EUR'],
             }
           : { ok: false },
@@ -72,6 +84,7 @@ describe('InstanceMetaController', () => {
         ok: true,
         announcement: makeAnnouncement('a1', 'Banner'),
         legal: EMPTY_INSTANCE_LEGAL_LINKS,
+        limits: EMPTY_LIMITS,
         popularCurrencies: ['USD'],
       })
       .mockImplementationOnce(
@@ -99,6 +112,7 @@ describe('InstanceMetaController', () => {
       ok: true,
       announcement: makeAnnouncement('a1', 'Banner'),
       legal: EMPTY_INSTANCE_LEGAL_LINKS,
+      limits: EMPTY_LIMITS,
       popularCurrencies: ['GBP', 'EUR'],
     });
     await inFlight;
@@ -131,6 +145,7 @@ describe('InstanceMetaController', () => {
       ok: true,
       announcement: makeAnnouncement('a2', 'Newer'),
       legal: EMPTY_INSTANCE_LEGAL_LINKS,
+      limits: EMPTY_LIMITS,
       popularCurrencies: ['JPY', 'USD'],
     });
     await second;
@@ -139,6 +154,7 @@ describe('InstanceMetaController', () => {
       ok: true,
       announcement: makeAnnouncement('a1', 'Stale'),
       legal: EMPTY_INSTANCE_LEGAL_LINKS,
+      limits: EMPTY_LIMITS,
       popularCurrencies: ['CHF'],
     });
     await first;
@@ -157,6 +173,7 @@ describe('InstanceMetaController', () => {
         privacyUrl: 'https://legal.example.com/privacy',
         imprintUrl: null,
       },
+      limits: EMPTY_LIMITS,
     };
 
     const controller = new InstanceMetaController({
@@ -186,6 +203,7 @@ describe('InstanceMetaController', () => {
         privacyUrl: 'https://legal.example.com/privacy',
         imprintUrl: null,
       },
+      limits: EMPTY_LIMITS,
     };
     await controller.refresh();
     expect(legalHistory).toHaveLength(1);
@@ -196,6 +214,7 @@ describe('InstanceMetaController', () => {
       announcement: null,
       popularCurrencies: undefined,
       legal: EMPTY_INSTANCE_LEGAL_LINKS,
+      limits: EMPTY_LIMITS,
     };
     await controller.refresh();
     expect(legalHistory).toEqual([
@@ -227,6 +246,7 @@ describe('InstanceMetaController', () => {
             privacyUrl: 'https://legal.example.com/privacy-v2',
             imprintUrl: 'https://legal.example.com/imprint-v2',
           },
+          limits: EMPTY_LIMITS,
         });
       },
       dismissAnnouncement: async () => undefined,
@@ -247,6 +267,7 @@ describe('InstanceMetaController', () => {
         privacyUrl: 'https://legal.example.com/stale',
         imprintUrl: null,
       },
+      limits: EMPTY_LIMITS,
     });
     await first;
 

@@ -527,6 +527,28 @@ export class FsplitStorage {
   async deleteAppState(key: AppStateKey): Promise<void> {
     await this.db.delete('appState', key);
   }
+
+  /**
+   * Atomically transitions a group to the read-only `expired` status and clears
+   * all remaining unsynced outbox events for that group so rejected or orphaned
+   * offline mutations never diverge local balances from the confirmed server state.
+   */
+  async markGroupExpiredAndClearOutbox(groupId: string): Promise<GroupRecord | undefined> {
+    const tx = this.db.transaction(['groups', 'outbox'], 'readwrite');
+    const groupStore = tx.objectStore('groups');
+    const outboxStore = tx.objectStore('outbox');
+
+    const group = await groupStore.get(groupId);
+    if (!group) {
+      await tx.done;
+      return undefined;
+    }
+
+    const updated = applyMetadataPatch(group, { status: 'expired' });
+    await Promise.all([groupStore.put(updated), outboxStore.delete(groupSeqRange(groupId))]);
+    await tx.done;
+    return updated;
+  }
 }
 
 /**

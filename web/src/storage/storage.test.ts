@@ -406,6 +406,76 @@ describe('FsplitStorage', () => {
     ]);
     expect(await storage.getProjection(groupId)).toEqual(saved);
   });
+
+  it('atomically marks the group expired, clears its outbox, and keeps confirmed events and other groups intact', async () => {
+    const storage = await openFsplitStorage(`test-expire-clear-${crypto.randomUUID()}`);
+    try {
+      await storage.createLocalGroup(
+        {
+          groupId: 'group-a',
+          secret: 'A'.repeat(43),
+          status: 'active',
+          lastSyncedSeq: 2,
+          cachedName: 'Trip A',
+          cachedCurrency: 'EUR',
+          lastOpenedAt: 1000,
+        },
+        [
+          { eventId: 'ev-a-out-1', v: 1, iv: 'iv1', payload: 'p1' },
+          { eventId: 'ev-a-out-2', v: 1, iv: 'iv2', payload: 'p2' },
+        ],
+      );
+      await storage.applyPulledEvents(
+        'group-a',
+        [{ groupId: 'group-a', seq: 1, eventId: 'ev-a-1', v: 1, iv: 'iv0', payload: 'p0' }],
+        1,
+      );
+
+      await storage.createLocalGroup(
+        {
+          groupId: 'group-b',
+          secret: 'B'.repeat(43),
+          status: 'active',
+          lastSyncedSeq: 1,
+          cachedName: 'Trip B',
+          cachedCurrency: 'USD',
+          lastOpenedAt: 2000,
+        },
+        [{ eventId: 'ev-b-out-1', v: 1, iv: 'ivb', payload: 'pb' }],
+      );
+
+      const updated = await storage.markGroupExpiredAndClearOutbox('group-a');
+      expect(updated?.status).toBe('expired');
+
+      const reloadedA = await storage.getGroup('group-a');
+      expect(reloadedA?.status).toBe('expired');
+      expect(await storage.listOutboxEvents('group-a')).toEqual([]);
+      expect(await storage.countOutboxEvents('group-a')).toBe(0);
+      expect(await storage.listConfirmedEvents('group-a')).toHaveLength(1);
+
+      // Other group remains completely untouched.
+      expect((await storage.getGroup('group-b'))?.status).toBe('active');
+      expect(await storage.countOutboxEvents('group-b')).toBe(1);
+
+      // Subsequent local writes are rejected because the group is expired.
+      await expect(
+        storage.enqueueOutboxEvents('group-a', [
+          { eventId: 'ev-a-out-3', v: 1, iv: 'iv3', payload: 'p3' },
+        ]),
+      ).rejects.toMatchObject({ code: 'group_expired' });
+    } finally {
+      storage.close();
+    }
+  });
+
+  it('returns undefined when the group does not exist', async () => {
+    const storage = await openFsplitStorage(`test-expire-missing-${crypto.randomUUID()}`);
+    try {
+      await expect(storage.markGroupExpiredAndClearOutbox('missing')).resolves.toBeUndefined();
+    } finally {
+      storage.close();
+    }
+  });
 });
 
 describe('Link Export / Import', () => {

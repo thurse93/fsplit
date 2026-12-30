@@ -658,7 +658,9 @@ Die vier Zustände aus `docs/architecture.md` werden clientseitig wie folgt gest
 1. **`local_pending`:** Offline neu angelegte Gruppe. Beim Sync sendet der Client den ersten Outbox-Batch (max. 40
    Events und max. 96 KiB serialisierter UTF-8-JSON-Body; mindestens 1 Event) an `POST /api/v1/groups`. Bei
    `201`/`200` wechselt der Zustand auf `active`; weitere Outbox-Batches folgen über
-   `POST /api/v1/groups/{groupId}/events`.
+   `POST /api/v1/groups/{groupId}/events`. Antwortet `POST /api/v1/groups` mit `409 Conflict`
+   (`group_conflict` oder `group_event_limit_reached`), bleibt die Gruppe unverändert im Zustand `local_pending` und
+   die lokale Outbox bleibt vollständig erhalten.
 2. **`active`:** Synchronisationszyklus pro Trigger (Öffnen, Sichtbarkeitswechsel/`visibilitychange`, nach eigener
    Eingabe, manueller Refresh):
     * **Schritt 1 (Pull):** `GET .../events?after=lastSyncedSeq` in einer Schleife bis `hasMore === false`.
@@ -668,33 +670,37 @@ Die vier Zustände aus `docs/architecture.md` werden clientseitig wie folgt gest
       übersprungen und für einen nicht-blockierenden UI-Warnhinweis gezählt. `lastSyncedSeq` wird dennoch über alle vom
       Server gelieferten Sequenznummern (inkl. übersprungener Events) fortgeschrieben, sodass nachfolgende Sync-Zyklen
       nicht in einer Endlosschleife hängen bleiben.
+      Meldet die abschließende Pull-Seite `limitReached === true`, überführt der Client die Gruppe nach dem Persistieren
+      aller bestätigten Events atomar in **`expired`** (inkl. Löschen noch vorhandener lokaler Outbox-Events und
+      Abgleich der gecachten Gruppen-Metadaten) und führt keinen Push-Versuch (Schritt 2) mehr aus.
     * **Schritt 2 (Push):** Vorhandene Outbox-Events in Batches zu max. 40 Events und max. 96 KiB serialisiertem
       UTF-8-JSON-Body (mindestens 1 Event) an `POST .../events` senden; bestätigte Events aus der Outbox ins lokale
       Event-Log übernehmen.
+      Antwortet `POST .../events` mit `409 Conflict` (`error.code = "group_event_limit_reached"`), führt der Client
+      einen Best-Effort-Abschluss-Pull ab dem aktuellen `lastSyncedSeq` aus (um noch ausstehende bestätigte
+      Server-Events nachzuziehen), löscht anschließend atomar alle verbliebenen Outbox-Events, setzt den Status auf
+      **`expired`** und gleicht die gecachten Gruppen-Metadaten an den bestätigten Endstand an.
     * **Schritt 3 (Nach-Pull):** Hat sich `lastSeq` beim Push über die eigene erwartete Sequenz hinaus erhöht (parallele
       Schreibvorgänge anderer Geräte), erfolgt ein abschließender Pull (mit derselben Vorab-Validierung wie in Schritt 1).
-    * **413-Fallback bei Push-Requests:** Antwortet der Server (oder ein vorgelagerter Proxy) bei `POST /api/v1/groups`
-      oder `POST .../events` mit `413 Payload Too Large` und enthält der Batch mehr als 1 Event, halbiert der Client die
-      Batch-Größe (`floor(n / 2)`) und wiederholt den Request. Bleibt selbst ein einzelnes Event bei `413`, bricht der
-      Sync-Durchlauf als Fehler ab und die Outbox bleibt vollständig erhalten.
-    * **Defensives Laden (`decryptConfirmed` / Projektion):** Auch beim lokalen Laden aus IndexedDB überspringt die
-      Entschlüsselung eventuell vorhandene nicht entschlüsselbare Einträge und meldet deren Anzahl, statt das Öffnen der
-      Gruppe abzubrechen.
+      Meldet dieser Nach-Pull `limitReached === true`, überführt der Client die Gruppe nach dem Persistieren ebenfalls
+      atomar in **`expired`** (inkl. Outbox-Bereinigung und Metadaten-Abgleich).
+    * **413-Fallback bei Push-Requests:** *(unverändert)*
+    * **Defensives Laden (`decryptConfirmed` / Projektion):** *(unverändert)*
     * Liefert einer der Aufrufe `404 Not Found` und wurde die Gruppe mindestens einmal erfolgreich synchronisiert
-          (`lastSyncedSeq > 0`), wechselt sie endgültig in **`expired`** (keine weiteren Sync-Versuche, keine Bearbeitung
-          mehr, lokal dauerhaft lesbar).
-    * Liefert ein Sync-Versuch bei `status === "active"` und `lastSyncedSeq === 0` ein `404 Not Found` (z. B. nach einem
-      Link-Import, während das Erstgerät die Gruppe noch offline als `local_pending` hält), wird der Fehler als
-      **retrybar** behandelt: Der Status bleibt unverändert `active` (`lastSyncedSeq: 0`), sodass ein späterer Abgleich
-      erfolgreich nachziehen kann, sobald die Gruppe auf dem Server existiert.
+      (`lastSyncedSeq > 0`), wechselt sie atomar in **`expired`** und löscht gleichzeitig alle verbliebenen lokalen
+      Outbox-Events (inkl. Abgleich der gecachten Gruppen-Metadaten an den bestätigten Stand), damit ungesendete
+      Offline-Änderungen die lokal lesbaren Salden nicht dauerhaft verfälschen (keine weiteren Sync-Versuche, keine
+      Bearbeitung mehr, lokal dauerhaft lesbar).
+    * Liefert ein Sync-Versuch bei `status === "active"` und `lastSyncedSeq === 0` ein `404 Not Found` … *(unverändert)*
     * Bei Netzwerkfehlern, Timeouts oder `5xx` bleibt der Zustand unverändert und die Outbox vollständig erhalten.
 3. **`expired`:** Nur-Lesen-Zustand; rein lokale Anzeige aus IndexedDB ohne Netzwerkzugriffe.
 4. **`not_found` / Erstaufruf:** Ein erstmals geöffneter Link liefert bei `GET .../events?after=0` ein `404 Not Found`.
    Die Gruppe wird nicht dauerhaft als aktiv gespeichert; der Nutzer erhält einen Hinweis inkl. erneuter Prüfoption.
    Liefert der Erstaufruf Events, gilt dieselbe Vorab-Validierung wie beim Pull: Lässt sich ein gültiges `group.init`
-   entschlüsseln, wird die Gruppe unter Überspringen einzelner beschädigter Folge-Events als `active` geöffnet (inkl.
-   Warnhinweis und vollständig fortgeschriebenem `lastSyncedSeq`). Lässt sich kein gültiges `group.init` entschlüsseln,
-   wird der Erstaufruf als `corrupted` abgewiesen und nicht lokal persistiert.
+   entschlüsseln, wird die Gruppe unter Überspringen einzelner beschädigter Folge-Events geöffnet (inkl. Warnhinweis und
+   vollständig fortgeschriebenem `lastSyncedSeq`) – bei `limitReached === true` auf der letzten Seite direkt im Zustand
+   **`expired`**, andernfalls als `active`. Lässt sich kein gültiges `group.init` entschlüsseln, wird der Erstaufruf
+   als `corrupted` abgewiesen und nicht lokal persistiert.
 
 #### Schnittstellen-Vertrag zur UI-Schicht
 

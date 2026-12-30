@@ -43,6 +43,10 @@ export class ApiError extends Error {
     }
     return this.status !== null && (this.status >= 500 || this.status === 429);
   }
+
+  get isEventLimitReached(): boolean {
+    return this.kind === 'http' && this.status === 409 && this.code === 'group_event_limit_reached';
+  }
 }
 
 export interface ServerEventEnvelope extends EncryptedEventEnvelope {
@@ -60,6 +64,12 @@ export interface ListEventsApiResponse {
   readonly events: readonly ServerEventEnvelope[];
   readonly lastSeq: number;
   readonly hasMore: boolean;
+  readonly limitReached?: boolean;
+}
+
+export interface MetaLimitsResponse {
+  readonly groupTtlDays: number | null;
+  readonly groupMaxEvents: number | null;
 }
 
 export interface AppendEventsApiResponse {
@@ -81,7 +91,8 @@ export interface MetaApiResponse {
   readonly protocolVersion: number;
   readonly announcement: ServerAnnouncement | null;
   readonly popularCurrencies?: readonly string[];
-  readonly legal?: MetaLegalResponse | null;
+  readonly legal?: MetaLegalResponse;
+  readonly limits?: MetaLimitsResponse;
 }
 
 export interface FsplitApiClient {
@@ -200,6 +211,23 @@ export function selectPushEventBatch<T extends EncryptedEventEnvelope>(
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parsePositiveIntOrNull(raw: unknown): number | null {
+  if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0) {
+    return raw;
+  }
+  return null;
+}
+
+export function parseMetaLimits(raw: unknown): MetaLimitsResponse {
+  if (!isRecord(raw)) {
+    return { groupTtlDays: null, groupMaxEvents: null };
+  }
+  return {
+    groupTtlDays: parsePositiveIntOrNull(raw.groupTtlDays),
+    groupMaxEvents: parsePositiveIntOrNull(raw.groupMaxEvents),
+  };
 }
 
 function parseMetaLegal(raw: unknown): MetaLegalResponse {
@@ -356,6 +384,7 @@ export class FetchApiClient implements FsplitApiClient {
       announcement: data.announcement ?? null,
       popularCurrencies: data.popularCurrencies,
       legal: parseMetaLegal(data.legal),
+      limits: parseMetaLimits(data.limits),
     };
   }
 }

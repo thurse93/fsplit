@@ -39,6 +39,7 @@ import {
   MAX_EVENTS_PER_PUSH,
   MAX_PUSH_BODY_BYTES,
   measurePushBodyBytes,
+  parseMetaLimits,
   selectPushEventBatch,
   type FsplitApiClient,
   type MetaApiResponse,
@@ -138,12 +139,18 @@ export interface InstanceLegalLinks {
   readonly imprintUrl: string | null;
 }
 
+export interface InstanceLimits {
+  readonly groupTtlDays: number | null;
+  readonly groupMaxEvents: number | null;
+}
+
 export type InstanceMetaResult =
   | {
       readonly ok: true;
       readonly announcement: ActiveAnnouncement | null;
       readonly popularCurrencies: readonly string[] | undefined;
       readonly legal: InstanceLegalLinks;
+      readonly limits: InstanceLimits;
     }
   | {
       readonly ok: false;
@@ -176,6 +183,7 @@ interface PullAllResult {
   readonly metadataPatch: CachedGroupMetadataPatch | null;
   readonly metadataPatchSeq: number;
   readonly hasSeenInit: boolean;
+  readonly limitReached: boolean;
 }
 
 interface CreatePhaseResult {
@@ -638,6 +646,8 @@ export class SyncEngine {
    * - Otherwise pulls from the server, validates and decrypts events in chunks before
    *   persistence, skips individual corrupt follow-up events while advancing lastSyncedSeq,
    *   and rejects with `corrupted` (without persisting) if no valid group.init can be decrypted.
+   * - If the final pulled page reports `limitReached: true`, stores the opened group directly
+   *   in the read-only `expired` status.
    */
   async openGroupFromSecret(secret: string): Promise<OpenGroupFromSecretResult> {
     const keys = await this.getKeysForSecret(secret);
@@ -660,6 +670,7 @@ export class SyncEngine {
     let afterSeq = 0;
     let lastSeq = 0;
     let highestPulledSeq = 0;
+    let limitReached = false;
 
     try {
       while (true) {
@@ -712,6 +723,9 @@ export class SyncEngine {
         }
 
         if (!page.hasMore || page.events.length === 0 || pageMaxSeq <= afterSeq) {
+          if (page.limitReached === true) {
+            limitReached = true;
+          }
           break;
         }
         afterSeq = pageMaxSeq;
@@ -756,7 +770,7 @@ export class SyncEngine {
     const record: GroupRecord = {
       groupId: keys.groupId,
       secret,
-      status: 'active',
+      status: limitReached ? 'expired' : 'active',
       lastSyncedSeq: finalLastSeq,
       cachedName: state.name,
       cachedCurrency: state.currencyCode,
@@ -897,6 +911,11 @@ export class SyncEngine {
         if (pullPhase.metadataPatch) {
           pulledMetadataSeq = Math.max(pulledMetadataSeq, pullPhase.metadataPatchSeq);
         }
+
+        if (pullPhase.limitReached) {
+          await this.finalizeExpiredGroup(groupId, pulledMetadataPatch);
+          return { status: 'expired', groupStatus: 'expired' };
+        }
       }
 
       // Phase 2: Drain remaining local outbox events in bounded batches.
@@ -925,6 +944,11 @@ export class SyncEngine {
         if (postPullPhase.metadataPatch) {
           pulledMetadataSeq = Math.max(pulledMetadataSeq, postPullPhase.metadataPatchSeq);
         }
+
+        if (postPullPhase.limitReached) {
+          await this.finalizeExpiredGroup(groupId, pulledMetadataPatch);
+          return { status: 'expired', groupStatus: 'expired' };
+        }
       }
 
       // Phase 4: Reconcile cached group metadata if remote metadata updates were pulled.
@@ -946,7 +970,15 @@ export class SyncEngine {
       };
     } catch (error) {
       if (error instanceof ApiError) {
-        return this.handleSyncApiError(groupId, error, currentStatus, lastSyncedSeq);
+        return this.handleSyncApiError(
+          groupId,
+          keys,
+          error,
+          currentStatus,
+          lastSyncedSeq,
+          hasSeenInit,
+          pulledMetadataPatch,
+        );
       }
 
       throw error;
@@ -1106,16 +1138,50 @@ export class SyncEngine {
     }
   }
 
+  private async finalizeExpiredGroup(
+    groupId: string,
+    fallbackMetadataPatch: CachedGroupMetadataPatch | null = null,
+  ): Promise<void> {
+    await this.storage.markGroupExpiredAndClearOutbox(groupId);
+    const refreshed = await this.refreshCachedGroupMeta(groupId);
+    if (!refreshed && fallbackMetadataPatch) {
+      await this.applyCachedGroupMetaPatch(groupId, fallbackMetadataPatch);
+    }
+  }
+
   private async handleSyncApiError(
     groupId: string,
+    keys: GroupKeys,
     error: ApiError,
     currentStatus: SyncableGroupStatus,
     lastSyncedSeq: number,
+    hasSeenInit: boolean,
+    pulledMetadataPatch: CachedGroupMetadataPatch | null,
   ): Promise<SyncOutcome> {
     const transition = classifySyncApiError(error, { currentStatus, lastSyncedSeq });
 
     if (transition.action === 'mark_expired') {
-      await this.storage.updateGroup(groupId, { status: 'expired' });
+      let metadataPatch = pulledMetadataPatch;
+      if (transition.runFinalPull) {
+        try {
+          const latestGroup = await this.storage.getGroup(groupId);
+          const pullAfterSeq = latestGroup
+            ? Math.max(lastSyncedSeq, latestGroup.lastSyncedSeq)
+            : lastSyncedSeq;
+          const finalPull = await this.pullAll(
+            groupId,
+            keys,
+            pullAfterSeq,
+            hasSeenInit || pullAfterSeq > 0,
+          );
+          metadataPatch = mergeMetadataPatch(metadataPatch, finalPull.metadataPatch);
+        } catch {
+          // Best-effort final pull: still transition the rejected group to read-only
+          // and clear its outbox even if the follow-up pull fails.
+        }
+      }
+
+      await this.finalizeExpiredGroup(groupId, metadataPatch);
       return { status: 'expired', groupStatus: 'expired' };
     }
 
@@ -1150,6 +1216,7 @@ export class SyncEngine {
     let metadataPatch: CachedGroupMetadataPatch | null = null;
     let metadataPatchSeq = 0;
     let hasSeenInit = initialHasSeenInit;
+    let limitReached = false;
 
     while (true) {
       const page = await this.api.listEvents(groupId, keys.accessToken, afterSeq, this.pullLimit);
@@ -1212,6 +1279,9 @@ export class SyncEngine {
       afterSeq = nextSyncedSeq;
 
       if (!page.hasMore || page.events.length === 0 || pageMaxSeq <= prevAfterSeq) {
+        if (page.limitReached === true) {
+          limitReached = true;
+        }
         break;
       }
     }
@@ -1223,6 +1293,7 @@ export class SyncEngine {
       metadataPatch,
       metadataPatchSeq,
       hasSeenInit,
+      limitReached,
     };
   }
 
@@ -1271,10 +1342,10 @@ export class SyncEngine {
     }
   }
 
-  private async refreshCachedGroupMeta(groupId: string): Promise<void> {
+  private async refreshCachedGroupMeta(groupId: string): Promise<boolean> {
     const loaded = await this.loadGroupState(groupId);
     if (!loaded || !loaded.state.initialized) {
-      return;
+      return false;
     }
 
     if (
@@ -1286,11 +1357,12 @@ export class SyncEngine {
         cachedCurrency: loaded.state.currencyCode,
       });
     }
+    return true;
   }
 
   /**
-   * Fetches `/api/v1/meta` once to refresh both the visible operator announcement
-   * and the locally cached `popularCurrencies` list in IndexedDB `appState`.
+   * Fetches `/api/v1/meta` once to refresh the visible operator announcement,
+   * locally cached `popularCurrencies`, legal links, and instance limits.
    * Returns `{ ok: false }` offline or on network/server errors without clearing
    * previously cached popular currencies.
    */
@@ -1335,11 +1407,14 @@ export class SyncEngine {
       imprintUrl: parseSafeHttpUrl(meta.legal?.imprintUrl),
     };
 
+    const limits: InstanceLimits = parseMetaLimits(meta.limits);
+
     return {
       ok: true,
       announcement,
       popularCurrencies,
       legal,
+      limits,
     };
   }
 

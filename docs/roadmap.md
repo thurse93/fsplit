@@ -1,6 +1,6 @@
 * **Aktuelle Phase:** Abschluss v1
-* **Aktive Notebook-Quellen:** `snapshots/meta.md`, `snapshots/specs.md`, `snapshots/web_core.md`
-* **Exakter nächster Schritt:** **WP-05:** Client-Anbindung für Event-Limit, Outbox-Bereinigung & `/api/v1/meta`-Limits (`web_core`)
+* **Aktive Notebook-Quellen:** `snapshots/meta.md`, `snapshots/spec_ui.md`, `snapshots/web_core_api.md`, `snapshots/web_ui_shared.md`, `snapshots/web_ui_focus.md`
+* **Exakter nächster Schritt:** WP-06: Feed-Windowing im Ausgaben-Tab & generischere Read-Only-Texte
 
 ---
 
@@ -15,38 +15,12 @@
 | **WP-03** | ✅ Erledigt | Ja (`docs/protocol.md` §8.2) | WP-02 ✅ | Lokale Performance-Optimierungen & unverschlüsselter inkrementeller Projektionscache in `fsplit_db` v1 (`web_core`) |
 | **WP-04** | ✅ Erledigt | Ja (`docs/architecture.md`, `docs/protocol.md`, `README.md`) | – | Konfigurierbares Server-Event-Limit (`FSPLIT_GROUP_MAX_EVENTS`), Read-Only-Durchsetzung (`409` / `limitReached`) & `/api/v1/meta`-Limits (`groupTtlDays`, `maxEventsPerGroup`) (`backend`) |
 | **WP-05PRE** | ✅ Erledigt | Nein *(internes Refactoring, `docs/protocol.md` §8.1 unverändert)* | WP-03 ✅ | `runSingleSyncCycle` in klar geschnittene Phasen (Create/Pull/Push/Post-Pull) und eine reine Fehler-/Statusübergangs-Klassifikation zerlegen (`web_core`) |
-| **WP-05** | 🔜 Nächstes | Ja (`docs/protocol.md` §8.1) | WP-04 ✅, WP-05PRE ✅ | Client-Anbindung für Event-Limit & `/api/v1/meta`-Limits in `web_core` (finaler Pull, Outbox-Bereinigung bei Read-Only, `limitReached`-Erkennung) |
-| **WP-06** | Offen | Ja (`docs/ui.md` §4.3, §5.1, §5.2) | WP-05 | Feed-Windowing im Ausgaben-Tab („Ältere Einträge anzeigen“) & generischere Read-Only-Texte in `en.ts`/`de.ts` inkl. E2E-Abdeckung (`web_ui`) |
+| **WP-05** | ✅ Erledigt | Ja (`docs/protocol.md` §8.1) | WP-04 ✅, WP-05PRE ✅ | Client-Anbindung für Event-Limit & `/api/v1/meta`-Limits in `web_core` (finaler Pull, Outbox-Bereinigung bei Read-Only, `limitReached`-Erkennung) |
+| **WP-06** | 🔜 Nächstes | Ja (`docs/ui.md` §4.3, §5.1, §5.2) | WP-05 ✅| Feed-Windowing im Ausgaben-Tab („Ältere Einträge anzeigen“) & generischere Read-Only-Texte in `en.ts`/`de.ts` inkl. E2E-Abdeckung (`web_ui`) |
 
 ---
 
-#### WP-05: Client-Anbindung für Event-Limit, Outbox-Bereinigung & `/api/v1/meta`-Limits (`web_core`)
-
-* **Spec vor Code:** Ja – `docs/protocol.md` §8.1 (Übergang in Read-Only bei `group_event_limit_reached` / `limitReached` und Outbox-Bereinigung bei `expired`) präzisieren.
-* **Abhängig von:** WP-04 ✅, WP-05PRE ✅
-* **Ziel:** Den Client sauber auf serverseitig volle Gruppen und das neue `/api/v1/meta`-Schema einstellen, ohne Endlos-Retries oder lokal divergierende Outbox-Salden.
-* **Betroffene Dateien:**
-  * `docs/protocol.md` (§8.1)
-  * `web/src/storage/db.ts`, `web/src/storage/storage.test.ts`
-  * `web/src/sync/apiClient.ts`, `web/src/sync/engine.ts`, `web/src/sync/syncTransitions.ts`, `web/src/sync/index.ts`, `web/src/sync/sync.test.ts`
-* **Umsetzung:**
-  1. **API-Client (`web/src/sync/apiClient.ts`):**
-     * `ApiError` um den Getter `isEventLimitReached` (`status === 409 && code === 'group_event_limit_reached'`) ergänzen.
-     * `ListEventsApiResponse` um optionales `limitReached?: boolean` ergänzen.
-     * `MetaApiResponse` und `FetchApiClient.fetchMeta()` um `limits?: { groupTtlDays: number | null; maxEventsPerGroup: number | null }` (defensiv geparst) ergänzen und im `InstanceMetaResult` von `SyncEngine.fetchInstanceMeta()` durchreichen.
-  2. **Atomares Read-Only + Outbox-Aufräumen (`web/src/storage/db.ts`):**
-     * Methode (z. B. `markGroupExpiredAndClearOutbox(groupId)`) ergänzen, die in einer Transaktion `status = 'expired'` setzt und alle verbliebenen `outbox`-Einträge der Gruppe löscht (inkl. In-Memory-Cache-Konsistenz in `SyncEngine`).
-  3. **Sync-Lifecycle (`web/src/sync/engine.ts` & `web/src/sync/syncTransitions.ts`):**
-     * Die neuen `limitReached`- und `409 group_event_limit_reached`-Fälle direkt in die in **WP-05PRE** geschnittenen Zyklus-Phasen und die reine Fehler-/Statusübergangs-Klassifikation einhängen.
-     * **Pull & Erstaufruf:** Meldet `GET .../events` nach dem letzten Page-Pull `limitReached === true`, setzt `openGroupFromSecret` die neu geöffnete Gruppe direkt mit `status: 'expired'` ab, und `runSingleSyncCycle` stellt aktive Gruppen nach Persistieren aller bestätigten Events atomar auf `status: 'expired'` um (inkl. Leeren verbleibender Outbox-Events) – ohne anschließenden Push-Versuch.
-     * **Push-Ablehnung (`active`):** Liefert `POST .../events` `isEventLimitReached`, führt `SyncEngine` einen Best-Effort-Abschluss-Pull aus (für den vollständigen bestätigten Endstand), leert danach atomar die abgelehnte Outbox, setzt `status: 'expired'` und liefert `{ status: 'expired', groupStatus: 'expired' }`.
-     * **Bestehender `404`-Pfad (`active`, `lastSyncedSeq > 0`):** Nutzt ebenfalls die atomare Outbox-Bereinigung beim Übergang auf `expired`, damit auch bei TTL-Ablauf keine ungesendeten Offline-Einträge dauerhaft die lokalen Salden verfälschen.
-     * **Schutz bei `local_pending`:** Trifft `POST /api/v1/groups` auf `isEventLimitReached`, bleibt die Gruppe unverändert lokal erhalten (kein Datenverlust durch Outbox-Löschung; Rückgabe als Fehler/Konflikt).
-* **Akzeptanzkriterien & Tests:**
-  * Unit-Tests decken alle Übergänge ab: `409 group_event_limit_reached` beim Push (inkl. finalem Pull + Outbox-Leerung + identischem Endstand ohne Phantom-Einträge), `limitReached: true` im regulären Pull und in `openGroupFromSecret`, `404`→`expired` mit Outbox-Leerung, `local_pending`-Schutz sowie Parsing von `meta.limits` (Zahlen, `null`, fehlend/ungültig).
-  * `make lint` und `make test-web` laufen fehlerfrei durch.
-
-#### WP-06: Feed-Windowing im Ausgaben-Tab & generischere Read-Only-Texte (`web_ui` + `e2e`)
+#### WP-06: Feed-Windowing im Ausgaben-Tab & generischere Read-Only-Texte
 
 * **Spec vor Code:** Ja – `docs/ui.md` (§4.3 Feed-Windowing, §5.1 & §5.2 generischere Read-Only-Texte für `expired`) zuerst anpassen.
 * **Abhängig von:** WP-05

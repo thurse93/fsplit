@@ -1,111 +1,78 @@
 import { describe, expect, it } from 'vitest';
-import {
-  classifySyncApiError,
-  type ClassifiableApiError,
-  type SyncableGroupStatus,
-} from './syncTransitions';
+import { classifySyncApiError, type ClassifiableApiError } from './syncTransitions';
 
-interface ErrorFixture {
-  readonly label: string;
-  readonly error: ClassifiableApiError;
-}
-
-const NOT_FOUND_ERROR: ErrorFixture = {
-  label: '404 Not Found',
-  error: { isNotFound: true, isConflict: false },
+const NOT_FOUND: ClassifiableApiError = {
+  isNotFound: true,
+  isConflict: false,
+  isEventLimitReached: false,
 };
 
-const CONFLICT_ERROR: ErrorFixture = {
-  label: '409 Conflict',
-  error: { isNotFound: false, isConflict: true },
+const CONFLICT: ClassifiableApiError = {
+  isNotFound: false,
+  isConflict: true,
+  isEventLimitReached: false,
 };
 
-const RETRYABLE_ERRORS: readonly ErrorFixture[] = [
-  { label: '413 Payload Too Large', error: { isNotFound: false, isConflict: false } },
-  { label: '429 Too Many Requests', error: { isNotFound: false, isConflict: false } },
-  { label: '500 Internal Server Error', error: { isNotFound: false, isConflict: false } },
-  { label: '503 Service Unavailable', error: { isNotFound: false, isConflict: false } },
-  { label: 'network failure', error: { isNotFound: false, isConflict: false } },
-  { label: 'request timeout', error: { isNotFound: false, isConflict: false } },
-];
+const EVENT_LIMIT_REACHED: ClassifiableApiError = {
+  isNotFound: false,
+  isConflict: true,
+  isEventLimitReached: true,
+};
+
+const NETWORK_OR_5XX: ClassifiableApiError = {
+  isNotFound: false,
+  isConflict: false,
+  isEventLimitReached: false,
+};
 
 describe('classifySyncApiError', () => {
-  describe('404 Not Found', () => {
-    it('marks an active group with lastSyncedSeq > 0 as expired', () => {
-      expect(
-        classifySyncApiError(NOT_FOUND_ERROR.error, {
-          currentStatus: 'active',
-          lastSyncedSeq: 1,
-        }),
-      ).toEqual({ action: 'mark_expired' });
-
-      expect(
-        classifySyncApiError(NOT_FOUND_ERROR.error, {
-          currentStatus: 'active',
-          lastSyncedSeq: 42,
-        }),
-      ).toEqual({ action: 'mark_expired' });
-    });
-
-    it('keeps a never-synced active group (lastSyncedSeq === 0) retryable', () => {
-      expect(
-        classifySyncApiError(NOT_FOUND_ERROR.error, {
-          currentStatus: 'active',
-          lastSyncedSeq: 0,
-        }),
-      ).toEqual({ action: 'retryable_error', groupStatus: 'active' });
-    });
-
-    it.each([0, 5])('keeps local_pending retryable on 404 (lastSyncedSeq=%i)', (lastSyncedSeq) => {
-      expect(
-        classifySyncApiError(NOT_FOUND_ERROR.error, {
-          currentStatus: 'local_pending',
-          lastSyncedSeq,
-        }),
-      ).toEqual({ action: 'retryable_error', groupStatus: 'local_pending' });
+  it('marks an active synced group expired without final pull on 404', () => {
+    expect(classifySyncApiError(NOT_FOUND, { currentStatus: 'active', lastSyncedSeq: 1 })).toEqual({
+      action: 'mark_expired',
+      runFinalPull: false,
     });
   });
 
-  describe('409 Conflict', () => {
-    it.each([0, 3])('returns conflict for local_pending (lastSyncedSeq=%i)', (lastSyncedSeq) => {
-      expect(
-        classifySyncApiError(CONFLICT_ERROR.error, {
-          currentStatus: 'local_pending',
-          lastSyncedSeq,
-        }),
-      ).toEqual({ action: 'conflict', groupStatus: 'local_pending' });
+  it('treats 404 on an active group with lastSyncedSeq 0 as retryable error', () => {
+    expect(classifySyncApiError(NOT_FOUND, { currentStatus: 'active', lastSyncedSeq: 0 })).toEqual({
+      action: 'offline_or_error',
+      groupStatus: 'active',
     });
-
-    it.each([0, 10])(
-      'treats conflict on active group as retryable_error (lastSyncedSeq=%i)',
-      (lastSyncedSeq) => {
-        expect(
-          classifySyncApiError(CONFLICT_ERROR.error, {
-            currentStatus: 'active',
-            lastSyncedSeq,
-          }),
-        ).toEqual({ action: 'retryable_error', groupStatus: 'active' });
-      },
-    );
   });
 
-  describe('retryable transport and HTTP errors (413, 429, 5xx, network, timeout)', () => {
-    const statuses: readonly SyncableGroupStatus[] = ['local_pending', 'active'];
-    const seqs: readonly number[] = [0, 1, 25];
+  it('marks an active group expired with final pull on 409 group_event_limit_reached', () => {
+    expect(
+      classifySyncApiError(EVENT_LIMIT_REACHED, { currentStatus: 'active', lastSyncedSeq: 10 }),
+    ).toEqual({ action: 'mark_expired', runFinalPull: true });
+  });
 
-    for (const fixture of RETRYABLE_ERRORS) {
-      for (const currentStatus of statuses) {
-        for (const lastSyncedSeq of seqs) {
-          it(`returns retryable_error for ${fixture.label} when ${currentStatus} (lastSyncedSeq=${lastSyncedSeq})`, () => {
-            expect(
-              classifySyncApiError(fixture.error, {
-                currentStatus,
-                lastSyncedSeq,
-              }),
-            ).toEqual({ action: 'retryable_error', groupStatus: currentStatus });
-          });
-        }
-      }
-    }
+  it('keeps local_pending intact as conflict on 409 group_event_limit_reached', () => {
+    expect(
+      classifySyncApiError(EVENT_LIMIT_REACHED, {
+        currentStatus: 'local_pending',
+        lastSyncedSeq: 0,
+      }),
+    ).toEqual({ action: 'conflict', groupStatus: 'local_pending' });
+  });
+
+  it('classifies 409 conflict on local_pending as conflict', () => {
+    expect(
+      classifySyncApiError(CONFLICT, { currentStatus: 'local_pending', lastSyncedSeq: 0 }),
+    ).toEqual({ action: 'conflict', groupStatus: 'local_pending' });
+  });
+
+  it('keeps active group active on non-limit 409 or transient errors', () => {
+    expect(classifySyncApiError(CONFLICT, { currentStatus: 'active', lastSyncedSeq: 3 })).toEqual({
+      action: 'offline_or_error',
+      groupStatus: 'active',
+    });
+
+    expect(
+      classifySyncApiError(NETWORK_OR_5XX, { currentStatus: 'active', lastSyncedSeq: 3 }),
+    ).toEqual({ action: 'offline_or_error', groupStatus: 'active' });
+
+    expect(
+      classifySyncApiError(NETWORK_OR_5XX, { currentStatus: 'local_pending', lastSyncedSeq: 0 }),
+    ).toEqual({ action: 'offline_or_error', groupStatus: 'local_pending' });
   });
 });
