@@ -1,7 +1,7 @@
 # Contribution-, CI- und Release-Konzept
 
-**Status:** Teilweise implementiert. WP-13 richtet die PR-CI ein; Kandidaten-, Release-, Dependency- und
-Betriebsabläufe werden in späteren Arbeitspaketen umgesetzt.
+**Status:** Teilweise implementiert. WP-13 und WP-15 sind umgesetzt; Release-, Dependency- und Betriebsabläufe
+werden in späteren Arbeitspaketen umgesetzt.
 
 ## Ziele und Leitplanken
 
