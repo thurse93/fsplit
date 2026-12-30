@@ -45,4 +45,10 @@ test('renders the expense feed in batches of 100', async ({ context, page }) => 
   await expect(entryButtons).toHaveCount(101);
   await expect(page.getByRole('button', { name: /Windowed Entry 001/ })).toBeVisible();
   await expect(showOlderButton).toHaveCount(0);
+
+  await page.getByRole('tab', { name: 'Balances' }).click();
+  await page.getByRole('tab', { name: 'Expenses' }).click();
+  await expect(entryButtons).toHaveCount(101);
+  await expect(page.getByRole('button', { name: /Windowed Entry 001/ })).toBeVisible();
+  await expect(showOlderButton).toHaveCount(0);
 });

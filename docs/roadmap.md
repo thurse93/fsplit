@@ -1,5 +1,5 @@
 * **Aktuelle Phase:** Vereinheitlichung der Codebase
-* **Exakter nächster Schritt:** WP-05 — `GroupScreen` entlang Feed und Salden aufteilen
+* **Exakter nächster Schritt:** WP-06 — Split-UI aus `ExpenseSheet` extrahieren
 
 ---
 
@@ -13,7 +13,7 @@
 | **WP-02** | ✅ Erledigt | Nein | – | Reines View-Model korrekt benennen und Smoke-Test prüfen |
 | **WP-03** | ✅ Erledigt | Nein *(nur Testorganisation)* | – | Sync-Tests in fachliche Suiten zerlegen |
 | **WP-04** | ✅ Erledigt | Nein *(nur Testorganisation)* | – | Domain-Tests in fachliche Suiten zerlegen |
-| **WP-05** | ⬜ Offen | Nein *(UX bleibt unverändert)* | – | `GroupScreen` entlang Feed und Salden aufteilen |
+| **WP-05** | ✅ Erledigt | Nein *(UX bleibt unverändert)* | – | `GroupScreen` entlang Feed und Salden aufteilen |
 | **WP-06** | ⬜ Offen | Nein *(UX bleibt unverändert)* | WP-01 | Split-UI aus `ExpenseSheet` extrahieren |
 | **WP-07** | ⬜ Offen | Ja, falls eine dauerhafte Architekturgrenze geändert wird | – | Verantwortung und Modulgrenze der `SyncEngine` entscheiden |
 | **WP-08** | ⬜ Offen | Nein *(UX bleibt unverändert)* | – | Teilnehmerverwaltung aus `GroupSettingsSheet` extrahieren |

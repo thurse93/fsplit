@@ -6,8 +6,6 @@ import { GroupSettingsSheet } from '../components/GroupSettingsSheet';
 import {
   AlertTriangleIcon,
   ArrowBackIcon,
-  ArrowForwardIcon,
-  CheckIcon,
   CloseIcon,
   PlusIcon,
   SettingsIcon,
@@ -30,15 +28,9 @@ import {
 } from '../domain';
 import { useI18n } from '../i18n';
 import type { LoadedGroup, SyncOutcome } from '../sync/engine';
-import {
-  formatEntryDate,
-  formatGroupMoney,
-  formatParticipantLabel,
-  formatSignedGroupMoney,
-  needsIdentitySelection,
-  resolveExpenseSplitHint,
-  resolveGroupHeaderStatus,
-} from './groupViewModel';
+import { needsIdentitySelection, resolveGroupHeaderStatus } from './groupViewModel';
+import { BalancesPanel } from './group/BalancesPanel';
+import { ExpenseFeed, FEED_WINDOW_SIZE } from './group/ExpenseFeed';
 
 export interface GroupScreenProps {
   readonly groupId: string;
@@ -51,7 +43,6 @@ export interface GroupScreenProps {
 type GroupTab = 'expenses' | 'balances';
 
 const GROUP_TABS: readonly GroupTab[] = ['expenses', 'balances'];
-const FEED_WINDOW_SIZE = 100;
 
 /**
  * Main group screen with sticky header & tappable sync status, expired read-only banner,
@@ -65,7 +56,7 @@ export function GroupScreen({
   onBackToOverview,
 }: GroupScreenProps) {
   const { storage, engine } = useAppServices();
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
 
   const expensesTabId = useId();
   const balancesTabId = useId();
@@ -361,14 +352,8 @@ export function GroupScreen({
 
   const { group, state, pendingCount } = loaded;
   const isExpired = group.status === 'expired';
-  const visibleEntries = state.entries.slice(0, visibleEntryCount);
   const displayName = state.name || group.cachedName || t('home.unnamedGroup');
   const showIdentityModal = needsIdentitySelection(group, state);
-
-  const activeParticipantIds = useMemo(
-    () => new Set(state.activeParticipants.map((p) => p.participantId)),
-    [state.activeParticipants],
-  );
 
   const activeExpenseEntry = useMemo((): ProjectedExpenseEntry | null => {
     if (expenseSheet.mode !== 'edit') {
@@ -446,102 +431,6 @@ export function GroupScreen({
     }
   })();
 
-  const removedLabel = t('common.removedParticipant');
-  const unknownLabel = t('group.unknownParticipant');
-
-  const formatParticipantName = (participantId: string) =>
-    formatParticipantLabel(participantId, state.participantsById, removedLabel, unknownLabel);
-
-  const renderExpenseRow = (entry: ProjectedExpenseEntry) => {
-    const payerNames = entry.payers.map((payer) => formatParticipantName(payer.participantId));
-    const paidByText =
-      payerNames.length <= 1
-        ? t('group.paidBy', { name: payerNames[0] ?? unknownLabel })
-        : t('group.paidByMultiple', { names: payerNames.join(', ') });
-
-    const splitHint = resolveExpenseSplitHint(entry, activeParticipantIds);
-    const splitHintText =
-      splitHint === null
-        ? null
-        : splitHint.kind === 'subset'
-          ? t('group.splitSubset', {
-              included: splitHint.included,
-              total: splitHint.total,
-            })
-          : splitHint.kind === 'custom_count'
-            ? t('group.splitCustomCount', { count: splitHint.count })
-            : t('group.splitUnequal');
-
-    return (
-      <li key={entry.entryId}>
-        <button
-          type="button"
-          onClick={() => setExpenseSheet({ mode: 'edit', entry })}
-          class="min-h-11 w-full rounded-2xl border border-zinc-200 bg-white px-4 py-3 text-start transition-colors hover:border-zinc-300 hover:bg-zinc-50/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700 dark:hover:bg-zinc-800/60"
-        >
-          <div class="flex items-start justify-between gap-3">
-            <div class="min-w-0 flex-1">
-              <p class="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-50">
-                {entry.description}
-              </p>
-              <p class="mt-0.5 truncate text-xs text-zinc-600 dark:text-zinc-400">
-                {paidByText}
-                {splitHintText ? ` · ${splitHintText}` : ''}
-              </p>
-            </div>
-
-            <div class="shrink-0 text-end">
-              <p class="text-sm font-semibold text-zinc-900 tabular-nums dark:text-zinc-50">
-                {formatGroupMoney(entry.amount, state.currencyCode, state.minorUnitDigits, locale)}
-              </p>
-              <p class="mt-0.5 text-xs text-zinc-500 tabular-nums dark:text-zinc-400">
-                {formatEntryDate(entry.date, locale)}
-              </p>
-            </div>
-          </div>
-        </button>
-      </li>
-    );
-  };
-
-  const renderSettlementRow = (entry: ProjectedSettlementEntry) => {
-    const fromName = formatParticipantName(entry.fromParticipantId);
-    const toName = formatParticipantName(entry.toParticipantId);
-
-    return (
-      <li key={entry.entryId}>
-        <button
-          type="button"
-          onClick={() => setSettlementSheet({ mode: 'edit', entry })}
-          class="min-h-11 w-full rounded-2xl border border-zinc-200/80 bg-zinc-50/90 px-4 py-3 text-start transition-colors hover:border-zinc-300 hover:bg-zinc-100/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:border-zinc-800/80 dark:bg-zinc-950/50 dark:hover:border-zinc-700 dark:hover:bg-zinc-900/70"
-        >
-          <div class="flex items-start justify-between gap-3">
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                <ArrowForwardIcon class="size-3.5 shrink-0" />
-                <span>{t('group.settlementBadge')}</span>
-              </div>
-              <p class="mt-0.5 truncate text-sm font-medium text-zinc-800 dark:text-zinc-200">
-                {t('group.transferPays', { from: fromName, to: toName })}
-              </p>
-              {entry.note ? (
-                <p class="mt-0.5 truncate text-xs text-zinc-500 dark:text-zinc-400">{entry.note}</p>
-              ) : null}
-            </div>
-
-            <div class="shrink-0 text-end">
-              <p class="text-sm font-medium text-zinc-700 tabular-nums dark:text-zinc-300">
-                {formatGroupMoney(entry.amount, state.currencyCode, state.minorUnitDigits, locale)}
-              </p>
-              <p class="mt-0.5 text-xs text-zinc-500 tabular-nums dark:text-zinc-400">
-                {formatEntryDate(entry.date, locale)}
-              </p>
-            </div>
-          </div>
-        </button>
-      </li>
-    );
-  };
   const selectTabAndFocus = (nextTab: GroupTab) => {
     setActiveTab(nextTab);
     const targetRef = nextTab === 'expenses' ? expensesTabRef : balancesTabRef;
@@ -735,70 +624,15 @@ export function GroupScreen({
               aria-labelledby={expensesTabId}
               class="space-y-4"
             >
-              {/* Compact Total Expenses bar (excludes settlements) */}
-              <div class="flex items-baseline justify-between gap-3 rounded-2xl border border-zinc-200 bg-zinc-50 px-4 py-3 dark:border-zinc-800 dark:bg-zinc-950/60">
-                <span class="text-xs font-medium text-zinc-600 dark:text-zinc-400">
-                  {t('group.totalExpensesLabel')}
-                </span>
-                <span class="text-base font-semibold text-zinc-900 tabular-nums dark:text-zinc-50">
-                  {formatGroupMoney(
-                    state.totalExpenses,
-                    state.currencyCode,
-                    state.minorUnitDigits,
-                    locale,
-                  )}
-                </span>
-              </div>
-
-              {state.entries.length === 0 ? (
-                <section class="rounded-2xl border border-zinc-200 bg-zinc-50 px-5 py-7 text-center dark:border-zinc-800 dark:bg-zinc-950/50">
-                  <h2 class="text-base font-semibold text-zinc-900 dark:text-zinc-50">
-                    {t('group.expensesEmptyTitle')}
-                  </h2>
-                  <p class="mt-1.5 text-sm text-zinc-600 dark:text-zinc-400">
-                    {t('group.expensesEmptyBody')}
-                  </p>
-
-                  {group.status === 'local_pending' ? (
-                    <p class="mt-3 rounded-xl border border-amber-300/70 bg-amber-50 px-3.5 py-2.5 text-start text-xs text-amber-900 dark:border-amber-700/50 dark:bg-amber-950/35 dark:text-amber-200">
-                      {t('group.expensesEmptyLocalPendingHint')}
-                    </p>
-                  ) : null}
-
-                  {}
-                  <button
-                    type="button"
-                    onClick={() => setShareOpen(true)}
-                    className="mt-4 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-sm font-medium text-zinc-900 transition-colors hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
-                  >
-                    <ShareIcon class="size-4" />
-                    <span>{t('group.expensesEmptyShareButton')}</span>
-                  </button>
-                </section>
-              ) : (
-                <>
-                  <ul class="space-y-2.5">
-                    {visibleEntries.map((entry) =>
-                      entry.kind === 'expense'
-                        ? renderExpenseRow(entry)
-                        : renderSettlementRow(entry),
-                    )}
-                  </ul>
-                  {visibleEntries.length < state.entries.length ? (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setVisibleEntryCount((current) =>
-                          Math.min(current + FEED_WINDOW_SIZE, state.entries.length),
-                        )
-                      }
-                      class="inline-flex min-h-11 w-full items-center justify-center rounded-xl px-4 py-2.5 text-sm font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:text-zinc-400 dark:hover:bg-zinc-800/70 dark:hover:text-zinc-100"
-                    >
-                      {t('group.showOlderEntries')}
-                    </button>
-                  ) : null}
-                </>
-              )}
+              <ExpenseFeed
+                state={state}
+                isLocalPending={group.status === 'local_pending'}
+                visibleEntryCount={visibleEntryCount}
+                onVisibleEntryCountChange={setVisibleEntryCount}
+                onSelectExpense={(entry) => setExpenseSheet({ mode: 'edit', entry })}
+                onSelectSettlement={(entry) => setSettlementSheet({ mode: 'edit', entry })}
+                onShare={() => setShareOpen(true)}
+              />
             </div>
           ) : (
             /* Tab 2: Balances */
@@ -808,140 +642,13 @@ export function GroupScreen({
               aria-labelledby={balancesTabId}
               class="space-y-6 text-start"
             >
-              {/* Section 1: Suggested settlements */}
-              <section aria-label={t('group.settlementsHeading')} class="space-y-3">
-                <h2 class="text-xs font-semibold tracking-wider text-zinc-500 uppercase dark:text-zinc-400">
-                  {t('group.settlementsHeading')}
-                </h2>
-
-                {state.settlements.length === 0 ? (
-                  <div class="flex items-center gap-3 rounded-2xl border border-emerald-200/80 bg-emerald-50/70 px-4 py-3.5 dark:border-emerald-900/60 dark:bg-emerald-950/30">
-                    <div class="flex size-9 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-300">
-                      <CheckIcon class="size-4" />
-                    </div>
-                    <div class="min-w-0">
-                      <p class="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
-                        {t('group.allSettledTitle')}
-                      </p>
-                      <p class="text-xs text-zinc-600 dark:text-zinc-400">
-                        {t('group.allSettledBody')}
-                      </p>
-                    </div>
-                  </div>
-                ) : (
-                  <ul class="space-y-2">
-                    {state.settlements.map((transfer) => {
-                      const fromName = formatParticipantName(transfer.fromParticipantId);
-                      const toName = formatParticipantName(transfer.toParticipantId);
-                      return (
-                        <li
-                          key={`${transfer.fromParticipantId}->${transfer.toParticipantId}`}
-                          class="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200 bg-white px-4 py-3 dark:border-zinc-800 dark:bg-zinc-900"
-                        >
-                          <div class="min-w-0 flex-1">
-                            <p class="truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
-                              {t('group.transferPays', { from: fromName, to: toName })}
-                            </p>
-                            <p class="mt-0.5 text-sm font-semibold text-zinc-900 tabular-nums dark:text-zinc-50">
-                              {formatGroupMoney(
-                                transfer.amount,
-                                state.currencyCode,
-                                state.minorUnitDigits,
-                                locale,
-                              )}
-                            </p>
-                          </div>
-
-                          {!isExpired ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setSettlementSheet({ mode: 'prefill', prefill: transfer })
-                              }
-                              class="min-h-11 shrink-0 rounded-xl border border-emerald-600/40 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:border-emerald-500/40 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-950/70"
-                            >
-                              {t('group.settleButton')}
-                            </button>
-                          ) : null}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-
-                {!isExpired ? (
-                  <button
-                    type="button"
-                    onClick={() => setSettlementSheet({ mode: 'create' })}
-                    class="min-h-11 w-full rounded-xl border border-zinc-300 bg-zinc-50 px-4 py-2.5 text-sm font-medium text-zinc-900 transition-colors hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:border-zinc-700 dark:bg-zinc-800/50 dark:text-zinc-100 dark:hover:bg-zinc-800"
-                  >
-                    {t('group.recordCustomSettlementButton')}
-                  </button>
-                ) : null}
-              </section>
-
-              {/* Section 2: Balances by participant */}
-              <section aria-label={t('group.balancesHeading')} class="space-y-3">
-                <h2 class="text-xs font-semibold tracking-wider text-zinc-500 uppercase dark:text-zinc-400">
-                  {t('group.balancesHeading')}
-                </h2>
-
-                {state.balances.length === 0 ? (
-                  <p class="rounded-2xl border border-zinc-200 bg-zinc-50 px-4 py-4 text-sm text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950/50 dark:text-zinc-400">
-                    {t('group.balancesEmpty')}
-                  </p>
-                ) : (
-                  <ul class="divide-y divide-zinc-200/80 overflow-hidden rounded-2xl border border-zinc-200 bg-white dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-900">
-                    {state.balances.map((item) => {
-                      const participant = state.participantsById.get(item.participantId);
-                      const isSelf = group.selfParticipantId === item.participantId;
-                      const isDeleted = participant?.deleted ?? false;
-                      const name = participant?.name ?? unknownLabel;
-
-                      const amountColor =
-                        item.balance > 0
-                          ? 'text-emerald-700 dark:text-emerald-400'
-                          : item.balance < 0
-                            ? 'text-rose-700 dark:text-rose-400'
-                            : 'text-zinc-500 dark:text-zinc-400';
-
-                      return (
-                        <li
-                          key={item.participantId}
-                          class="flex items-center justify-between gap-3 px-4 py-3"
-                        >
-                          <div class="flex min-w-0 flex-1 items-center gap-2">
-                            <span class="truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
-                              {name}
-                            </span>
-                            {isSelf ? (
-                              <span class="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300">
-                                {t('common.you')}
-                              </span>
-                            ) : null}
-                            {isDeleted ? (
-                              <span class="shrink-0 text-xs text-zinc-500 dark:text-zinc-400">
-                                ({removedLabel})
-                              </span>
-                            ) : null}
-                          </div>
-
-                          <span
-                            class={`shrink-0 text-end text-sm font-semibold tabular-nums ${amountColor}`}
-                          >
-                            {formatSignedGroupMoney(
-                              item.balance,
-                              state.currencyCode,
-                              state.minorUnitDigits,
-                              locale,
-                            )}
-                          </span>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </section>
+              <BalancesPanel
+                state={state}
+                selfParticipantId={group.selfParticipantId}
+                isExpired={isExpired}
+                onSettle={(transfer) => setSettlementSheet({ mode: 'prefill', prefill: transfer })}
+                onCreateSettlement={() => setSettlementSheet({ mode: 'create' })}
+              />
             </div>
           )}
         </div>
