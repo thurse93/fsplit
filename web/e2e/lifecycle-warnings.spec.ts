@@ -59,19 +59,7 @@ test('warns about approaching lifecycle limits until the group expires', async (
     await expect(b.page.getByText(BANNER_TITLE)).toBeVisible();
     await expect(b.page.getByText(INACTIVITY_ONLY)).toBeVisible();
 
-    // The last observation survives an offline restart.
-    await waitForControllingServiceWorker(b.page);
-    metaReachable = false;
-    await b.context.setOffline(true);
-    await b.page.reload();
-    await expect(b.page.getByText(INACTIVITY_ONLY)).toBeVisible();
-    await b.page.getByRole('button', { name: 'Back to group overview' }).click();
-    await expect(b.page.getByRole('img', { name: 'Needs your attention' })).toBeVisible();
-    await b.page.getByRole('button', { name: /Lifecycle Trip/ }).click();
-
     // A synced write resets inactivity and leaves only the event limit (4 of 5 used).
-    metaReachable = true;
-    await b.context.setOffline(false);
     await addExpense(b.page, { amount: '10.00', description: 'Keep Alive' });
     await expect(b.page.getByText(EVENT_LIMIT_ONLY)).toBeVisible();
 
@@ -80,7 +68,19 @@ test('warns about approaching lifecycle limits until the group expires', async (
     await openGroupAndSelectIdentity(c.page, groupUrl, 'Sam');
     await expect(c.page.getByText(BOTH)).toBeVisible();
 
+    // The last observation survives an offline restart. This comes last because WebKit
+    // cannot reliably mock requests once the service worker controls a reloaded page.
+    await waitForControllingServiceWorker(c.page);
+    metaReachable = false;
+    await c.context.setOffline(true);
+    await c.page.reload();
+    await expect(c.page.getByText(BOTH)).toBeVisible();
+    await c.page.getByRole('button', { name: 'Back to group overview' }).click();
+    await expect(c.page.getByRole('img', { name: 'Needs your attention' })).toBeVisible();
+    await c.page.getByRole('button', { name: /Lifecycle Trip/ }).click();
+
     expireGroupInSqlite(groupUrl);
+    await c.context.setOffline(false);
     await c.page.reload();
     await expect(c.page.getByText('Group is read-only', { exact: true })).toBeVisible();
     await expect(c.page.getByText(BANNER_TITLE)).toHaveCount(0);
