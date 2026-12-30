@@ -1,5 +1,5 @@
-* **Aktuelle Phase:** Contribution-, CI- und Release-Workflow nach `docs/ci.md` umsetzen
-* **Exakter nächster Schritt:** WP-17 – Betrieb und Dokumentation abschließen
+* **Aktuelle Phase:** Contribution-, CI- und Release-Workflow betreiben
+* **Exakter nächster Schritt:** GitHub-Einstellungen und Staging-Zugang nach `docs/ci.md` praktisch prüfen
 
 ---
 
@@ -13,12 +13,11 @@
 | **WP-14: Dependency-Management** | ✅ Erledigt | Dependabot erstellt Update- und, soweit unterstützt, Sicherheits-PRs; Merge bleibt manuell. |
 | **WP-15: Release-Kandidat** | ✅ Erledigt | Manueller vollständiger Testlauf baut ein eindeutig nachgewiesenes Multi-Arch-Staging-Image. |
 | **WP-16: Release** | ✅ Erledigt | Manueller Freigabelauf veröffentlicht das geprüfte Image unverändert samt GitHub Release. |
-| **WP-17: Betrieb und Dokumentation** | ⬜ Offen | Staging-Zugang, Ressourcenpflege und GitHub-Einstellungen sind geprüft und dokumentiert. |
+| **WP-17: Betrieb und Dokumentation** | 🟨 Prüfung ausstehend | Betriebsablauf dokumentiert; Staging-Zugang und GitHub-Einstellungen müssen praktisch geprüft werden. |
 
-### Offene Arbeitspakete
+### Arbeitspakete
 
-`docs/ci.md` ist die fachliche Grundlage für alle Pakete. Die folgenden Punkte konkretisieren deren Umfang und
-Abschlusskriterien; es werden noch keine Workflows durch diese Roadmap eingerichtet.
+Die folgenden Punkte halten Umfang und Abschlusskriterien fest; der implementierte Ablauf steht in `docs/ci.md`.
 
 #### WP-13: PR-CI
 

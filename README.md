@@ -50,14 +50,15 @@ lightweight container or Go binary.
 
 ## Quick Start (Self-Hosting)
 
-Pre-built container images are published to GitHub Container Registry:
+Release container images, once published, are available from GitHub Container Registry:
 
 ```text
 ghcr.io/thurse93/fsplit:latest
 ```
 
 > [!TIP]
-> For production deployments, pin a specific release tag (e.g., `ghcr.io/thurse93/fsplit:v1.0.0`) instead of `:latest`.
+> For production deployments, pin a specific release tag (e.g., `ghcr.io/thurse93/fsplit:v1.0.0`) or digest
+> instead of `:latest`. A private package requires GHCR authentication and package read access.
 
 ### 1. Local / Quick Trial (SQLite)
 
@@ -388,6 +389,10 @@ make dev-web
 > start `./build/fsplit`.
 
 ### Testing & Code Quality
+
+External contributions and dependency updates are submitted as pull requests. PR-CI runs lint, Go, web, and
+Chromium tests; PostgreSQL and WebKit are additionally checked by the manual release-candidate workflow.
+See [`docs/ci.md`](docs/ci.md) for the full contribution, staging, release, and dependency-maintenance process.
 
 | Command                 | Description                                                                                                                                                           |
 |:------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------|
