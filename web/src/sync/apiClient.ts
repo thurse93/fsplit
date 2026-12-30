@@ -87,7 +87,7 @@ export interface ServerAnnouncement {
 
 export interface MetaLegalResponse {
   readonly privacyUrl: string | null;
-  readonly imprintUrl: string | null;
+  readonly legalUrl: string | null;
 }
 
 export interface MetaApiResponse {
@@ -235,11 +235,11 @@ export function parseMetaLimits(raw: unknown): MetaLimitsResponse {
 
 function parseMetaLegal(raw: unknown): MetaLegalResponse {
   if (!isRecord(raw)) {
-    return { privacyUrl: null, imprintUrl: null };
+    return { privacyUrl: null, legalUrl: null };
   }
   return {
     privacyUrl: typeof raw.privacyUrl === 'string' ? raw.privacyUrl : null,
-    imprintUrl: typeof raw.imprintUrl === 'string' ? raw.imprintUrl : null,
+    legalUrl: typeof raw.legalUrl === 'string' ? raw.legalUrl : null,
   };
 }
 

@@ -8,7 +8,7 @@ import { areCurrencyListsEqual } from '../sync/popularCurrencies';
 
 export const EMPTY_INSTANCE_LEGAL_LINKS: InstanceLegalLinks = {
   privacyUrl: null,
-  imprintUrl: null,
+  legalUrl: null,
 };
 
 export interface InstanceMetaControllerOptions {
@@ -149,7 +149,7 @@ export class InstanceMetaController {
   private setCurrentLegal(next: InstanceLegalLinks): void {
     if (
       this.currentLegal.privacyUrl === next.privacyUrl &&
-      this.currentLegal.imprintUrl === next.imprintUrl
+      this.currentLegal.legalUrl === next.legalUrl
     ) {
       return;
     }

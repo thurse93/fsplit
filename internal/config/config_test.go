@@ -43,7 +43,7 @@ func TestLoadDefaults(t *testing.T) {
 				"FSPLIT_GROUP_MAX_EVENTS":       " \t ",
 				"FSPLIT_ANNOUNCEMENT":           "  \n ",
 				"FSPLIT_PRIVACY_URL":            " \t ",
-				"FSPLIT_IMPRINT_URL":            "\n ",
+				"FSPLIT_LEGAL_URL":              "\n ",
 				"FSPLIT_LOG_LEVEL":              " ",
 			},
 		},
@@ -86,8 +86,8 @@ func TestLoadDefaults(t *testing.T) {
 			if cfg.PrivacyURL != "" {
 				t.Errorf("PrivacyURL = %q, want empty", cfg.PrivacyURL)
 			}
-			if cfg.ImprintURL != "" {
-				t.Errorf("ImprintURL = %q, want empty", cfg.ImprintURL)
+			if cfg.LegalURL != "" {
+				t.Errorf("LegalURL = %q, want empty", cfg.LegalURL)
 			}
 			if cfg.LogLevel != config.DefaultLogLevel {
 				t.Errorf("LogLevel = %v, want %v", cfg.LogLevel, config.DefaultLogLevel)
@@ -106,7 +106,7 @@ func TestLoadCustomValues(t *testing.T) {
 		"FSPLIT_GROUP_MAX_EVENTS": " 2500 ",
 		"FSPLIT_ANNOUNCEMENT":     "  Maintenance at **03:00 UTC**.  \n",
 		"FSPLIT_PRIVACY_URL":      "  https://legal.example.com/privacy  ",
-		"FSPLIT_IMPRINT_URL":      "  https://legal.example.com/imprint  ",
+		"FSPLIT_LEGAL_URL":        "  https://legal.example.com/legal  ",
 		"FSPLIT_LOG_LEVEL":        " DEBUG ",
 	}))
 	if err != nil {
@@ -137,8 +137,8 @@ func TestLoadCustomValues(t *testing.T) {
 	if cfg.PrivacyURL != "https://legal.example.com/privacy" {
 		t.Errorf("PrivacyURL = %q, want trimmed URL", cfg.PrivacyURL)
 	}
-	if cfg.ImprintURL != "https://legal.example.com/imprint" {
-		t.Errorf("ImprintURL = %q, want trimmed URL", cfg.ImprintURL)
+	if cfg.LegalURL != "https://legal.example.com/legal" {
+		t.Errorf("LegalURL = %q, want trimmed URL", cfg.LegalURL)
 	}
 	if cfg.LogLevel != slog.LevelDebug {
 		t.Errorf("LogLevel = %v, want %v", cfg.LogLevel, slog.LevelDebug)
@@ -156,7 +156,7 @@ func TestLoadOperatorLegalURLs(t *testing.T) {
 
 		cfg, err := config.Load(mapLookup(map[string]string{
 			"FSPLIT_PRIVACY_URL": "  https://legal.example.com/privacy?lang=de#top  ",
-			"FSPLIT_IMPRINT_URL": "   ",
+			"FSPLIT_LEGAL_URL":   "   ",
 		}))
 		if err != nil {
 			t.Fatalf("Load() error = %v", err)
@@ -164,8 +164,8 @@ func TestLoadOperatorLegalURLs(t *testing.T) {
 		if cfg.PrivacyURL != "https://legal.example.com/privacy?lang=de#top" {
 			t.Fatalf("PrivacyURL = %q, want trimmed URL", cfg.PrivacyURL)
 		}
-		if cfg.ImprintURL != "" {
-			t.Fatalf("ImprintURL = %q, want empty", cfg.ImprintURL)
+		if cfg.LegalURL != "" {
+			t.Fatalf("LegalURL = %q, want empty", cfg.LegalURL)
 		}
 	})
 
@@ -174,7 +174,7 @@ func TestLoadOperatorLegalURLs(t *testing.T) {
 
 		cfg, err := config.Load(mapLookup(map[string]string{
 			"FSPLIT_PRIVACY_URL": maxValidURL,
-			"FSPLIT_IMPRINT_URL": "HTTP://legal.example.com:8080/imprint",
+			"FSPLIT_LEGAL_URL":   "HTTP://legal.example.com:8080/legal",
 		}))
 		if err != nil {
 			t.Fatalf("Load() error = %v", err)
@@ -182,8 +182,8 @@ func TestLoadOperatorLegalURLs(t *testing.T) {
 		if cfg.PrivacyURL != maxValidURL {
 			t.Fatalf("PrivacyURL length = %d, want 2048", len(cfg.PrivacyURL))
 		}
-		if cfg.ImprintURL != "HTTP://legal.example.com:8080/imprint" {
-			t.Fatalf("ImprintURL = %q, want HTTP URL", cfg.ImprintURL)
+		if cfg.LegalURL != "HTTP://legal.example.com:8080/legal" {
+			t.Fatalf("LegalURL = %q, want HTTP URL", cfg.LegalURL)
 		}
 	})
 
@@ -208,7 +208,7 @@ func TestLoadOperatorLegalURLs(t *testing.T) {
 	}
 
 	for _, tc := range invalidCases {
-		for _, envKey := range []string{"FSPLIT_PRIVACY_URL", "FSPLIT_IMPRINT_URL"} {
+		for _, envKey := range []string{"FSPLIT_PRIVACY_URL", "FSPLIT_LEGAL_URL"} {
 			t.Run(envKey+"_"+tc.name, func(t *testing.T) {
 				t.Parallel()
 
@@ -789,7 +789,7 @@ func TestLoadFromEnv(t *testing.T) {
 	t.Setenv("FSPLIT_GROUP_MAX_EVENTS", "1234")
 	t.Setenv("FSPLIT_ANNOUNCEMENT", "Hello")
 	t.Setenv("FSPLIT_PRIVACY_URL", "https://legal.example.com/privacy")
-	t.Setenv("FSPLIT_IMPRINT_URL", "https://legal.example.com/imprint")
+	t.Setenv("FSPLIT_LEGAL_URL", "https://legal.example.com/legal")
 	t.Setenv("FSPLIT_LOG_LEVEL", "warn")
 
 	cfg, err := config.LoadFromEnv()
@@ -803,7 +803,7 @@ func TestLoadFromEnv(t *testing.T) {
 		cfg.GroupMaxEvents != 1234 ||
 		cfg.Announcement != "Hello" ||
 		cfg.PrivacyURL != "https://legal.example.com/privacy" ||
-		cfg.ImprintURL != "https://legal.example.com/imprint" ||
+		cfg.LegalURL != "https://legal.example.com/legal" ||
 		cfg.LogLevel != slog.LevelWarn {
 		t.Fatalf("unexpected config: %+v", cfg)
 	}

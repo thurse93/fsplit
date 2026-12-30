@@ -139,7 +139,7 @@ PWA updates.
 Public instances can set:
 
 - `FSPLIT_PRIVACY_URL`
-- `FSPLIT_IMPRINT_URL`
+- `FSPLIT_LEGAL_URL`
 
 Host external legal pages on a separate origin or subdomain. They must not use
 the PWA origin as an unnecessary navigation fallback.
@@ -163,7 +163,7 @@ startup before the server begins listening.
 | `FSPLIT_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error` |
 | `FSPLIT_LOG_FORMAT` | `text` | `text` or `json` |
 | `FSPLIT_PRIVACY_URL` | unset | Privacy policy URL |
-| `FSPLIT_IMPRINT_URL` | unset | Legal notice URL |
+| `FSPLIT_LEGAL_URL` | unset | Legal notice URL |
 
 Configuration rules:
 

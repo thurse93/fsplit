@@ -79,7 +79,7 @@ type Config struct {
 	Announcement      string
 	PopularCurrencies []string
 	PrivacyURL        string
-	ImprintURL        string
+	LegalURL          string
 	LogLevel          slog.Level
 	LogFormat         LogFormat
 }
@@ -184,7 +184,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, err
 	}
 
-	imprintURL, err := parseOperatorURL("FSPLIT_IMPRINT_URL", lookupTrimmed(lookup, "FSPLIT_IMPRINT_URL"))
+	legalURL, err := parseOperatorURL("FSPLIT_LEGAL_URL", lookupTrimmed(lookup, "FSPLIT_LEGAL_URL"))
 	if err != nil {
 		return Config{}, err
 	}
@@ -201,7 +201,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		Announcement:      announcement,
 		PopularCurrencies: popularCurrencies,
 		PrivacyURL:        privacyURL,
-		ImprintURL:        imprintURL,
+		LegalURL:          legalURL,
 		LogLevel:          logLevel,
 		LogFormat:         logFormat,
 	}, nil

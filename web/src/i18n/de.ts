@@ -268,7 +268,7 @@ export const de: Messages = {
 
   'legal.footerAriaLabel': 'Rechtliche Hinweise',
   'legal.privacy': 'Datenschutz',
-  'legal.imprint': 'Impressum',
+  'legal.legal': 'Impressum',
 
   'linkStatus.loadingTitle': 'Gruppe wird geöffnet…',
   'linkStatus.loadingBody': 'Verschlüsselte Gruppendaten werden vom Server abgerufen.',

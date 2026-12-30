@@ -132,7 +132,7 @@ export function HomeScreen({
 
   const hasGroups = groups !== null && groups.length > 0;
 
-  const hasLegalLinks = Boolean(legal.privacyUrl || legal.imprintUrl);
+  const hasLegalLinks = Boolean(legal.privacyUrl || legal.legalUrl);
 
   const legalFooter = hasLegalLinks ? (
     <nav
@@ -148,13 +148,13 @@ export function HomeScreen({
           {t('legal.privacy')}
         </a>
       ) : null}
-      {legal.imprintUrl ? (
+      {legal.legalUrl ? (
         <a
-          href={legal.imprintUrl}
+          href={legal.legalUrl}
           referrerPolicy="no-referrer"
           class="inline-flex min-h-3 items-center rounded px-1 py-0.5 transition-colors hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:hover:text-zinc-100"
         >
-          {t('legal.imprint')}
+          {t('legal.legal')}
         </a>
       ) : null}
     </nav>

@@ -24,7 +24,7 @@ test('omits legal footer by default, shows About fsplit, and opens licenses dril
   await expect(sourceLink).not.toHaveAttribute('target', '_blank');
 
   await expect(aboutSection.getByRole('link', { name: 'Privacy' })).toHaveCount(0);
-  await expect(aboutSection.getByRole('link', { name: 'Imprint' })).toHaveCount(0);
+  await expect(aboutSection.getByRole('link', { name: 'Legal' })).toHaveCount(0);
 
   // Drill into third-party license notices.
   await aboutSection.getByRole('button', { name: 'Open-source licenses' }).click();
@@ -57,7 +57,7 @@ test('renders operator legal links in Home footer and About section when configu
         announcement: null,
         legal: {
           privacyUrl: 'https://example.org/privacy',
-          imprintUrl: 'https://example.org/imprint',
+          legalUrl: 'https://example.org/legal',
         },
       }),
     });
@@ -73,10 +73,10 @@ test('renders operator legal links in Home footer and About section when configu
   await expect(footerPrivacy).toHaveAttribute('referrerpolicy', 'no-referrer');
   await expect(footerPrivacy).not.toHaveAttribute('target', '_blank');
 
-  const footerImprint = footer.getByRole('link', { name: 'Imprint' });
-  await expect(footerImprint).toHaveAttribute('href', 'https://example.org/imprint');
-  await expect(footerImprint).toHaveAttribute('referrerpolicy', 'no-referrer');
-  await expect(footerImprint).not.toHaveAttribute('target', '_blank');
+  const footerLegal = footer.getByRole('link', { name: 'Legal' });
+  await expect(footerLegal).toHaveAttribute('href', 'https://example.org/legal');
+  await expect(footerLegal).toHaveAttribute('referrerpolicy', 'no-referrer');
+  await expect(footerLegal).not.toHaveAttribute('target', '_blank');
 
   // Verify links are mirrored in App settings -> About fsplit.
   await page.getByRole('button', { name: 'Open app settings' }).click();
@@ -88,9 +88,9 @@ test('renders operator legal links in Home footer and About section when configu
     'href',
     'https://example.org/privacy',
   );
-  await expect(aboutSection.getByRole('link', { name: 'Imprint' })).toHaveAttribute(
+  await expect(aboutSection.getByRole('link', { name: 'Legal' })).toHaveAttribute(
     'href',
-    'https://example.org/imprint',
+    'https://example.org/legal',
   );
 
   errors.expectNoErrors();

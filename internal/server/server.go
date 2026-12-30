@@ -35,7 +35,7 @@ type options struct {
 	announcement         string
 	popularCurrencies    []string
 	privacyURL           string
-	imprintURL           string
+	legalURL             string
 	groupTTLDays         int
 	groupMaxEvents       int
 	logger               *slog.Logger
@@ -63,10 +63,10 @@ func WithPrivacyURL(rawURL string) Option {
 	}
 }
 
-// WithImprintURL configures the optional operator imprint URL exposed via GET /api/v1/meta.
-func WithImprintURL(rawURL string) Option {
+// WithLegalURL configures the optional operator legal URL exposed via GET /api/v1/meta.
+func WithLegalURL(rawURL string) Option {
 	return func(o *options) {
-		o.imprintURL = rawURL
+		o.legalURL = rawURL
 	}
 }
 
@@ -131,7 +131,7 @@ func New(staticFS fs.FS, st store.Store, opts ...Option) http.Handler {
 		cfg.announcement,
 		cfg.popularCurrencies,
 		cfg.privacyURL,
-		cfg.imprintURL,
+		cfg.legalURL,
 		cfg.groupTTLDays,
 		cfg.groupMaxEvents,
 	))

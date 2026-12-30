@@ -136,7 +136,7 @@ export interface ActiveAnnouncement {
 
 export interface InstanceLegalLinks {
   readonly privacyUrl: string | null;
-  readonly imprintUrl: string | null;
+  readonly legalUrl: string | null;
 }
 
 export interface InstanceLimits {
@@ -1411,7 +1411,7 @@ export class SyncEngine {
 
     const legal: InstanceLegalLinks = {
       privacyUrl: parseSafeHttpUrl(meta.legal?.privacyUrl),
-      imprintUrl: parseSafeHttpUrl(meta.legal?.imprintUrl),
+      legalUrl: parseSafeHttpUrl(meta.legal?.legalUrl),
     };
 
     const limits: InstanceLimits = parseMetaLimits(meta.limits);

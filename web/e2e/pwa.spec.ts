@@ -244,7 +244,7 @@ test('sticky header keeps safe-area padding with announcement banner', async ({ 
         },
         legal: {
           privacyUrl: null,
-          imprintUrl: null,
+          legalUrl: null,
         },
       }),
     });

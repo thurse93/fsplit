@@ -119,7 +119,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
     server.popularCurrencies = ['EUR'];
     server.legal = {
       privacyUrl: '  https://legal.example.com/privacy  ',
-      imprintUrl: 'javascript:alert(1)',
+      legalUrl: 'javascript:alert(1)',
     };
 
     const result = await engineA.fetchInstanceMeta();
@@ -129,7 +129,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
       popularCurrencies: ['EUR'],
       legal: {
         privacyUrl: 'https://legal.example.com/privacy',
-        imprintUrl: null,
+        legalUrl: null,
       },
       limits: {
         groupTtlDays: null,
@@ -149,7 +149,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
     const missing = await engineA.fetchInstanceMeta();
     expect(missing).toMatchObject({
       ok: true,
-      legal: { privacyUrl: null, imprintUrl: null },
+      legal: { privacyUrl: null, legalUrl: null },
     });
 
     const malformedApi = new FetchApiClient({
@@ -158,7 +158,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
           JSON.stringify({
             protocolVersion: 1,
             announcement: null,
-            legal: { privacyUrl: 42, imprintUrl: true },
+            legal: { privacyUrl: 42, legalUrl: true },
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         ),
@@ -168,7 +168,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
     const malformed = await malformedEngine.fetchInstanceMeta();
     expect(malformed).toMatchObject({
       ok: true,
-      legal: { privacyUrl: null, imprintUrl: null },
+      legal: { privacyUrl: null, legalUrl: null },
     });
   });
 });

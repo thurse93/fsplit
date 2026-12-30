@@ -193,7 +193,7 @@ func main() {
 			server.WithPopularCurrencies(cfg.PopularCurrencies),
 			server.WithAnnouncement(cfg.Announcement),
 			server.WithPrivacyURL(cfg.PrivacyURL),
-			server.WithImprintURL(cfg.ImprintURL),
+			server.WithLegalURL(cfg.LegalURL),
 			server.WithGroupTTLDays(cfg.GroupTTLDays),
 			server.WithGroupMaxEvents(cfg.GroupMaxEvents),
 			server.WithLogger(logger),
@@ -222,7 +222,7 @@ func main() {
 			"announcementConfigured", cfg.Announcement != "",
 			"popularCurrencies", cfg.PopularCurrencies,
 			"privacyURLConfigured", cfg.PrivacyURL != "",
-			"imprintURLConfigured", cfg.ImprintURL != "",
+			"legalURLConfigured", cfg.LegalURL != "",
 		)
 		logger.Info("starting fsplit server", startAttrs...)
 

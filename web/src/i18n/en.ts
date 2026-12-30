@@ -258,7 +258,7 @@ export const en = {
 
   'legal.footerAriaLabel': 'Legal information',
   'legal.privacy': 'Privacy',
-  'legal.imprint': 'Imprint',
+  'legal.legal': 'Legal',
 
   'linkStatus.loadingTitle': 'Opening group…',
   'linkStatus.loadingBody': 'Checking encrypted group data from the server.',

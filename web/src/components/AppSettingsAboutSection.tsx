@@ -155,13 +155,13 @@ export function AppSettingsAboutSection({
             <ChevronForwardIcon class="size-4 text-zinc-400 dark:text-zinc-500" />
           </a>
         ) : null}
-        {legal.imprintUrl ? (
+        {legal.legalUrl ? (
           <a
-            href={legal.imprintUrl}
+            href={legal.legalUrl}
             referrerPolicy="no-referrer"
             class="flex min-h-11 w-full items-center justify-between rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-start text-sm font-medium text-zinc-900 transition-colors hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:border-zinc-800 dark:bg-zinc-800/50 dark:text-zinc-100 dark:hover:bg-zinc-800"
           >
-            <span>{t('legal.imprint')}</span>
+            <span>{t('legal.legal')}</span>
             <ChevronForwardIcon class="size-4 text-zinc-400 dark:text-zinc-500" />
           </a>
         ) : null}
