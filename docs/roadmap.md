@@ -10,7 +10,6 @@ For current decisions and accepted constraints, see
 
 | Area | Direction |
 | --- | --- |
-| Lifecycle warnings | Warn before inactivity expiry or near the configured event limit |
 | Initial sync | Improve progress and performance for first-time loading of large groups |
 | Analysis | Add client-side expense and timeline views |
 | Payer UI | Support more than one payer in the editing interface |

@@ -33,6 +33,7 @@ describe('InstanceMetaController', () => {
       dismissAnnouncement: vi.fn(async () => {}),
       onAnnouncementChange: (next) => announcements.push(next),
       onLegalChange: () => undefined,
+      onLimitsChange: () => undefined,
       onPopularCurrenciesChange: (next) => currencies.push(next),
     });
 
@@ -46,6 +47,7 @@ describe('InstanceMetaController', () => {
     const announcements: Array<ActiveAnnouncement | null> = [];
     const currencies: Array<readonly string[] | undefined> = [];
     let online = true;
+    const limitsHistory: InstanceLimits[] = [];
 
     const controller = new InstanceMetaController({
       initialPopularCurrencies: ['USD'],
@@ -62,6 +64,7 @@ describe('InstanceMetaController', () => {
       dismissAnnouncement: vi.fn(async () => {}),
       onAnnouncementChange: (next) => announcements.push(next),
       onLegalChange: () => undefined,
+      onLimitsChange: (next) => limitsHistory.push(next),
       onPopularCurrenciesChange: (next) => currencies.push(next),
     });
 
@@ -71,6 +74,7 @@ describe('InstanceMetaController', () => {
 
     expect(announcements).toEqual([makeAnnouncement('a1', 'Online notice'), null]);
     expect(currencies).toEqual([['CHF', 'EUR']]);
+    expect(limitsHistory).toEqual([EMPTY_LIMITS]);
   });
 
   it('does not resurrect a dismissed announcement from an in-flight refresh but still updates currencies', async () => {
@@ -101,6 +105,7 @@ describe('InstanceMetaController', () => {
       dismissAnnouncement,
       onAnnouncementChange: (next) => announcements.push(next),
       onLegalChange: () => undefined,
+      onLimitsChange: () => undefined,
       onPopularCurrenciesChange: (next) => currencies.push(next),
     });
 
@@ -135,6 +140,7 @@ describe('InstanceMetaController', () => {
       dismissAnnouncement: vi.fn(async () => {}),
       onAnnouncementChange: (next) => announcements.push(next),
       onLegalChange: () => undefined,
+      onLimitsChange: () => undefined,
       onPopularCurrenciesChange: (next) => currencies.push(next),
     });
 
@@ -182,6 +188,7 @@ describe('InstanceMetaController', () => {
       onAnnouncementChange: () => undefined,
       onPopularCurrenciesChange: () => undefined,
       onLegalChange: (next) => legalHistory.push(next),
+      onLimitsChange: () => undefined,
     });
 
     await controller.refresh();
@@ -253,6 +260,7 @@ describe('InstanceMetaController', () => {
       onAnnouncementChange: () => undefined,
       onPopularCurrenciesChange: () => undefined,
       onLegalChange: (next) => legalHistory.push(next),
+      onLimitsChange: () => undefined,
     });
 
     const first = controller.refresh();

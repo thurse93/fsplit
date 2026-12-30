@@ -10,7 +10,7 @@ import { useHashRoute } from './router/hashRouter';
 import { GroupScreen } from './screens/GroupScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { LinkStatusScreen, type LinkStatusVariant } from './screens/LinkStatusScreen';
-import type { LoadedGroup } from './sync/engine';
+import type { InstanceLimits, LoadedGroup } from './sync/engine';
 
 type GroupOpenState =
   | { readonly status: 'loading' }
@@ -24,10 +24,11 @@ type GroupOpenState =
 interface GroupRouteViewProps {
   readonly secret: string;
   readonly banner?: ComponentChildren;
+  readonly limits: InstanceLimits;
   readonly onBackToOverview: () => void;
 }
 
-function GroupRouteView({ secret, banner, onBackToOverview }: GroupRouteViewProps) {
+function GroupRouteView({ secret, banner, limits, onBackToOverview }: GroupRouteViewProps) {
   const { engine } = useAppServices();
   const [attempt, setAttempt] = useState(0);
   const [openState, setOpenState] = useState<GroupOpenState>({ status: 'loading' });
@@ -123,6 +124,7 @@ function GroupRouteView({ secret, banner, onBackToOverview }: GroupRouteViewProp
       initialLoaded={openState.loaded}
       initialSyncNeeded={openState.initialSyncNeeded}
       banner={banner}
+      limits={limits}
       onBackToOverview={onBackToOverview}
     />
   );
@@ -165,7 +167,7 @@ function BootErrorScreen() {
 
 function RoutedApp() {
   const { route, goHome, goToGroup } = useHashRoute();
-  const { announcement, popularCurrencies, legal, dismissAnnouncement } = useInstanceMeta();
+  const { announcement, popularCurrencies, legal, limits, dismissAnnouncement } = useInstanceMeta();
 
   const announcementBanner = announcement ? (
     <AnnouncementBanner announcement={announcement} onDismiss={dismissAnnouncement} />
@@ -178,6 +180,7 @@ function RoutedApp() {
           banner={announcementBanner}
           popularCurrencyCodes={popularCurrencies}
           legal={legal}
+          limits={limits}
           onOpenGroup={goToGroup}
         />
       );
@@ -186,6 +189,7 @@ function RoutedApp() {
         <GroupRouteView
           secret={route.secret}
           banner={announcementBanner}
+          limits={limits}
           onBackToOverview={goHome}
         />
       );

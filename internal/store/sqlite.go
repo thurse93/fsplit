@@ -245,6 +245,7 @@ func (s *SQLiteStore) CreateGroup(ctx context.Context, groupID string, accessTok
 				return CreateGroupResult{}, err
 			}
 			if insertedAny {
+				lastActivityAt = nowUnix
 				if _, err := tx.ExecContext(ctx,
 					`UPDATE groups SET last_seq = ?, last_activity_at = ? WHERE group_id = ?`,
 					newLastSeq, nowUnix, groupID,
@@ -257,9 +258,10 @@ func (s *SQLiteStore) CreateGroup(ctx context.Context, groupID string, accessTok
 				return CreateGroupResult{}, fmt.Errorf("commit idempotent create group: %w", err)
 			}
 			return CreateGroupResult{
-				Created:  false,
-				Accepted: accepted,
-				LastSeq:  newLastSeq,
+				Created:        false,
+				Accepted:       accepted,
+				LastSeq:        newLastSeq,
+				LastActivityAt: lastActivityAt,
 			}, nil
 		}
 	}
@@ -288,9 +290,10 @@ func (s *SQLiteStore) CreateGroup(ctx context.Context, groupID string, accessTok
 	}
 
 	return CreateGroupResult{
-		Created:  true,
-		Accepted: accepted,
-		LastSeq:  newLastSeq,
+		Created:        true,
+		Accepted:       accepted,
+		LastSeq:        newLastSeq,
+		LastActivityAt: nowUnix,
 	}, nil
 }
 
@@ -362,10 +365,11 @@ func (s *SQLiteStore) ListEvents(ctx context.Context, groupID string, accessToke
 	}
 
 	return ListEventsResult{
-		Events:       events,
-		LastSeq:      lastSeq,
-		HasMore:      hasMore,
-		LimitReached: s.isLimitReached(lastSeq),
+		Events:         events,
+		LastSeq:        lastSeq,
+		LastActivityAt: lastActivityAt,
+		HasMore:        hasMore,
+		LimitReached:   s.isLimitReached(lastSeq),
 	}, nil
 }
 
@@ -409,6 +413,7 @@ func (s *SQLiteStore) AppendEvents(ctx context.Context, groupID string, accessTo
 	}
 
 	if insertedAny {
+		lastActivityAt = nowUnix
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE groups SET last_seq = ?, last_activity_at = ? WHERE group_id = ?`,
 			newLastSeq, nowUnix, groupID,
@@ -422,8 +427,9 @@ func (s *SQLiteStore) AppendEvents(ctx context.Context, groupID string, accessTo
 	}
 
 	return AppendEventsResult{
-		Accepted: accepted,
-		LastSeq:  newLastSeq,
+		Accepted:       accepted,
+		LastSeq:        newLastSeq,
+		LastActivityAt: lastActivityAt,
 	}, nil
 }
 

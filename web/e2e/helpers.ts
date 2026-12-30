@@ -240,6 +240,10 @@ export function deriveGroupIdFromUrl(groupUrl: string): string {
  * Sets `last_activity_at = 1` (1970-01-01T00:00:01Z), which exceeds any positive TTL.
  */
 export function expireGroupInSqlite(groupUrl: string): void {
+  setGroupLastActivityInSqlite(groupUrl, 1);
+}
+
+export function setGroupLastActivityInSqlite(groupUrl: string, lastActivityAt: number): void {
   const sqlitePath = process.env.FSPLIT_E2E_SQLITE_PATH;
   if (!sqlitePath) {
     throw new Error('FSPLIT_E2E_SQLITE_PATH is not set; run tests via Playwright config.');
@@ -251,10 +255,10 @@ export function expireGroupInSqlite(groupUrl: string): void {
     // Match the Go server's WAL busy timeout so parallel workers do not hit SQLITE_BUSY.
     db.exec('PRAGMA busy_timeout = 5000;');
     const stmt = db.prepare('UPDATE groups SET last_activity_at = ? WHERE group_id = ?');
-    const result = stmt.run(1, groupId);
+    const result = stmt.run(lastActivityAt, groupId);
     if (Number(result.changes) !== 1) {
       throw new Error(
-        `Expected to expire 1 group row for groupId "${groupId}", updated ${String(result.changes)}.`,
+        `Expected to update 1 group row for groupId "${groupId}", updated ${String(result.changes)}.`,
       );
     }
   } finally {

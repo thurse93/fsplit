@@ -1,0 +1,96 @@
+import { expect, test, type BrowserContext } from '@playwright/test';
+import {
+  addExpense,
+  attachErrorCollectors,
+  createDeviceContext,
+  createGroup,
+  expireGroupInSqlite,
+  openGroupAndSelectIdentity,
+  setGroupLastActivityInSqlite,
+  waitForControllingServiceWorker,
+  waitForHeaderStatus,
+} from './helpers';
+
+const BANNER_TITLE = 'Do you still need this group?';
+const INACTIVITY_ONLY = /^It will soon be removed from the server due to inactivity/;
+const EVENT_LIMIT_ONLY = /^It is almost full and will soon become read-only/;
+const BOTH = /^It is almost full and will soon be removed/;
+
+test('warns about approaching lifecycle limits until the group expires', async ({
+  browser,
+  page: pageA,
+}, testInfo) => {
+  const contexts: BrowserContext[] = [];
+  let metaReachable = true;
+
+  // The server runs with a 365 day TTL; a 5 event limit is only advertised to the client.
+  const newDevice = async () => {
+    const context = await createDeviceContext(browser, testInfo);
+    contexts.push(context);
+    await context.route('**/api/v1/meta', (route) =>
+      metaReachable
+        ? route.fulfill({
+            json: {
+              protocolVersion: 1,
+              announcement: null,
+              limits: { groupTtlDays: 365, groupMaxEvents: 5 },
+            },
+          })
+        : route.abort(),
+    );
+    const page = await context.newPage();
+    return { context, page, errors: attachErrorCollectors(page) };
+  };
+  const ageGroup = (groupUrl: string) =>
+    setGroupLastActivityInSqlite(groupUrl, Math.floor(Date.now() / 1000) - 300 * 86_400);
+
+  try {
+    await pageA.goto('/');
+    const groupUrl = await createGroup(pageA, {
+      name: 'Lifecycle Trip',
+      selfName: 'Alex',
+      otherParticipants: ['Sam'],
+    });
+    await waitForHeaderStatus(pageA, 'Synced');
+    ageGroup(groupUrl);
+
+    const b = await newDevice();
+    await openGroupAndSelectIdentity(b.page, groupUrl, 'Sam');
+    await expect(b.page.getByText(BANNER_TITLE)).toBeVisible();
+    await expect(b.page.getByText(INACTIVITY_ONLY)).toBeVisible();
+
+    // The last observation survives an offline restart.
+    await waitForControllingServiceWorker(b.page);
+    metaReachable = false;
+    await b.context.setOffline(true);
+    await b.page.reload();
+    await expect(b.page.getByText(INACTIVITY_ONLY)).toBeVisible();
+    await b.page.getByRole('button', { name: 'Back to group overview' }).click();
+    await expect(b.page.getByRole('img', { name: 'Needs your attention' })).toBeVisible();
+    await b.page.getByRole('button', { name: /Lifecycle Trip/ }).click();
+
+    // A synced write resets inactivity and leaves only the event limit (4 of 5 used).
+    metaReachable = true;
+    await b.context.setOffline(false);
+    await addExpense(b.page, { amount: '10.00', description: 'Keep Alive' });
+    await expect(b.page.getByText(EVENT_LIMIT_ONLY)).toBeVisible();
+
+    ageGroup(groupUrl);
+    const c = await newDevice();
+    await openGroupAndSelectIdentity(c.page, groupUrl, 'Sam');
+    await expect(c.page.getByText(BOTH)).toBeVisible();
+
+    expireGroupInSqlite(groupUrl);
+    await c.page.reload();
+    await expect(c.page.getByText('Group is read-only', { exact: true })).toBeVisible();
+    await expect(c.page.getByText(BANNER_TITLE)).toHaveCount(0);
+    await c.page.getByRole('button', { name: 'Back to group overview' }).click();
+    await expect(c.page.getByText('Expired · Read-only')).toBeVisible();
+    await expect(c.page.getByRole('img', { name: 'Needs your attention' })).toHaveCount(0);
+
+    b.errors.expectNoPageErrors();
+    c.errors.expectNoPageErrors();
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
+});

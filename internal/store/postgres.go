@@ -179,9 +179,10 @@ func (s *PostgresStore) CreateGroup(ctx context.Context, groupID string, accessT
 			}
 
 			return CreateGroupResult{
-				Created:  true,
-				Accepted: accepted,
-				LastSeq:  newLastSeq,
+				Created:        true,
+				Accepted:       accepted,
+				LastSeq:        newLastSeq,
+				LastActivityAt: nowUnix,
 			}, nil
 		}
 
@@ -238,6 +239,7 @@ func (s *PostgresStore) CreateGroup(ctx context.Context, groupID string, accessT
 			return CreateGroupResult{}, err
 		}
 		if insertedAny {
+			lastActivityAt = nowUnix
 			if _, err := tx.Exec(ctx,
 				`UPDATE groups SET last_seq = $1, last_activity_at = $2 WHERE group_id = $3`,
 				newLastSeq, nowUnix, groupID,
@@ -251,9 +253,10 @@ func (s *PostgresStore) CreateGroup(ctx context.Context, groupID string, accessT
 		}
 
 		return CreateGroupResult{
-			Created:  false,
-			Accepted: accepted,
-			LastSeq:  newLastSeq,
+			Created:        false,
+			Accepted:       accepted,
+			LastSeq:        newLastSeq,
+			LastActivityAt: lastActivityAt,
 		}, nil
 	}
 }
@@ -302,9 +305,10 @@ func (s *PostgresStore) ListEvents(ctx context.Context, groupID string, accessTo
 	defer rows.Close()
 
 	var (
-		found   bool
-		lastSeq int64
-		hasMore bool
+		found          bool
+		lastSeq        int64
+		lastActivityAt int64
+		hasMore        bool
 	)
 	events := make([]Event, 0)
 
@@ -338,6 +342,7 @@ func (s *PostgresStore) ListEvents(ctx context.Context, groupID string, accessTo
 				return ListEventsResult{}, ErrGroupNotFound
 			}
 			lastSeq = rowLastSeq
+			lastActivityAt = rowLastActivityAt
 		}
 
 		if evSeq == nil {
@@ -363,10 +368,11 @@ func (s *PostgresStore) ListEvents(ctx context.Context, groupID string, accessTo
 	}
 
 	return ListEventsResult{
-		Events:       events,
-		LastSeq:      lastSeq,
-		HasMore:      hasMore,
-		LimitReached: s.isLimitReached(lastSeq),
+		Events:         events,
+		LastSeq:        lastSeq,
+		LastActivityAt: lastActivityAt,
+		HasMore:        hasMore,
+		LimitReached:   s.isLimitReached(lastSeq),
 	}, nil
 }
 
@@ -413,6 +419,7 @@ func (s *PostgresStore) AppendEvents(ctx context.Context, groupID string, access
 	}
 
 	if insertedAny {
+		lastActivityAt = nowUnix
 		if _, err := tx.Exec(ctx,
 			`UPDATE groups SET last_seq = $1, last_activity_at = $2 WHERE group_id = $3`,
 			newLastSeq, nowUnix, groupID,
@@ -426,8 +433,9 @@ func (s *PostgresStore) AppendEvents(ctx context.Context, groupID string, access
 	}
 
 	return AppendEventsResult{
-		Accepted: accepted,
-		LastSeq:  newLastSeq,
+		Accepted:       accepted,
+		LastSeq:        newLastSeq,
+		LastActivityAt: lastActivityAt,
 	}, nil
 }
 

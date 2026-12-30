@@ -58,11 +58,13 @@ export interface CreateGroupApiResponse {
   readonly groupId: string;
   readonly accepted: readonly AcceptedServerEvent[];
   readonly lastSeq: number;
+  readonly lastActivityAt: number;
 }
 
 export interface ListEventsApiResponse {
   readonly events: readonly ServerEventEnvelope[];
   readonly lastSeq: number;
+  readonly lastActivityAt: number;
   readonly hasMore: boolean;
   readonly limitReached?: boolean;
 }
@@ -75,6 +77,7 @@ export interface MetaLimitsResponse {
 export interface AppendEventsApiResponse {
   readonly accepted: readonly AcceptedServerEvent[];
   readonly lastSeq: number;
+  readonly lastActivityAt: number;
 }
 
 export interface ServerAnnouncement {
@@ -325,6 +328,7 @@ export class FetchApiClient implements FsplitApiClient {
       groupId: string;
       accepted: AcceptedServerEvent[];
       lastSeq: number;
+      lastActivityAt: number;
     };
 
     return {
@@ -332,6 +336,7 @@ export class FetchApiClient implements FsplitApiClient {
       groupId: data.groupId,
       accepted: data.accepted,
       lastSeq: data.lastSeq,
+      lastActivityAt: data.lastActivityAt,
     };
   }
 

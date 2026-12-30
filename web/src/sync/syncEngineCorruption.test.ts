@@ -237,6 +237,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
         },
       ],
       4,
+      1_800_000_000,
     );
 
     const loaded = await engineA.loadGroupState(created.group.groupId);
@@ -273,6 +274,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
           secret: created.keys.secret,
           status: 'active',
           lastSyncedSeq: 3,
+          lastActivityAt: null,
           cachedName: 'Multi-Tab Trip',
           cachedCurrency: 'EUR',
           lastOpenedAt: 1_000,

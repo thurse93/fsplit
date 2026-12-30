@@ -92,6 +92,9 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		if !res.Created || res.LastSeq != 1 || len(res.Accepted) != 1 || res.Accepted[0].Seq != 1 {
 			t.Fatalf("CreateGroup() = %+v, want Created=true LastSeq=1", res)
 		}
+		if res.LastActivityAt != start.Unix() {
+			t.Fatalf("CreateGroup() LastActivityAt = %d, want %d", res.LastActivityAt, start.Unix())
+		}
 
 		// Pure duplicate idempotent retry must not bump last_activity_at.
 		clk.Advance(10 * time.Second)
@@ -104,6 +107,9 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		}
 		if got := env.queryLastActivity(t, "grp-1"); got != start.Unix() {
 			t.Fatalf("last_activity_at after pure duplicate CreateGroup = %d, want %d", got, start.Unix())
+		}
+		if dupRetry.LastActivityAt != start.Unix() {
+			t.Fatalf("CreateGroup(dup retry) LastActivityAt = %d, want %d", dupRetry.LastActivityAt, start.Unix())
 		}
 
 		// Idempotent retry with the same token and initial event plus a second event.
@@ -124,6 +130,9 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		}
 		if got := env.queryLastActivity(t, "grp-1"); got != wantRetryActivity {
 			t.Fatalf("last_activity_at after retry with new event = %d, want %d", got, wantRetryActivity)
+		}
+		if retryRes.LastActivityAt != wantRetryActivity {
+			t.Fatalf("retry LastActivityAt = %d, want %d", retryRes.LastActivityAt, wantRetryActivity)
 		}
 
 		// Conflict with wrong token.
@@ -251,8 +260,12 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 
 		// Read access must NOT bump last_activity_at.
 		clk.Advance(50 * time.Second)
-		if _, err := st.ListEvents(ctx, "grp-1", token, 0, 10); err != nil {
+		listed, err := st.ListEvents(ctx, "grp-1", token, 0, 10)
+		if err != nil {
 			t.Fatalf("ListEvents() error = %v", err)
+		}
+		if listed.LastActivityAt != start.Unix() {
+			t.Fatalf("ListEvents() LastActivityAt = %d, want %d", listed.LastActivityAt, start.Unix())
 		}
 		if got := env.queryLastActivity(t, "grp-1"); got != start.Unix() {
 			t.Fatalf("last_activity_at after ListEvents = %d, want %d", got, start.Unix())
@@ -267,6 +280,9 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		}
 		if dupRes.LastSeq != 1 || len(dupRes.Accepted) != 1 || dupRes.Accepted[0].Seq != 1 {
 			t.Fatalf("AppendEvents(duplicate) = %+v, want seq=1", dupRes)
+		}
+		if dupRes.LastActivityAt != start.Unix() {
+			t.Fatalf("AppendEvents(duplicate) LastActivityAt = %d, want %d", dupRes.LastActivityAt, start.Unix())
 		}
 		if got := env.queryLastActivity(t, "grp-1"); got != start.Unix() {
 			t.Fatalf("last_activity_at after duplicate AppendEvents = %d, want %d", got, start.Unix())
@@ -288,6 +304,9 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		}
 		if appRes.Accepted[0].Seq != 1 || appRes.Accepted[1].Seq != 2 || appRes.Accepted[2].Seq != 2 {
 			t.Fatalf("AppendEvents(new) accepted seqs = %+v, want [1, 2, 2]", appRes.Accepted)
+		}
+		if appRes.LastActivityAt != wantActivity {
+			t.Fatalf("AppendEvents(new) LastActivityAt = %d, want %d", appRes.LastActivityAt, wantActivity)
 		}
 		if got := env.queryLastActivity(t, "grp-1"); got != wantActivity {
 			t.Fatalf("last_activity_at after new event = %d, want %d", got, wantActivity)

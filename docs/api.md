@@ -97,9 +97,12 @@ The response contains accepted event IDs and server-assigned sequences:
       "seq": 1
     }
   ],
-  "lastSeq": 1
+  "lastSeq": 1,
+  "lastActivityAt": 1700000000
 }
 ```
+
+`lastActivityAt` is the time of the latest successful write, in Unix seconds.
 
 ## Pull events
 
@@ -130,7 +133,8 @@ Response:
   ],
   "lastSeq": 12,
   "hasMore": false,
-  "limitReached": false
+  "limitReached": false,
+  "lastActivityAt": 1700000000
 }
 ```
 
@@ -165,6 +169,7 @@ Request:
 
 A push updates write inactivity only when at least one new event is stored.
 Already stored event IDs are acknowledged with their existing sequence numbers.
+Successful responses include `lastActivityAt`.
 
 ## Instance metadata
 

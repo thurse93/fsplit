@@ -199,10 +199,14 @@ func TestCreateGroupIdempotencyAndConflict(t *testing.T) {
 			EventID string `json:"eventId"`
 			Seq     int64  `json:"seq"`
 		} `json:"accepted"`
-		LastSeq int64 `json:"lastSeq"`
+		LastSeq        int64 `json:"lastSeq"`
+		LastActivityAt int64 `json:"lastActivityAt"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &createResp); err != nil {
 		t.Fatalf("decode create response: %v", err)
+	}
+	if createResp.LastActivityAt != clk.Now().Unix() {
+		t.Fatalf("create lastActivityAt = %d, want %d", createResp.LastActivityAt, clk.Now().Unix())
 	}
 	if createResp.GroupID != groupID || createResp.LastSeq != 2 || len(createResp.Accepted) != 2 {
 		t.Fatalf("createResp = %+v", createResp)
@@ -447,7 +451,8 @@ func TestAppendEventsIdempotencyZombieProtectionAndTTL(t *testing.T) {
 			EventID string `json:"eventId"`
 			Seq     int64  `json:"seq"`
 		} `json:"accepted"`
-		LastSeq int64 `json:"lastSeq"`
+		LastSeq        int64 `json:"lastSeq"`
+		LastActivityAt int64 `json:"lastActivityAt"`
 	}
 	if err := json.Unmarshal(dupRec.Body.Bytes(), &appendResp); err != nil {
 		t.Fatalf("decode duplicate push response: %v", err)
@@ -455,11 +460,24 @@ func TestAppendEventsIdempotencyZombieProtectionAndTTL(t *testing.T) {
 	if appendResp.LastSeq != 1 || len(appendResp.Accepted) != 1 || appendResp.Accepted[0].Seq != 1 {
 		t.Fatalf("duplicate appendResp = %+v", appendResp)
 	}
+	if appendResp.LastActivityAt != start.Unix() {
+		t.Fatalf("duplicate lastActivityAt = %d, want %d", appendResp.LastActivityAt, start.Unix())
+	}
 
 	// Read at t=+50s also does NOT extend TTL.
 	clk.Advance(20 * time.Second)
-	if getRec := doJSONRequest(t, h, http.MethodGet, "/api/v1/groups/"+groupID+"/events", token, nil); getRec.Code != http.StatusOK {
+	getRec := doJSONRequest(t, h, http.MethodGet, "/api/v1/groups/"+groupID+"/events", token, nil)
+	if getRec.Code != http.StatusOK {
 		t.Fatalf("get at +50s status = %d, want %d", getRec.Code, http.StatusOK)
+	}
+	var listResp struct {
+		LastActivityAt int64 `json:"lastActivityAt"`
+	}
+	if err := json.Unmarshal(getRec.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("decode list response: %v", err)
+	}
+	if listResp.LastActivityAt != start.Unix() {
+		t.Fatalf("list lastActivityAt = %d, want %d", listResp.LastActivityAt, start.Unix())
 	}
 
 	// Push new event (with duplicate + in-batch duplicate) at t=+55s extends TTL to t=+115s.
@@ -475,6 +493,9 @@ func TestAppendEventsIdempotencyZombieProtectionAndTTL(t *testing.T) {
 	}
 	if appendResp.LastSeq != 2 || len(appendResp.Accepted) != 3 {
 		t.Fatalf("mixed appendResp = %+v", appendResp)
+	}
+	if appendResp.LastActivityAt != clk.Now().Unix() {
+		t.Fatalf("mixed lastActivityAt = %d, want %d", appendResp.LastActivityAt, clk.Now().Unix())
 	}
 	if appendResp.Accepted[0].Seq != 1 || appendResp.Accepted[1].Seq != 2 || appendResp.Accepted[2].Seq != 2 {
 		t.Fatalf("mixed accepted seqs = %+v, want [1, 2, 2]", appendResp.Accepted)

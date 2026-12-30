@@ -4,6 +4,7 @@ import { AppSettingsSheet } from '../components/AppSettingsSheet';
 import { AppShell } from '../components/AppShell';
 import {
   AlertCircleIcon,
+  AlertTriangleIcon,
   ChevronForwardIcon,
   ClockIcon,
   LinkIcon,
@@ -16,13 +17,15 @@ import { OpenGroupLinkSheet } from '../components/OpenGroupLinkSheet';
 import { useAppServices } from '../context/appContext';
 import { useI18n } from '../i18n';
 import type { GroupSummary } from '../storage/types';
-import type { CreatedLocalGroup, InstanceLegalLinks } from '../sync/engine';
+import type { CreatedLocalGroup, InstanceLegalLinks, InstanceLimits } from '../sync/engine';
 import { resolveHomeGroupStatus } from './homeGroupStatus';
+import { resolveLifecycleWarning } from './lifecycleWarnings';
 
 export interface HomeScreenProps {
   readonly banner?: ComponentChildren;
   readonly popularCurrencyCodes?: readonly string[];
   readonly legal: InstanceLegalLinks;
+  readonly limits: InstanceLimits;
   readonly onOpenGroup: (secret: string) => void;
 }
 
@@ -30,7 +33,13 @@ export interface HomeScreenProps {
  * Overview screen ("Your groups") listing locally stored groups sorted by lastOpenedAt
  * descending, with offline-capable group creation, direct link opening, and device transfer access.
  */
-export function HomeScreen({ banner, popularCurrencyCodes, legal, onOpenGroup }: HomeScreenProps) {
+export function HomeScreen({
+  banner,
+  popularCurrencyCodes,
+  legal,
+  limits,
+  onOpenGroup,
+}: HomeScreenProps) {
   const { storage, engine } = useAppServices();
   const { t } = useI18n();
 
@@ -267,6 +276,16 @@ export function HomeScreen({ banner, popularCurrencyCodes, legal, onOpenGroup }:
                       </div>
 
                       <div class="flex shrink-0 items-center gap-2">
+                        {resolveLifecycleWarning(group, limits, Date.now()) ? (
+                          <span
+                            role="img"
+                            aria-label={t('home.lifecycleWarningLabel')}
+                            title={t('home.lifecycleWarningLabel')}
+                            class="text-amber-700 dark:text-amber-400"
+                          >
+                            <AlertTriangleIcon class="size-4" />
+                          </span>
+                        ) : null}
                         {group.cachedCurrency ? (
                           <span class="rounded-lg bg-zinc-200/80 px-2 py-1 text-xs font-medium text-zinc-700 tabular-nums dark:bg-zinc-800 dark:text-zinc-300">
                             {group.cachedCurrency}

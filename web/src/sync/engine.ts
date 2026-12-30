@@ -454,6 +454,7 @@ export class SyncEngine {
       secret,
       status: 'local_pending',
       lastSyncedSeq: 0,
+      lastActivityAt: null,
       cachedName: initialMetadata?.cachedName ?? initPayload.data.name,
       cachedCurrency: initialMetadata?.cachedCurrency ?? initPayload.data.currencyCode,
       lastOpenedAt: createdDate.getTime(),
@@ -670,6 +671,7 @@ export class SyncEngine {
     let afterSeq = 0;
     let lastSeq = 0;
     let highestPulledSeq = 0;
+    let lastActivityAt: number;
     let limitReached = false;
 
     try {
@@ -681,6 +683,7 @@ export class SyncEngine {
           this.pullLimit,
         );
         lastSeq = Math.max(lastSeq, page.lastSeq);
+        lastActivityAt = page.lastActivityAt;
 
         let pageMaxSeq = afterSeq;
         const pageCandidates: StoredConfirmedEvent[] = [];
@@ -772,6 +775,7 @@ export class SyncEngine {
       secret,
       status: limitReached ? 'expired' : 'active',
       lastSyncedSeq: finalLastSeq,
+      lastActivityAt,
       cachedName: state.name,
       cachedCurrency: state.currencyCode,
       lastOpenedAt: this.now(),
@@ -1028,6 +1032,7 @@ export class SyncEngine {
       groupId,
       sentBatch,
       createRes.accepted,
+      createRes.lastActivityAt,
       'active',
     );
 
@@ -1086,6 +1091,7 @@ export class SyncEngine {
         groupId,
         sentBatch,
         appendRes.accepted,
+        appendRes.lastActivityAt,
       );
       lastSyncedSeq = committed.lastSyncedSeq;
       if (lastSyncedSeq > 0) {
@@ -1272,6 +1278,7 @@ export class SyncEngine {
         groupId,
         storedBatch,
         nextSyncedSeq,
+        page.lastActivityAt,
       );
 
       pulledCount += newlyStoredCount;
@@ -1408,6 +1415,11 @@ export class SyncEngine {
     };
 
     const limits: InstanceLimits = parseMetaLimits(meta.limits);
+    try {
+      await this.storage.setAppState('instanceLimits', JSON.stringify(limits));
+    } catch {
+      // Best-effort cache persistence; keep the fetched value in memory.
+    }
 
     return {
       ok: true,

@@ -11,6 +11,8 @@ export interface GroupRecord {
   readonly secret: string;
   readonly status: StoredGroupStatus;
   readonly lastSyncedSeq: number;
+  /** Server-reported last write in Unix seconds; `null` until first seen from the server. */
+  readonly lastActivityAt: number | null;
   readonly cachedName: string;
   readonly cachedCurrency: string;
   readonly lastOpenedAt: number;
@@ -24,6 +26,7 @@ export interface GroupSummary extends GroupRecord {
 export interface GroupMetadataPatch {
   readonly status?: StoredGroupStatus;
   readonly lastSyncedSeq?: number;
+  readonly lastActivityAt?: number;
   readonly cachedName?: string;
   readonly cachedCurrency?: string;
   readonly lastOpenedAt?: number;
@@ -49,7 +52,8 @@ export interface AcceptedServerEvent {
   readonly seq: number;
 }
 
-export type AppStateKey = 'locale' | 'dismissedAnnouncementId' | 'popularCurrencies';
+export type AppStateKey =
+  'locale' | 'dismissedAnnouncementId' | 'popularCurrencies' | 'instanceLimits';
 
 export interface AppStateRecord {
   readonly key: AppStateKey;

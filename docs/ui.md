@@ -65,6 +65,8 @@ continue to cover the complete loaded projection, not only the visible window.
 
 Expired groups remain readable locally and become read-only. Local pending
 groups must show a sharing warning until initial synchronization succeeds.
+Groups approaching inactivity expiry or the event limit show a warning in the
+group overview and in the group.
 
 ## Sharing
 

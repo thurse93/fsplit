@@ -51,6 +51,7 @@ describe('FsplitStorage', () => {
       secret: secretA,
       status: 'local_pending',
       lastSyncedSeq: 0,
+      lastActivityAt: null,
       cachedName: 'Trip A',
       cachedCurrency: 'EUR',
       lastOpenedAt: 1000,
@@ -60,6 +61,7 @@ describe('FsplitStorage', () => {
       secret: secretB,
       status: 'active',
       lastSyncedSeq: 3,
+      lastActivityAt: null,
       cachedName: 'Trip B',
       cachedCurrency: 'USD',
       lastOpenedAt: 2000,
@@ -88,6 +90,7 @@ describe('FsplitStorage', () => {
       secret,
       status: 'active',
       lastSyncedSeq: 1,
+      lastActivityAt: null,
       cachedName: 'Shared Trip',
       cachedCurrency: 'EUR',
       lastOpenedAt: 1000,
@@ -118,6 +121,7 @@ describe('FsplitStorage', () => {
         secret,
         status: 'local_pending',
         lastSyncedSeq: 0,
+        lastActivityAt: null,
         cachedName: 'Weekend',
         cachedCurrency: 'EUR',
         lastOpenedAt: 1000,
@@ -153,6 +157,7 @@ describe('FsplitStorage', () => {
       secret,
       status: 'active',
       lastSyncedSeq: 2,
+      lastActivityAt: null,
       cachedName: 'Dinner',
       cachedCurrency: 'EUR',
       lastOpenedAt: 1000,
@@ -163,9 +168,17 @@ describe('FsplitStorage', () => {
     ]);
 
     // Simulate concurrent remote writes occupying seq 3 and 4, so our event receives seq 5.
-    const commitRes = await storage.commitPushedEvents(keys.groupId, outbox, [
-      { eventId: '00000000-0000-4000-8000-000000000010', seq: 5 },
-    ]);
+    const commitRes = await storage.commitPushedEvents(
+      keys.groupId,
+      outbox,
+      [{ eventId: '00000000-0000-4000-8000-000000000010', seq: 5 }],
+      2_000,
+    );
+    expect((await storage.getGroup(keys.groupId))?.lastActivityAt).toBe(2_000);
+
+    // A late write carrying an older observation must not rewind server activity.
+    await storage.applyPulledEvents(keys.groupId, [], 2, 1_000);
+    expect((await storage.getGroup(keys.groupId))?.lastActivityAt).toBe(2_000);
 
     expect(commitRes.committedCount).toBe(1);
     // Must stay at 2 so the subsequent post-pull fetches seq 3 and 4.
@@ -184,6 +197,7 @@ describe('FsplitStorage', () => {
         secret,
         status: 'active',
         lastSyncedSeq: 1,
+        lastActivityAt: null,
         cachedName: 'Delete Me',
         cachedCurrency: 'EUR',
         lastOpenedAt: 1000,
@@ -194,6 +208,7 @@ describe('FsplitStorage', () => {
       keys.groupId,
       [{ groupId: keys.groupId, seq: 1, ...makeEnvelope('00000000-0000-4000-8000-000000000001') }],
       1,
+      1_000,
     );
 
     await storage.putProjection({
@@ -231,13 +246,14 @@ describe('FsplitStorage', () => {
       secret,
       status: 'active',
       lastSyncedSeq: 2,
+      lastActivityAt: null,
       cachedName: 'Gap Test',
       cachedCurrency: 'EUR',
       lastOpenedAt: 1000,
     });
 
     // Empty batch (e.g. seq 3 was corrupt and skipped) still advances lastSyncedSeq.
-    const emptyAdded = await storage.applyPulledEvents(keys.groupId, [], 3);
+    const emptyAdded = await storage.applyPulledEvents(keys.groupId, [], 3, 1_000);
     expect(emptyAdded).toBe(0);
     expect((await storage.getGroup(keys.groupId))?.lastSyncedSeq).toBe(3);
     expect(await storage.listConfirmedEvents(keys.groupId)).toEqual([]);
@@ -247,6 +263,7 @@ describe('FsplitStorage', () => {
       keys.groupId,
       [{ groupId: keys.groupId, seq: 5, ...makeEnvelope('00000000-0000-4000-8000-000000000005') }],
       5,
+      1_000,
     );
     expect(gappedAdded).toBe(1);
     expect((await storage.getGroup(keys.groupId))?.lastSyncedSeq).toBe(5);
@@ -262,6 +279,7 @@ describe('FsplitStorage', () => {
       secret,
       status: 'active',
       lastSyncedSeq: 2,
+      lastActivityAt: null,
       cachedName: 'Trip',
       cachedCurrency: 'EUR',
       lastOpenedAt: 2_000,
@@ -274,6 +292,7 @@ describe('FsplitStorage', () => {
         secret,
         status: 'active',
         lastSyncedSeq: 1,
+        lastActivityAt: null,
         cachedName: 'Trip',
         cachedCurrency: 'EUR',
         lastOpenedAt: 1_500,
@@ -310,6 +329,7 @@ describe('FsplitStorage', () => {
         secret: 'A'.repeat(43),
         status: 'active',
         lastSyncedSeq: 5,
+        lastActivityAt: null,
         cachedName: 'Group A',
         cachedCurrency: 'EUR',
         lastOpenedAt: 1000,
@@ -328,6 +348,7 @@ describe('FsplitStorage', () => {
         secret: 'B'.repeat(43),
         status: 'active',
         lastSyncedSeq: 2,
+        lastActivityAt: null,
         cachedName: 'Group B',
         cachedCurrency: 'USD',
         lastOpenedAt: 1000,
@@ -369,6 +390,7 @@ describe('FsplitStorage', () => {
         secret: 'A'.repeat(43),
         status: 'active',
         lastSyncedSeq: 4,
+        lastActivityAt: null,
         cachedName: 'Trip @4',
         cachedCurrency: 'EUR',
         lastOpenedAt: 2000,
@@ -391,6 +413,7 @@ describe('FsplitStorage', () => {
         secret: 'A'.repeat(43),
         status: 'active',
         lastSyncedSeq: 2,
+        lastActivityAt: null,
         cachedName: 'Trip @2',
         cachedCurrency: 'EUR',
         lastOpenedAt: 1500,
@@ -416,6 +439,7 @@ describe('FsplitStorage', () => {
           secret: 'A'.repeat(43),
           status: 'active',
           lastSyncedSeq: 2,
+          lastActivityAt: null,
           cachedName: 'Trip A',
           cachedCurrency: 'EUR',
           lastOpenedAt: 1000,
@@ -429,6 +453,7 @@ describe('FsplitStorage', () => {
         'group-a',
         [{ groupId: 'group-a', seq: 1, eventId: 'ev-a-1', v: 1, iv: 'iv0', payload: 'p0' }],
         1,
+        1_000,
       );
 
       await storage.createLocalGroup(
@@ -437,6 +462,7 @@ describe('FsplitStorage', () => {
           secret: 'B'.repeat(43),
           status: 'active',
           lastSyncedSeq: 1,
+          lastActivityAt: null,
           cachedName: 'Trip B',
           cachedCurrency: 'USD',
           lastOpenedAt: 2000,
@@ -500,6 +526,7 @@ describe('Link Export / Import', () => {
       secret: secret1,
       status: 'active',
       lastSyncedSeq: 0,
+      lastActivityAt: null,
       cachedName: 'Existing',
       cachedCurrency: '',
       lastOpenedAt: 100,
@@ -512,6 +539,7 @@ describe('Link Export / Import', () => {
           secret: secret1,
           status: 'active',
           lastSyncedSeq: 0,
+          lastActivityAt: null,
           cachedName: 'Existing',
           cachedCurrency: '',
           lastOpenedAt: 100,
@@ -521,6 +549,7 @@ describe('Link Export / Import', () => {
           secret: secret2,
           status: 'active',
           lastSyncedSeq: 0,
+          lastActivityAt: null,
           cachedName: 'New',
           cachedCurrency: '',
           lastOpenedAt: 100,
@@ -530,6 +559,7 @@ describe('Link Export / Import', () => {
           secret: secret2,
           status: 'active',
           lastSyncedSeq: 0,
+          lastActivityAt: null,
           cachedName: 'New',
           cachedCurrency: '',
           lastOpenedAt: 100,
@@ -563,6 +593,7 @@ describe('Link Export / Import', () => {
           secret,
           status: 'active',
           lastSyncedSeq: 0,
+          lastActivityAt: null,
           cachedName: 'New',
           cachedCurrency: '',
           lastOpenedAt: 100,
@@ -602,6 +633,7 @@ describe('Link Export / Import', () => {
           secret: secret1,
           status: 'active',
           lastSyncedSeq: 2,
+          lastActivityAt: null,
           cachedName: 'Italy 2026',
           cachedCurrency: 'EUR',
           lastOpenedAt: 3000,
@@ -612,6 +644,7 @@ describe('Link Export / Import', () => {
           secret: secret2,
           status: 'active',
           lastSyncedSeq: 1,
+          lastActivityAt: null,
           cachedName: 'Pub Night',
           cachedCurrency: 'EUR',
           lastOpenedAt: 2000,
@@ -622,6 +655,7 @@ describe('Link Export / Import', () => {
           secret: secret3,
           status: 'expired',
           lastSyncedSeq: 4,
+          lastActivityAt: null,
           cachedName: 'Old Trip',
           cachedCurrency: 'CHF',
           lastOpenedAt: 1000,
@@ -658,6 +692,7 @@ describe('Link Export / Import', () => {
       secret: secret1,
       status: 'active',
       lastSyncedSeq: 5,
+      lastActivityAt: null,
       cachedName: 'Italy 2026',
       cachedCurrency: 'EUR',
       lastOpenedAt: 5000,

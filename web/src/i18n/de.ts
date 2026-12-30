@@ -33,6 +33,7 @@ export const de: Messages = {
   'home.statusLocalPendingCount': 'Nur lokal · {{count}} ausstehend',
   'home.statusPendingCount': '{{count}} ausstehend',
   'home.statusExpired': 'Abgelaufen · Nur Lesen',
+  'home.lifecycleWarningLabel': 'Benötigt deine Aufmerksamkeit',
 
   'openLink.title': 'Gruppe per Link öffnen',
   'openLink.description': 'Füge einen Gruppenlink ein, um ihn direkt in der App zu öffnen.',
@@ -105,6 +106,13 @@ export const de: Messages = {
   'group.expiredBannerTitle': 'Gruppe im Nur-Lesen-Modus',
   'group.expiredBannerBody':
     'Diese Gruppe ist schreibgeschützt, weil sie auf dem Server abgelaufen ist oder das Event-Limit erreicht hat. Lokale Einträge bleiben lesbar.',
+  'group.lifecycleBannerTitle': 'Brauchst du diese Gruppe noch?',
+  'group.lifecycleBannerInactivity':
+    'Sie wird wegen Inaktivität bald vom Server entfernt. Wenn du sie nicht mehr brauchst, entferne sie von diesem Gerät. Andernfalls nimm eine Änderung vor und synchronisiere sie – Öffnen allein genügt nicht.',
+  'group.lifecycleBannerEventLimit':
+    'Sie ist fast voll und wechselt bald in den Nur-Lesen-Modus. Wenn du sie nicht mehr brauchst, entferne sie von diesem Gerät.',
+  'group.lifecycleBannerBoth':
+    'Sie ist fast voll und wird wegen Inaktivität bald vom Server entfernt. Wenn du sie nicht mehr brauchst, entferne sie von diesem Gerät. Andernfalls nimm eine Änderung vor und synchronisiere sie, damit sie auf dem Server bleibt – Öffnen allein genügt nicht.',
   'group.corruptEventsBannerTitle': 'Einzelne Einträge nicht lesbar',
   'group.corruptEventsBannerBodyOne':
     '1 beschädigter Eintrag wurde beim Abgleich übersprungen. Alle übrigen Gruppendaten bleiben nutzbar.',

@@ -3,13 +3,15 @@ import { useCallback, useContext, useEffect, useMemo, useState } from 'preact/ho
 import { I18nProvider, resolveInitialLocale, type SupportedLocale } from '../i18n';
 import { openFsplitStorage, type FsplitStorage } from '../storage';
 import { FetchApiClient } from '../sync/apiClient';
-import { SyncEngine } from '../sync/engine';
+import { SyncEngine, type InstanceLimits } from '../sync/engine';
+import { parseStoredInstanceLimits } from '../sync/instanceLimits';
 import { parseStoredPopularCurrencies } from '../sync/popularCurrencies';
 
 export interface AppServices {
   readonly storage: FsplitStorage;
   readonly engine: SyncEngine;
   readonly initialPopularCurrencies: readonly string[] | undefined;
+  readonly initialInstanceLimits: InstanceLimits;
 }
 
 type BootstrapState =
@@ -57,22 +59,24 @@ export function AppProvider({ children }: AppProviderProps) {
         }
         openedStorage = storage;
 
-        const [storedLocale, storedPopularCurrencies] = await Promise.all([
+        const [storedLocale, storedPopularCurrencies, storedInstanceLimits] = await Promise.all([
           storage.getAppState('locale'),
           storage.getAppState('popularCurrencies'),
+          storage.getAppState('instanceLimits'),
         ]);
         if (!cancelled) {
           setLocaleState(resolveInitialLocale(storedLocale, detectBrowserLanguages()));
         }
 
         const initialPopularCurrencies = parseStoredPopularCurrencies(storedPopularCurrencies);
+        const initialInstanceLimits = parseStoredInstanceLimits(storedInstanceLimits);
         const api = new FetchApiClient();
         const engine = new SyncEngine({ storage, api });
 
         if (!cancelled) {
           setBootstrap({
             status: 'ready',
-            services: { storage, engine, initialPopularCurrencies },
+            services: { storage, engine, initialPopularCurrencies, initialInstanceLimits },
           });
         }
       } catch (error) {

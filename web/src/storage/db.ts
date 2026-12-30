@@ -67,12 +67,21 @@ function advanceContiguousSeq(prevLastSyncedSeq: number, confirmedSeqs: readonly
   return nextSeq;
 }
 
+/** Server activity only moves forward, so a late write from another tab cannot rewind it. */
+function latestActivity(previous: number | null, next: number | null): number | null {
+  if (previous === null || next === null) {
+    return next ?? previous;
+  }
+  return Math.max(previous, next);
+}
+
 function applyMetadataPatch(existing: GroupRecord, patch: GroupMetadataPatch): GroupRecord {
   const next: {
     groupId: string;
     secret: string;
     status: StoredGroupStatus;
     lastSyncedSeq: number;
+    lastActivityAt: number | null;
     cachedName: string;
     cachedCurrency: string;
     lastOpenedAt: number;
@@ -82,6 +91,7 @@ function applyMetadataPatch(existing: GroupRecord, patch: GroupMetadataPatch): G
     secret: existing.secret,
     status: patch.status ?? existing.status,
     lastSyncedSeq: patch.lastSyncedSeq ?? existing.lastSyncedSeq,
+    lastActivityAt: latestActivity(existing.lastActivityAt, patch.lastActivityAt ?? null),
     cachedName: patch.cachedName ?? existing.cachedName,
     cachedCurrency: patch.cachedCurrency ?? existing.cachedCurrency,
     lastOpenedAt: patch.lastOpenedAt ?? existing.lastOpenedAt,
@@ -284,6 +294,7 @@ export class FsplitStorage {
           ...group,
           lastSyncedSeq: Math.max(existing.lastSyncedSeq, group.lastSyncedSeq),
           lastOpenedAt: Math.max(existing.lastOpenedAt, group.lastOpenedAt),
+          lastActivityAt: latestActivity(existing.lastActivityAt, group.lastActivityAt),
           ...(group.selfParticipantId !== undefined
             ? { selfParticipantId: group.selfParticipantId }
             : existing.selfParticipantId !== undefined
@@ -427,6 +438,7 @@ export class FsplitStorage {
     groupId: string,
     events: readonly StoredConfirmedEvent[],
     nextLastSyncedSeq: number,
+    lastActivityAt: number,
   ): Promise<number> {
     const tx = this.db.transaction(['groups', 'events', 'outbox'], 'readwrite');
     const groupStore = tx.objectStore('groups');
@@ -479,8 +491,12 @@ export class FsplitStorage {
     }
 
     const resolvedLastSeq = Math.max(group.lastSyncedSeq, highestEventSeq, nextLastSyncedSeq);
-    if (resolvedLastSeq !== group.lastSyncedSeq) {
-      writes.push(groupStore.put(applyMetadataPatch(group, { lastSyncedSeq: resolvedLastSeq })));
+    if (resolvedLastSeq !== group.lastSyncedSeq || lastActivityAt !== group.lastActivityAt) {
+      writes.push(
+        groupStore.put(
+          applyMetadataPatch(group, { lastSyncedSeq: resolvedLastSeq, lastActivityAt }),
+        ),
+      );
     }
 
     await Promise.all(writes);
@@ -497,6 +513,7 @@ export class FsplitStorage {
     groupId: string,
     outboxBatch: readonly StoredOutboxEvent[],
     accepted: readonly AcceptedServerEvent[],
+    lastActivityAt: number,
     nextStatus?: StoredGroupStatus,
   ): Promise<CommitPushedEventsResult> {
     const tx = this.db.transaction(['groups', 'events', 'outbox'], 'readwrite');
@@ -540,6 +557,7 @@ export class FsplitStorage {
     const nextLastSyncedSeq = advanceContiguousSeq(group.lastSyncedSeq, confirmedSeqs);
     const patch: GroupMetadataPatch = {
       lastSyncedSeq: nextLastSyncedSeq,
+      lastActivityAt,
       ...(nextStatus !== undefined ? { status: nextStatus } : {}),
     };
     writes.push(groupStore.put(applyMetadataPatch(group, patch)));

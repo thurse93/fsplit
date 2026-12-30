@@ -60,14 +60,16 @@ type acceptedEventResponse struct {
 }
 
 type createGroupResponse struct {
-	GroupID  string                  `json:"groupId"`
-	Accepted []acceptedEventResponse `json:"accepted"`
-	LastSeq  int64                   `json:"lastSeq"`
+	GroupID        string                  `json:"groupId"`
+	Accepted       []acceptedEventResponse `json:"accepted"`
+	LastSeq        int64                   `json:"lastSeq"`
+	LastActivityAt int64                   `json:"lastActivityAt"`
 }
 
 type appendEventsResponse struct {
-	Accepted []acceptedEventResponse `json:"accepted"`
-	LastSeq  int64                   `json:"lastSeq"`
+	Accepted       []acceptedEventResponse `json:"accepted"`
+	LastSeq        int64                   `json:"lastSeq"`
+	LastActivityAt int64                   `json:"lastActivityAt"`
 }
 
 type eventResponse struct {
@@ -79,10 +81,11 @@ type eventResponse struct {
 }
 
 type listEventsResponse struct {
-	Events       []eventResponse `json:"events"`
-	LastSeq      int64           `json:"lastSeq"`
-	HasMore      bool            `json:"hasMore"`
-	LimitReached bool            `json:"limitReached"`
+	Events         []eventResponse `json:"events"`
+	LastSeq        int64           `json:"lastSeq"`
+	LastActivityAt int64           `json:"lastActivityAt"`
+	HasMore        bool            `json:"hasMore"`
+	LimitReached   bool            `json:"limitReached"`
 }
 
 type rejectReasonError struct {
@@ -190,9 +193,10 @@ func handleCreateGroup(st store.Store, logger *slog.Logger, tagger *groupTagger)
 		}
 
 		writeJSONWithLogger(logger, w, status, createGroupResponse{
-			GroupID:  req.GroupID,
-			Accepted: toAcceptedResponses(res.Accepted),
-			LastSeq:  res.LastSeq,
+			GroupID:        req.GroupID,
+			Accepted:       toAcceptedResponses(res.Accepted),
+			LastSeq:        res.LastSeq,
+			LastActivityAt: res.LastActivityAt,
 		})
 	}
 }
@@ -255,10 +259,11 @@ func handleListEvents(st store.Store, logger *slog.Logger, tagger *groupTagger) 
 		}
 
 		writeJSONWithLogger(logger, w, http.StatusOK, listEventsResponse{
-			Events:       toEventResponses(res.Events),
-			LastSeq:      res.LastSeq,
-			HasMore:      res.HasMore,
-			LimitReached: res.LimitReached,
+			Events:         toEventResponses(res.Events),
+			LastSeq:        res.LastSeq,
+			LastActivityAt: res.LastActivityAt,
+			HasMore:        res.HasMore,
+			LimitReached:   res.LimitReached,
 		})
 	}
 }
@@ -335,8 +340,9 @@ func handleAppendEvents(st store.Store, logger *slog.Logger, tagger *groupTagger
 		}
 
 		writeJSONWithLogger(logger, w, http.StatusOK, appendEventsResponse{
-			Accepted: toAcceptedResponses(res.Accepted),
-			LastSeq:  res.LastSeq,
+			Accepted:       toAcceptedResponses(res.Accepted),
+			LastSeq:        res.LastSeq,
+			LastActivityAt: res.LastActivityAt,
 		})
 	}
 }

@@ -1,4 +1,9 @@
-import type { ActiveAnnouncement, InstanceLegalLinks, InstanceMetaResult } from '../sync/engine';
+import type {
+  ActiveAnnouncement,
+  InstanceLegalLinks,
+  InstanceLimits,
+  InstanceMetaResult,
+} from '../sync/engine';
 import { areCurrencyListsEqual } from '../sync/popularCurrencies';
 
 export const EMPTY_INSTANCE_LEGAL_LINKS: InstanceLegalLinks = {
@@ -13,6 +18,7 @@ export interface InstanceMetaControllerOptions {
   readonly onAnnouncementChange: (announcement: ActiveAnnouncement | null) => void;
   readonly onPopularCurrenciesChange: (codes: readonly string[] | undefined) => void;
   readonly onLegalChange: (legal: InstanceLegalLinks) => void;
+  readonly onLimitsChange: (limits: InstanceLimits) => void;
 }
 
 /**
@@ -26,6 +32,7 @@ export class InstanceMetaController {
   private readonly onAnnouncementChange: (announcement: ActiveAnnouncement | null) => void;
   private readonly onPopularCurrenciesChange: (codes: readonly string[] | undefined) => void;
   private readonly onLegalChange: (legal: InstanceLegalLinks) => void;
+  private readonly onLimitsChange: (limits: InstanceLimits) => void;
 
   private metaSeq = 0;
   private announcementSeq = 0;
@@ -41,6 +48,7 @@ export class InstanceMetaController {
     this.onAnnouncementChange = options.onAnnouncementChange;
     this.onPopularCurrenciesChange = options.onPopularCurrenciesChange;
     this.onLegalChange = options.onLegalChange;
+    this.onLimitsChange = options.onLimitsChange;
     this.currentPopularCurrencies = options.initialPopularCurrencies;
   }
 
@@ -79,6 +87,7 @@ export class InstanceMetaController {
     }
 
     this.setCurrentLegal(result.legal);
+    this.onLimitsChange(result.limits);
 
     if (announcementSeq === this.announcementSeq) {
       const nextAnnouncement =

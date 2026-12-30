@@ -136,8 +136,12 @@ describe('SyncEngine lifecycle & synchronization', () => {
         groupMaxEvents: null,
       },
     });
-    expect(setAppStateSpy).toHaveBeenCalledTimes(1);
+    expect(setAppStateSpy).toHaveBeenCalledTimes(2);
     expect(setAppStateSpy).toHaveBeenCalledWith('popularCurrencies', JSON.stringify(['EUR']));
+    expect(setAppStateSpy).toHaveBeenCalledWith(
+      'instanceLimits',
+      JSON.stringify({ groupTtlDays: null, groupMaxEvents: null }),
+    );
   });
 
   it('treats missing or malformed legal payloads from /api/v1/meta as null links', async () => {

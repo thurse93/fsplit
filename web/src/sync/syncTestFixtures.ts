@@ -42,6 +42,7 @@ export class MockServer {
   offline = false;
   failNextPushAfterWrite = false;
   requestCount = 0;
+  lastActivityAt = 1_800_000_000;
 
   maxBodyBytes = SERVER_MAX_BODY_BYTES;
   readonly recordedPushRequests: RecordedPushRequest[] = [];
@@ -134,6 +135,7 @@ export class MockServer {
           groupId: body.groupId,
           accepted,
           lastSeq: existing.events.length,
+          lastActivityAt: this.lastActivityAt,
         });
       }
 
@@ -156,6 +158,7 @@ export class MockServer {
         groupId: body.groupId,
         accepted,
         lastSeq: group.events.length,
+        lastActivityAt: this.lastActivityAt,
       });
     }
 
@@ -184,6 +187,7 @@ export class MockServer {
         return this.jsonResponse(200, {
           events: slice,
           lastSeq: group.events.length,
+          lastActivityAt: this.lastActivityAt,
           hasMore: remaining.length > limit,
         });
       }
@@ -228,6 +232,7 @@ export class MockServer {
         return this.jsonResponse(200, {
           accepted,
           lastSeq: group.events.length,
+          lastActivityAt: this.lastActivityAt,
         });
       }
     }

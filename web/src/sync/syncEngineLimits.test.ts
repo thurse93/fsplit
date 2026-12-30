@@ -20,7 +20,13 @@ describe('Event limit & expired outbox cleanup lifecycle', () => {
             serverEvents.push({ seq, ...ev });
             return { eventId: ev.eventId, seq };
           });
-          return { created: true, groupId, accepted, lastSeq: serverEvents.length };
+          return {
+            created: true,
+            groupId,
+            accepted,
+            lastSeq: serverEvents.length,
+            lastActivityAt: 1_800_000_000,
+          };
         },
         async listEvents(_groupId, _token, afterSeq) {
           listCalls += 1;
@@ -30,6 +36,7 @@ describe('Event limit & expired outbox cleanup lifecycle', () => {
             lastSeq: serverEvents.length,
             hasMore: false,
             limitReached: listCalls >= 2,
+            lastActivityAt: 1_800_000_000,
           };
         },
         async appendEvents() {
@@ -141,7 +148,13 @@ describe('Event limit & expired outbox cleanup lifecycle', () => {
             serverEvents.push({ seq, ...ev });
             return { eventId: ev.eventId, seq };
           });
-          return { created: true, groupId, accepted, lastSeq: serverEvents.length };
+          return {
+            created: true,
+            groupId,
+            accepted,
+            lastSeq: serverEvents.length,
+            lastActivityAt: 1_800_000_000,
+          };
         },
         async listEvents(_groupId, _token, afterSeq) {
           return {
@@ -149,6 +162,7 @@ describe('Event limit & expired outbox cleanup lifecycle', () => {
             lastSeq: serverEvents.length,
             hasMore: false,
             limitReached: true,
+            lastActivityAt: 1_800_000_000,
           };
         },
         async appendEvents() {
@@ -201,7 +215,13 @@ describe('Event limit & expired outbox cleanup lifecycle', () => {
             serverEvents.push({ seq, ...ev });
             return { eventId: ev.eventId, seq };
           });
-          return { created: true, groupId, accepted, lastSeq: serverEvents.length };
+          return {
+            created: true,
+            groupId,
+            accepted,
+            lastSeq: serverEvents.length,
+            lastActivityAt: 1_800_000_000,
+          };
         },
         async listEvents(_groupId, _token, afterSeq) {
           return {
@@ -209,6 +229,7 @@ describe('Event limit & expired outbox cleanup lifecycle', () => {
             lastSeq: serverEvents.length,
             hasMore: false,
             limitReached: true,
+            lastActivityAt: 1_800_000_000,
           };
         },
         async appendEvents() {
@@ -256,13 +277,20 @@ describe('Event limit & expired outbox cleanup lifecycle', () => {
             groupId,
             accepted: events.map((ev, idx) => ({ eventId: ev.eventId, seq: idx + 1 })),
             lastSeq: events.length,
+            lastActivityAt: 1_800_000_000,
           };
         },
         async listEvents() {
           if (expiredOnServer) {
             throw new ApiError('http', 404, 'group_not_found', 'Expired');
           }
-          return { events: [], lastSeq: 3, hasMore: false, limitReached: false };
+          return {
+            events: [],
+            lastSeq: 3,
+            hasMore: false,
+            limitReached: false,
+            lastActivityAt: 1_800_000_000,
+          };
         },
         async appendEvents() {
           throw new ApiError('http', 404, 'group_not_found', 'Expired');

@@ -44,20 +44,24 @@ type CreateGroupResult struct {
 	Created  bool
 	Accepted []AcceptedEvent
 	LastSeq  int64
+	// LastActivityAt is the Unix time (seconds) of the latest write that stored a new event.
+	LastActivityAt int64
 }
 
 // AppendEventsResult summarizes the outcome of an AppendEvents operation.
 type AppendEventsResult struct {
-	Accepted []AcceptedEvent
-	LastSeq  int64
+	Accepted       []AcceptedEvent
+	LastSeq        int64
+	LastActivityAt int64
 }
 
 // ListEventsResult contains a paginated slice of persisted group events.
 type ListEventsResult struct {
-	Events       []Event
-	LastSeq      int64
-	HasMore      bool
-	LimitReached bool
+	Events         []Event
+	LastSeq        int64
+	LastActivityAt int64
+	HasMore        bool
+	LimitReached   bool
 }
 
 // Store defines the persistence contract for encrypted groups and events.

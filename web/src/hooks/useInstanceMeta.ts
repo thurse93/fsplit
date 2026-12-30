@@ -1,23 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { useAppServices } from '../context/appContext';
-import type { ActiveAnnouncement, InstanceLegalLinks } from '../sync/engine';
+import type { ActiveAnnouncement, InstanceLegalLinks, InstanceLimits } from '../sync/engine';
 import { EMPTY_INSTANCE_LEGAL_LINKS, InstanceMetaController } from './instanceMetaController';
 
 export interface UseInstanceMetaResult {
   readonly announcement: ActiveAnnouncement | null;
   readonly popularCurrencies: readonly string[] | undefined;
   readonly legal: InstanceLegalLinks;
+  readonly limits: InstanceLimits;
   readonly dismissAnnouncement: () => void;
 }
 
 /**
  * Loads `/api/v1/meta` at app startup, on foreground return (`visibilitychange`),
  * and on network reconnect (`online`). Announcements clear offline/on error,
- * popular currencies hydrate from IndexedDB cache, and legal links stay in memory
- * for the current session without IndexedDB persistence.
+ * popular currencies and instance limits hydrate from IndexedDB cache, and legal
+ * links stay in memory for the current session without IndexedDB persistence.
  */
 export function useInstanceMeta(): UseInstanceMetaResult {
-  const { engine, initialPopularCurrencies } = useAppServices();
+  const { engine, initialPopularCurrencies, initialInstanceLimits } = useAppServices();
+  const [limits, setLimits] = useState<InstanceLimits>(initialInstanceLimits);
   const [announcement, setAnnouncement] = useState<ActiveAnnouncement | null>(null);
   const [popularCurrencies, setPopularCurrencies] = useState<readonly string[] | undefined>(
     initialPopularCurrencies,
@@ -35,6 +37,7 @@ export function useInstanceMeta(): UseInstanceMetaResult {
       onAnnouncementChange: (next) => setAnnouncement(next),
       onPopularCurrenciesChange: (next) => setPopularCurrencies(next),
       onLegalChange: (next) => setLegal(next),
+      onLimitsChange: (next) => setLimits(next),
     });
     controllerRef.current = controller;
 
@@ -66,5 +69,5 @@ export function useInstanceMeta(): UseInstanceMetaResult {
     void controllerRef.current?.dismiss();
   }, []);
 
-  return { announcement, popularCurrencies, legal, dismissAnnouncement };
+  return { announcement, popularCurrencies, legal, limits, dismissAnnouncement };
 }

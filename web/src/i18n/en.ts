@@ -31,6 +31,7 @@ export const en = {
   'home.statusLocalPendingCount': 'Local only · {{count}} pending',
   'home.statusPendingCount': '{{count}} pending',
   'home.statusExpired': 'Expired · Read-only',
+  'home.lifecycleWarningLabel': 'Needs your attention',
 
   'openLink.title': 'Open group via link',
   'openLink.description': 'Paste group link to open it directly in the app.',
@@ -101,6 +102,13 @@ export const en = {
   'group.expiredBannerTitle': 'Group is read-only',
   'group.expiredBannerBody':
     'This group is read-only because it expired on the server or reached its event limit. Local entries remain available to view.',
+  'group.lifecycleBannerTitle': 'Do you still need this group?',
+  'group.lifecycleBannerInactivity':
+    'It will soon be removed from the server due to inactivity. If you no longer need it, remove it from this device. If you do, make a synced change to keep it – just opening it is not enough.',
+  'group.lifecycleBannerEventLimit':
+    'It is almost full and will soon become read-only. If you no longer need it, remove it from this device.',
+  'group.lifecycleBannerBoth':
+    'It is almost full and will soon be removed from the server due to inactivity. If you no longer need it, remove it from this device. If you do, make a synced change to keep it on the server – just opening it is not enough.',
   'group.corruptEventsBannerTitle': 'Some entries could not be read',
   'group.corruptEventsBannerBodyOne':
     '1 corrupted entry was skipped during sync. All other group data remains available.',

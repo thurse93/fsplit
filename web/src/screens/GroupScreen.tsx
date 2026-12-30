@@ -27,8 +27,9 @@ import {
   type SettlementEntry,
 } from '../domain';
 import { useI18n } from '../i18n';
-import type { LoadedGroup, SyncOutcome } from '../sync/engine';
+import type { InstanceLimits, LoadedGroup, SyncOutcome } from '../sync/engine';
 import { needsIdentitySelection, resolveGroupHeaderStatus } from './groupViewModel';
+import { resolveLifecycleWarning } from './lifecycleWarnings';
 import { BalancesPanel } from './group/BalancesPanel';
 import { ExpenseFeed, FEED_WINDOW_SIZE } from './group/ExpenseFeed';
 
@@ -37,6 +38,7 @@ export interface GroupScreenProps {
   readonly initialLoaded: LoadedGroup;
   readonly initialSyncNeeded: boolean;
   readonly banner?: ComponentChildren;
+  readonly limits: InstanceLimits;
   readonly onBackToOverview: () => void;
 }
 
@@ -53,6 +55,7 @@ export function GroupScreen({
   initialLoaded,
   initialSyncNeeded,
   banner,
+  limits,
   onBackToOverview,
 }: GroupScreenProps) {
   const { storage, engine } = useAppServices();
@@ -385,6 +388,7 @@ export function GroupScreen({
 
   const { group, state, pendingCount } = loaded;
   const isExpired = group.status === 'expired';
+  const lifecycleWarning = resolveLifecycleWarning(group, limits, Date.now());
   const displayName = state.name || group.cachedName || t('home.unnamedGroup');
   const showIdentityModal = needsIdentitySelection(group, state);
 
@@ -580,6 +584,25 @@ export function GroupScreen({
               <div>
                 <p class="font-semibold">{t('group.expiredBannerTitle')}</p>
                 <p class="mt-0.5 leading-relaxed">{t('group.expiredBannerBody')}</p>
+              </div>
+            </div>
+          ) : null}
+
+          {lifecycleWarning ? (
+            <div
+              role="status"
+              class="flex items-start gap-2.5 rounded-2xl border border-amber-300/80 bg-amber-50 px-4 py-3 text-start text-xs text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/35 dark:text-amber-200"
+            >
+              <AlertTriangleIcon class="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" />
+              <div>
+                <p class="font-semibold">{t('group.lifecycleBannerTitle')}</p>
+                <p class="mt-0.5 leading-relaxed">
+                  {lifecycleWarning.inactivity && lifecycleWarning.eventLimit
+                    ? t('group.lifecycleBannerBoth')
+                    : lifecycleWarning.inactivity
+                      ? t('group.lifecycleBannerInactivity')
+                      : t('group.lifecycleBannerEventLimit')}
+                </p>
               </div>
             </div>
           ) : null}

@@ -258,6 +258,7 @@ export async function importLinksIntoStorage(
       secret: entry.secret,
       status: 'active',
       lastSyncedSeq: 0,
+      lastActivityAt: null,
       cachedName: entry.name,
       cachedCurrency: '',
       // Preserve import order slightly so the first exported group remains on top.

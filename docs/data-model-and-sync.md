@@ -168,7 +168,9 @@ The browser stores:
 - cached display metadata;
 - confirmed encrypted events;
 - local outbox events;
-- projected group state; and
+- projected group state;
+- the last observed inactivity timestamp and instance limits for lifecycle
+  warnings; and
 - local-only settings such as language and device participant identity.
 
 IndexedDB is the source for local rendering. Cached names are not a substitute
