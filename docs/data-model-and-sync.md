@@ -184,7 +184,6 @@ Reading events does not reset inactivity.
 
 Only a successful write updates inactivity:
 
-- creating a group;
 - appending at least one new event; or
 - the idempotent path that stores a missing initial event.
 
