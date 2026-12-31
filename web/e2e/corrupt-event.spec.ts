@@ -147,7 +147,8 @@ test('shows corrupted status screen instead of endless loading when group.init c
   });
   await waitForHeaderStatus(pageA, 'Synced');
 
-  const contextB = await createDeviceContext(browser, testInfo);
+  // Ensure Playwright intercepts the first events request instead of the PWA worker.
+  const contextB = await createDeviceContext(browser, testInfo, { serviceWorkers: 'block' });
   try {
     const pageB = await contextB.newPage();
     const errorsB = attachErrorCollectors(pageB);

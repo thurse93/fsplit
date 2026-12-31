@@ -43,57 +43,62 @@ test('omits legal footer by default, shows About fsplit, and opens licenses dril
   errors.expectNoErrors();
 });
 
-test('renders operator legal links in Home footer and About section when configured', async ({
-  page,
-}) => {
-  const errors = attachErrorCollectors(page);
+test.describe('operator legal links configured through the API', () => {
+  // The metadata mock must intercept the request before the PWA worker does.
+  test.use({ serviceWorkers: 'block' });
 
-  await page.route('**/api/v1/meta', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        protocolVersion: 1,
-        announcement: null,
-        legal: {
-          privacyUrl: 'https://example.org/privacy',
-          legalUrl: 'https://example.org/legal',
-        },
-      }),
+  test('renders operator legal links in Home footer and About section when configured', async ({
+    page,
+  }) => {
+    const errors = attachErrorCollectors(page);
+
+    await page.route('**/api/v1/meta', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          protocolVersion: 1,
+          announcement: null,
+          legal: {
+            privacyUrl: 'https://example.org/privacy',
+            legalUrl: 'https://example.org/legal',
+          },
+        }),
+      });
     });
+
+    await page.goto('/');
+
+    const footer = page.locator('footer');
+    await expect(footer).toBeVisible();
+
+    const footerPrivacy = footer.getByRole('link', { name: 'Privacy' });
+    await expect(footerPrivacy).toHaveAttribute('href', 'https://example.org/privacy');
+    await expect(footerPrivacy).toHaveAttribute('referrerpolicy', 'no-referrer');
+    await expect(footerPrivacy).not.toHaveAttribute('target', '_blank');
+
+    const footerLegal = footer.getByRole('link', { name: 'Legal' });
+    await expect(footerLegal).toHaveAttribute('href', 'https://example.org/legal');
+    await expect(footerLegal).toHaveAttribute('referrerpolicy', 'no-referrer');
+    await expect(footerLegal).not.toHaveAttribute('target', '_blank');
+
+    // Verify links are mirrored in App settings -> About fsplit.
+    await page.getByRole('button', { name: 'Open app settings' }).click();
+    const aboutSection = page
+      .getByRole('dialog', { name: 'App settings' })
+      .locator('section[aria-label="About fsplit"]');
+
+    await expect(aboutSection.getByRole('link', { name: 'Privacy' })).toHaveAttribute(
+      'href',
+      'https://example.org/privacy',
+    );
+    await expect(aboutSection.getByRole('link', { name: 'Legal' })).toHaveAttribute(
+      'href',
+      'https://example.org/legal',
+    );
+
+    errors.expectNoErrors();
   });
-
-  await page.goto('/');
-
-  const footer = page.locator('footer');
-  await expect(footer).toBeVisible();
-
-  const footerPrivacy = footer.getByRole('link', { name: 'Privacy' });
-  await expect(footerPrivacy).toHaveAttribute('href', 'https://example.org/privacy');
-  await expect(footerPrivacy).toHaveAttribute('referrerpolicy', 'no-referrer');
-  await expect(footerPrivacy).not.toHaveAttribute('target', '_blank');
-
-  const footerLegal = footer.getByRole('link', { name: 'Legal' });
-  await expect(footerLegal).toHaveAttribute('href', 'https://example.org/legal');
-  await expect(footerLegal).toHaveAttribute('referrerpolicy', 'no-referrer');
-  await expect(footerLegal).not.toHaveAttribute('target', '_blank');
-
-  // Verify links are mirrored in App settings -> About fsplit.
-  await page.getByRole('button', { name: 'Open app settings' }).click();
-  const aboutSection = page
-    .getByRole('dialog', { name: 'App settings' })
-    .locator('section[aria-label="About fsplit"]');
-
-  await expect(aboutSection.getByRole('link', { name: 'Privacy' })).toHaveAttribute(
-    'href',
-    'https://example.org/privacy',
-  );
-  await expect(aboutSection.getByRole('link', { name: 'Legal' })).toHaveAttribute(
-    'href',
-    'https://example.org/legal',
-  );
-
-  errors.expectNoErrors();
 });
 
 test('serves /THIRD_PARTY_NOTICES.txt offline via Service Worker precache', async ({

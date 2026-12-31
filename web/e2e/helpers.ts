@@ -52,6 +52,7 @@ export function attachErrorCollectors(page: Page): ErrorCollectors {
 export async function createDeviceContext(
   browser: Browser,
   testInfo: TestInfo,
+  options: { readonly serviceWorkers?: 'allow' | 'block' } = {},
 ): Promise<BrowserContext> {
   const {
     baseURL,
@@ -73,6 +74,7 @@ export async function createDeviceContext(
     hasTouch,
     deviceScaleFactor,
     userAgent,
+    serviceWorkers: options.serviceWorkers,
   });
 }
 

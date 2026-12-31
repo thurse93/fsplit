@@ -1,6 +1,9 @@
 import { expect, type Locator, test } from '@playwright/test';
 import { attachErrorCollectors, createGroup, waitForHeaderStatus } from './helpers';
 
+// API route mocks in this spec must run before the PWA worker can claim the page.
+test.use({ serviceWorkers: 'block' });
+
 test('Escape closes only the confirm dialog and restores focus', async ({ page }) => {
   const errors = attachErrorCollectors(page);
 

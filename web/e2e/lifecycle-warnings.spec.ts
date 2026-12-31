@@ -24,8 +24,8 @@ test('warns about approaching lifecycle limits until the group expires', async (
   let metaReachable = true;
 
   // The server runs with a 365 day TTL; a 5 event limit is only advertised to the client.
-  const newDevice = async () => {
-    const context = await createDeviceContext(browser, testInfo);
+  const newDevice = async (serviceWorkers: 'allow' | 'block' = 'allow') => {
+    const context = await createDeviceContext(browser, testInfo, { serviceWorkers });
     contexts.push(context);
     await context.route('**/api/v1/meta', (route) =>
       metaReachable
@@ -54,18 +54,21 @@ test('warns about approaching lifecycle limits until the group expires', async (
     await waitForHeaderStatus(pageA, 'Synced');
     ageGroup(groupUrl);
 
-    const b = await newDevice();
+    const b = await newDevice('block');
     await openGroupAndSelectIdentity(b.page, groupUrl, 'Sam');
+    await waitForHeaderStatus(b.page, 'Synced');
     await expect(b.page.getByText(BANNER_TITLE)).toBeVisible();
     await expect(b.page.getByText(INACTIVITY_ONLY)).toBeVisible();
 
     // A synced write resets inactivity and leaves only the event limit (4 of 5 used).
     await addExpense(b.page, { amount: '10.00', description: 'Keep Alive' });
+    await waitForHeaderStatus(b.page, 'Synced');
     await expect(b.page.getByText(EVENT_LIMIT_ONLY)).toBeVisible();
 
     ageGroup(groupUrl);
     const c = await newDevice();
     await openGroupAndSelectIdentity(c.page, groupUrl, 'Sam');
+    await waitForHeaderStatus(c.page, 'Synced');
     await expect(c.page.getByText(BOTH)).toBeVisible();
 
     // The last observation survives an offline restart. This comes last because WebKit
