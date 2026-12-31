@@ -107,6 +107,7 @@ test-e2e-webkit: build-web
 	fi; \
 	echo "Running WebKit E2E tests in $$image..."; \
 	docker run "$$@" \
+		-e CI \
 		-e HOME=/tmp \
 		-e XDG_CACHE_HOME=/tmp/.cache \
 		-e XDG_CONFIG_HOME=/tmp/.config \
