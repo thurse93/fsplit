@@ -74,7 +74,7 @@ jq -e \
     (.workflow == "Release Candidate") and
     (.workflow_run_id | tonumber) == $run_id and
     (.attempt | tonumber) == $attempt and
-    (.commit | test("^[0-9a-f]{40}$")) and
+    (.commit | test("^([0-9a-f]{40}|[0-9a-f]{64})$")) and
     (.version | test("^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$")) and
     (.manifest_digest | test("^sha256:[0-9a-f]{64}$")) and
     (.staging_tag | test("^staging-[0-9]+-[0-9]+$"))
