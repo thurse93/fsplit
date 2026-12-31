@@ -386,7 +386,7 @@ export function BottomSheet({
       >
         <div
           aria-hidden="true"
-          class="relative flex shrink-0 select-none items-center justify-center py-1"
+          class="relative flex shrink-0 select-none items-center justify-center py-2"
           data-testid="bottom-sheet-drag-handle"
           onPointerDown={(event) => {
             if (
@@ -460,7 +460,7 @@ export function BottomSheet({
           />
         </div>
 
-        <div class="flex shrink-0 items-center justify-between gap-2 border-b border-zinc-200/80 px-4 py-0 dark:border-zinc-800">
+        <div class="flex shrink-0 items-center justify-between gap-2 border-b border-zinc-200/80 px-4 py-1 dark:border-zinc-800">
           <div class="flex min-w-0 flex-1 items-center gap-1.5">
             {headerStart}
             <h2

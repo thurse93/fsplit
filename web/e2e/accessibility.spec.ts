@@ -82,11 +82,15 @@ test('dragging a bottom sheet tracks the pull, fades the backdrop, and closes pa
   const handleRowBox = await sheet.getByTestId('bottom-sheet-drag-handle').boundingBox();
   const pillBox = await sheet.getByTestId('bottom-sheet-drag-pill').boundingBox();
   const hitAreaBox = await sheet.getByTestId('bottom-sheet-drag-hit-area').boundingBox();
-  if (!handleRowBox || !pillBox || !hitAreaBox) {
-    throw new Error('Bottom sheet drag handle or hit area is not visible');
+  const headerRowBox = await sheet
+    .getByRole('button', { name: 'Close' })
+    .evaluate((button) => button.parentElement?.getBoundingClientRect());
+  if (!handleRowBox || !pillBox || !hitAreaBox || !headerRowBox) {
+    throw new Error('Bottom sheet drag handle, header, or hit area is not visible');
   }
-  expect(handleRowBox.height).toBe(12);
+  expect(handleRowBox.height).toBe(20);
   expect(pillBox.height).toBe(4);
+  expect(headerRowBox.height).toBe(53);
   expect(hitAreaBox.width).toBeGreaterThanOrEqual(44);
   expect(hitAreaBox.height).toBeGreaterThanOrEqual(44);
 
