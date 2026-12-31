@@ -1,9 +1,6 @@
 import { expect, type Locator, test } from '@playwright/test';
 import { attachErrorCollectors, createGroup, waitForHeaderStatus } from './helpers';
 
-// API route mocks in this spec must run before the PWA worker can claim the page.
-test.use({ serviceWorkers: 'block' });
-
 test('Escape closes only the confirm dialog and restores focus', async ({ page }) => {
   const errors = attachErrorCollectors(page);
 
@@ -192,108 +189,113 @@ test('Arrow keys move focus between group tabs', async ({ page }) => {
   errors.expectNoErrors();
 });
 
-test('interactive controls meet 44px touch target minimum (except compact home footer)', async ({
-  page,
-}) => {
-  const errors = attachErrorCollectors(page);
+test.describe('touch targets with mocked metadata', () => {
+  // Keep the API mock ahead of the PWA worker without changing other accessibility tests.
+  test.use({ serviceWorkers: 'block' });
 
-  await page.route('**/api/v1/meta', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        protocolVersion: 1,
-        announcement: null,
-        legal: {
-          privacyUrl: 'https://example.org/privacy',
-          legalUrl: 'https://example.org/legal',
-        },
-      }),
+  test('interactive controls meet 44px touch target minimum (except compact home footer)', async ({
+    page,
+  }) => {
+    const errors = attachErrorCollectors(page);
+
+    await page.route('**/api/v1/meta', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          protocolVersion: 1,
+          announcement: null,
+          legal: {
+            privacyUrl: 'https://example.org/privacy',
+            legalUrl: 'https://example.org/legal',
+          },
+        }),
+      });
     });
+
+    await page.goto('/');
+
+    // Home footer stays intentionally compact and is explicitly exempted from the 44px check.
+    const footer = page.locator('footer');
+    await expect(footer).toBeVisible();
+    await expectTouchTargetsAtLeast44Px(page.locator('body'), { exemptHomeFooter: true });
+
+    // Mirrored operator links in App settings -> About fsplit must reach at least 44px.
+    await page.getByRole('button', { name: 'Open app settings' }).click();
+    const settingsDialog = page.getByRole('dialog', { name: 'App settings' });
+    await expect(settingsDialog).toBeVisible();
+    await expect
+      .poll(() => settingsDialog.evaluate((element) => getComputedStyle(element).translate))
+      .toBe('0px');
+    await expectTouchTargetsAtLeast44Px(settingsDialog);
+
+    const aboutSection = settingsDialog.locator('section[aria-label="About fsplit"]');
+    for (const linkName of ['Privacy', 'Legal'] as const) {
+      const link = aboutSection.getByRole('link', { name: linkName });
+      await link.scrollIntoViewIfNeeded();
+      await expect(link).toBeVisible();
+      const box = await link.boundingBox();
+      expect(box, `Expected bounding box for mirrored ${linkName} link`).not.toBeNull();
+      expect(box!.width).toBeGreaterThanOrEqual(44);
+      expect(box!.height).toBeGreaterThanOrEqual(44);
+    }
+
+    await settingsDialog.getByRole('button', { name: 'Close' }).click();
+    await expect(settingsDialog).toBeHidden();
+
+    // Create a group and verify the group header sync touch target and both tabs.
+    await createGroup(page, {
+      name: 'A11y Touch Targets',
+      selfName: 'Alex',
+      otherParticipants: ['Sam'],
+    });
+    await waitForHeaderStatus(page, 'Synced');
+
+    const header = page.locator('header');
+    const syncButton = header.getByRole('button', {
+      name: /Sync status:.*Tap to synchronize\./,
+    });
+    await expect(syncButton).toBeVisible();
+
+    // Heading semantics stay separated from the interactive overlay button.
+    await expect(syncButton.locator('h1')).toHaveCount(0);
+    const heading = header.locator('h1');
+    await expect(heading).toHaveText('A11y Touch Targets');
+
+    const syncBox = await syncButton.boundingBox();
+    const headingBox = await heading.boundingBox();
+    expect(syncBox).not.toBeNull();
+    expect(headingBox).not.toBeNull();
+    expect(syncBox!.width).toBeGreaterThanOrEqual(44);
+    expect(syncBox!.height).toBeGreaterThanOrEqual(44);
+    expect(syncBox!.y).toBeLessThanOrEqual(headingBox!.y + 1);
+    expect(syncBox!.y + syncBox!.height).toBeGreaterThanOrEqual(
+      headingBox!.y + headingBox!.height - 1,
+    );
+
+    // Clicking the expanded header area triggers a manual sync.
+    const manualSyncResponse = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'GET' &&
+        /\/api\/v1\/groups\/[^/]+\/events(?:\?|$)/.test(response.url()) &&
+        response.status() === 200,
+    );
+    await syncButton.click();
+    await manualSyncResponse;
+    await waitForHeaderStatus(page, 'Synced');
+
+    await expectTouchTargetsAtLeast44Px(page.locator('body'));
+
+    await page.getByRole('tab', { name: 'Balances' }).click();
+    await expectTouchTargetsAtLeast44Px(page.locator('body'));
+
+    // Return to non-empty Home screen (with group row, FAB, and compact operator footer).
+    await page.getByRole('button', { name: 'Back to group overview' }).click();
+    await expect(footer).toBeVisible();
+    await expectTouchTargetsAtLeast44Px(page.locator('body'), { exemptHomeFooter: true });
+
+    errors.expectNoErrors();
   });
-
-  await page.goto('/');
-
-  // Home footer stays intentionally compact and is explicitly exempted from the 44px check.
-  const footer = page.locator('footer');
-  await expect(footer).toBeVisible();
-  await expectTouchTargetsAtLeast44Px(page.locator('body'), { exemptHomeFooter: true });
-
-  // Mirrored operator links in App settings -> About fsplit must reach at least 44px.
-  await page.getByRole('button', { name: 'Open app settings' }).click();
-  const settingsDialog = page.getByRole('dialog', { name: 'App settings' });
-  await expect(settingsDialog).toBeVisible();
-  await expect
-    .poll(() => settingsDialog.evaluate((element) => getComputedStyle(element).translate))
-    .toBe('0px');
-  await expectTouchTargetsAtLeast44Px(settingsDialog);
-
-  const aboutSection = settingsDialog.locator('section[aria-label="About fsplit"]');
-  for (const linkName of ['Privacy', 'Legal'] as const) {
-    const link = aboutSection.getByRole('link', { name: linkName });
-    await link.scrollIntoViewIfNeeded();
-    await expect(link).toBeVisible();
-    const box = await link.boundingBox();
-    expect(box, `Expected bounding box for mirrored ${linkName} link`).not.toBeNull();
-    expect(box!.width).toBeGreaterThanOrEqual(44);
-    expect(box!.height).toBeGreaterThanOrEqual(44);
-  }
-
-  await settingsDialog.getByRole('button', { name: 'Close' }).click();
-  await expect(settingsDialog).toBeHidden();
-
-  // Create a group and verify the group header sync touch target and both tabs.
-  await createGroup(page, {
-    name: 'A11y Touch Targets',
-    selfName: 'Alex',
-    otherParticipants: ['Sam'],
-  });
-  await waitForHeaderStatus(page, 'Synced');
-
-  const header = page.locator('header');
-  const syncButton = header.getByRole('button', {
-    name: /Sync status:.*Tap to synchronize\./,
-  });
-  await expect(syncButton).toBeVisible();
-
-  // Heading semantics stay separated from the interactive overlay button.
-  await expect(syncButton.locator('h1')).toHaveCount(0);
-  const heading = header.locator('h1');
-  await expect(heading).toHaveText('A11y Touch Targets');
-
-  const syncBox = await syncButton.boundingBox();
-  const headingBox = await heading.boundingBox();
-  expect(syncBox).not.toBeNull();
-  expect(headingBox).not.toBeNull();
-  expect(syncBox!.width).toBeGreaterThanOrEqual(44);
-  expect(syncBox!.height).toBeGreaterThanOrEqual(44);
-  expect(syncBox!.y).toBeLessThanOrEqual(headingBox!.y + 1);
-  expect(syncBox!.y + syncBox!.height).toBeGreaterThanOrEqual(
-    headingBox!.y + headingBox!.height - 1,
-  );
-
-  // Clicking the expanded header area triggers a manual sync.
-  const manualSyncResponse = page.waitForResponse(
-    (response) =>
-      response.request().method() === 'GET' &&
-      /\/api\/v1\/groups\/[^/]+\/events(?:\?|$)/.test(response.url()) &&
-      response.status() === 200,
-  );
-  await syncButton.click();
-  await manualSyncResponse;
-  await waitForHeaderStatus(page, 'Synced');
-
-  await expectTouchTargetsAtLeast44Px(page.locator('body'));
-
-  await page.getByRole('tab', { name: 'Balances' }).click();
-  await expectTouchTargetsAtLeast44Px(page.locator('body'));
-
-  // Return to non-empty Home screen (with group row, FAB, and compact operator footer).
-  await page.getByRole('button', { name: 'Back to group overview' }).click();
-  await expect(footer).toBeVisible();
-  await expectTouchTargetsAtLeast44Px(page.locator('body'), { exemptHomeFooter: true });
-
-  errors.expectNoErrors();
 });
 async function expectTouchTargetsAtLeast44Px(
   root: Locator,
