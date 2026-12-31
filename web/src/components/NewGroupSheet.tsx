@@ -108,18 +108,17 @@ export function NewGroupSheet({
     onSelect: handleSelectCurrency,
   });
 
-  // Reset form state whenever the sheet opens or closes so reopening always starts on the form.
+  // Reset before the next opening so initial focus cannot race with a late form reset.
   useEffect(() => {
-    if (!open) {
-      setCurrencyPickerOpen(false);
-      currencyPicker.resetQuery();
+    if (open) {
+      setCurrencyCode(defaultCurrencyCodeRef.current);
       return;
     }
 
-    setName('');
-    setCurrencyCode(defaultCurrencyCodeRef.current);
     setCurrencyPickerOpen(false);
     currencyPicker.resetQuery();
+    setName('');
+    setCurrencyCode(defaultCurrencyCodeRef.current);
     setSelfName('');
     setOtherParticipants([]);
     setParticipantDraft('');
