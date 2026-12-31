@@ -179,7 +179,8 @@ jobs:
           staging_tag="staging-${{ github.run_id }}-${{ github.run_attempt }}"
           manifest="${IMAGE_NAME}:${staging_tag}"
 
-          inspected_digest="$(docker buildx imagetools inspect "$manifest" | awk '/^Digest:/ { print $2; exit }')"
+          manifest_output="$(docker buildx imagetools inspect "$manifest" | tee /dev/stderr)"
+          inspected_digest="$(awk '/^Digest:/ { print $2; exit }' <<< "$manifest_output")"
           if [[ "$inspected_digest" != "$digest" ]]; then
             echo "Staging tag resolves to '$inspected_digest', expected '$digest'." >&2
             exit 1
