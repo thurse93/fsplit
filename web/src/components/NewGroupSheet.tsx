@@ -73,8 +73,6 @@ export function NewGroupSheet({
     () => getDefaultCurrencyCode(popularCurrencyCodes),
     [popularCurrencyCodes],
   );
-  const defaultCurrencyCodeRef = useRef(defaultCurrencyCode);
-  defaultCurrencyCodeRef.current = defaultCurrencyCode;
 
   const [name, setName] = useState('');
   const [currencyCode, setCurrencyCode] = useState(() => defaultCurrencyCode);
@@ -110,22 +108,19 @@ export function NewGroupSheet({
 
   // Reset before the next opening so initial focus cannot race with a late form reset.
   useEffect(() => {
-    if (open) {
-      setCurrencyCode(defaultCurrencyCodeRef.current);
-      return;
-    }
+    if (open) return;
 
     setCurrencyPickerOpen(false);
     currencyPicker.resetQuery();
     setName('');
-    setCurrencyCode(defaultCurrencyCodeRef.current);
+    setCurrencyCode(defaultCurrencyCode);
     setSelfName('');
     setOtherParticipants([]);
     setParticipantDraft('');
     setErrors({});
     setSubmitError(null);
     setSubmitting(false);
-  }, [open, currencyPicker.resetQuery]);
+  }, [open, defaultCurrencyCode, currencyPicker.resetQuery]);
 
   // Manage focus transitions when drilling into and returning from the currency picker view.
   useEffect(() => {
