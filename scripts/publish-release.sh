@@ -186,8 +186,10 @@ docker buildx imagetools create \
   --tag "$image_name:latest" \
   "$image_name@$digest"
 
-promoted_version_digest="$(docker buildx imagetools inspect "$image_name:$version" | awk '/^Digest:/ { print $2; exit }')"
-promoted_latest_digest="$(docker buildx imagetools inspect "$image_name:latest" | awk '/^Digest:/ { print $2; exit }')"
+promoted_version_output="$(docker buildx imagetools inspect "$image_name:$version" | tee /dev/stderr)"
+promoted_version_digest="$(awk '/^Digest:/ { print $2; exit }' <<< "$promoted_version_output")"
+promoted_latest_output="$(docker buildx imagetools inspect "$image_name:latest" | tee /dev/stderr)"
+promoted_latest_digest="$(awk '/^Digest:/ { print $2; exit }' <<< "$promoted_latest_output")"
 if [[ "$promoted_version_digest" != "$digest" || "$promoted_latest_digest" != "$digest" ]]; then
   echo "Promoted image tags do not resolve to candidate digest '$digest'." >&2
   exit 1
