@@ -26,7 +26,7 @@ export function OpenGroupLinkSheet({ open, onClose, onOpenGroup }: OpenGroupLink
   const [error, setError] = useState<OpenGroupLinkError | null>(null);
 
   useEffect(() => {
-    if (open) {
+    if (!open) {
       setRawLink('');
       setError(null);
     }

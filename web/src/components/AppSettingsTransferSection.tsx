@@ -65,10 +65,6 @@ export function AppSettingsTransferSection({
     }
 
     let cancelled = false;
-    setExportFeedback(null);
-    setImportFeedback(null);
-    setImportText('');
-    setImporting(false);
 
     void storage
       .listGroups()
