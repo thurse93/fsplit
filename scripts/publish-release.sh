@@ -111,7 +111,8 @@ if ! git merge-base --is-ancestor "$commit" "origin/$default_branch"; then
   exit 1
 fi
 
-inspected_digest="$(docker buildx imagetools inspect "$expected_ref" | awk '/^Digest:/ { print $2; exit }')"
+manifest_output="$(docker buildx imagetools inspect "$expected_ref" | tee /dev/stderr)"
+inspected_digest="$(awk '/^Digest:/ { print $2; exit }' <<< "$manifest_output")"
 if [[ "$inspected_digest" != "$digest" ]]; then
   echo "Staging manifest resolves to '$inspected_digest', expected '$digest'." >&2
   exit 1
