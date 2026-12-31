@@ -13,6 +13,7 @@ interface WebAppManifest {
   readonly short_name?: string;
   readonly display?: string;
   readonly start_url?: string;
+  readonly theme_color?: string;
   readonly icons?: readonly WebAppManifestIcon[];
 }
 
@@ -67,6 +68,7 @@ test('serves manifest, icons, sw.js cache headers, and precaches static assets w
   expect(manifest.name).toBe('fsplit');
   expect(manifest.display).toBe('standalone');
   expect(manifest.start_url).toBe('/');
+  expect(manifest.theme_color).toBe('#09090b');
   expect(manifest.icons?.some((icon) => icon.sizes === '192x192')).toBe(true);
   expect(manifest.icons?.some((icon) => icon.sizes === '512x512' && icon.purpose === 'any')).toBe(
     true,
@@ -100,6 +102,12 @@ test('serves manifest, icons, sw.js cache headers, and precaches static assets w
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'fsplit' })).toBeVisible();
   await expect(page.locator('link[rel="manifest"]')).toHaveCount(1);
+  await expect(
+    page.locator('meta[name="theme-color"][media="(prefers-color-scheme: light)"]'),
+  ).toHaveAttribute('content', '#ffffff');
+  await expect(
+    page.locator('meta[name="theme-color"][media="(prefers-color-scheme: dark)"]'),
+  ).toHaveAttribute('content', '#09090b');
 
   await waitForControllingServiceWorker(page);
 

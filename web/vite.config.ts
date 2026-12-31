@@ -115,7 +115,7 @@ export default defineConfig({
         start_url: '/',
         scope: '/',
         display: 'standalone',
-        theme_color: '#ffffff',
+        theme_color: '#09090b',
         background_color: '#ffffff',
         icons: [
           {
