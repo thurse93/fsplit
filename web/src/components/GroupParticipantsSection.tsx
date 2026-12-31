@@ -436,11 +436,6 @@ export function GroupParticipantsSection({
                         </div>
                       ) : null}
                     </div>
-                    {!isExpired && deleteBlockReason === 'referenced' ? (
-                      <p class="text-xs text-zinc-500 dark:text-zinc-400">
-                        {t('groupSettings.deleteBlockedHint')}
-                      </p>
-                    ) : null}
                   </div>
                 )}
               </li>
