@@ -1821,7 +1821,6 @@ export class SyncEngine {
       if (error instanceof BatchLimitError) {
         await this.storage.markBatchBlocked(groupId, historyGeneration, error.batch);
       }
-      await this.storage.setServerLimitReached(groupId, true, historyGeneration);
       let finalPull: PullAllResult | undefined;
       if (transition.runFinalPull) {
         try {
@@ -1843,6 +1842,28 @@ export class SyncEngine {
           if (finalPullError instanceof StaleSyncError) {
             throw finalPullError;
           }
+          if (finalPullError instanceof ApiError) {
+            if (finalPullError.isNotFound) {
+              const latest = await this.storage.getGroup(groupId);
+              return this.handleSyncApiError(
+                groupId,
+                keys,
+                finalPullError,
+                currentStatus,
+                Math.max(lastSyncedSeq, latest?.lastSyncedSeq ?? 0),
+                hasSeenInit,
+                pulledMetadataPatch,
+                historyGeneration,
+              );
+            }
+            return {
+              status: 'offline_or_error',
+              groupStatus: currentStatus,
+              pendingCount: await this.storage.countOutboxEvents(groupId),
+              error: finalPullError,
+            };
+          }
+          throw finalPullError;
         }
       }
       const latestGroup = await this.storage.getGroup(groupId);

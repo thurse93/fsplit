@@ -64,6 +64,20 @@ describe('needsIdentitySelection', () => {
 });
 
 describe('resolveGroupHeaderStatus', () => {
+  it('shows a failed final pull instead of hiding it behind the limit status', () => {
+    expect(
+      resolveGroupHeaderStatus({
+        groupStatus: 'active',
+        serverLimitReached: true,
+        blockedBatchEventIds: ['a'],
+        pendingCount: 1,
+        syncing: false,
+        lastOutcome: { status: 'offline_or_error' },
+        operationFailed: false,
+      }),
+    ).toEqual({ kind: 'offline', pendingCount: 1, tappable: true });
+  });
+
   it('retains the pending count alongside the event limit', () => {
     const base = {
       groupStatus: 'active' as const,

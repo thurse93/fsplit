@@ -997,31 +997,6 @@ export class FsplitStorage {
     return updated;
   }
 
-  async setServerLimitReached(
-    groupId: string,
-    reached: boolean,
-    expectedGeneration?: number,
-  ): Promise<GroupRecord | undefined> {
-    const tx = this.db.transaction('groups', 'readwrite');
-    const groupStore = tx.objectStore('groups');
-    const group = await groupStore.get(groupId);
-    if (!group) {
-      await tx.done;
-      return undefined;
-    }
-    if (
-      group.rebuildRequired ||
-      (expectedGeneration !== undefined && (group.historyGeneration ?? 0) !== expectedGeneration)
-    ) {
-      await tx.done;
-      throw new StaleSyncError();
-    }
-    const updated = applyMetadataPatch(group, { serverLimitReached: reached });
-    await groupStore.put(updated);
-    await tx.done;
-    return updated;
-  }
-
   async beginHistoryRebuild(
     groupId: string,
     expectedGeneration: number,

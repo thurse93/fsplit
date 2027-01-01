@@ -73,14 +73,6 @@ export function resolveGroupHeaderStatus(input: ResolveHeaderStatusInput): Group
     return { kind: 'syncing', tappable: false };
   }
 
-  if (input.serverLimitReached) {
-    return { kind: 'event_limit', pendingCount: input.pendingCount, tappable: true };
-  }
-
-  if (input.blockedBatchEventIds?.length && input.pendingCount > 0) {
-    return { kind: 'batch_blocked', pendingCount: input.pendingCount, tappable: true };
-  }
-
   if (input.operationFailed) {
     return {
       kind: 'failed',
@@ -93,6 +85,18 @@ export function resolveGroupHeaderStatus(input: ResolveHeaderStatusInput): Group
     return { kind: 'conflict', tappable: true };
   }
 
+  if (input.lastOutcome?.status === 'offline_or_error' && input.groupStatus === 'active') {
+    return { kind: 'offline', pendingCount: input.pendingCount, tappable: true };
+  }
+
+  if (input.serverLimitReached) {
+    return { kind: 'event_limit', pendingCount: input.pendingCount, tappable: true };
+  }
+
+  if (input.blockedBatchEventIds?.length && input.pendingCount > 0) {
+    return { kind: 'batch_blocked', pendingCount: input.pendingCount, tappable: true };
+  }
+
   if (input.groupStatus === 'local_pending') {
     if (input.lastOutcome?.status === 'offline_or_error') {
       return {
@@ -103,14 +107,6 @@ export function resolveGroupHeaderStatus(input: ResolveHeaderStatusInput): Group
     }
     return {
       kind: 'local_pending',
-      pendingCount: input.pendingCount,
-      tappable: true,
-    };
-  }
-
-  if (input.lastOutcome?.status === 'offline_or_error') {
-    return {
-      kind: 'offline',
       pendingCount: input.pendingCount,
       tappable: true,
     };

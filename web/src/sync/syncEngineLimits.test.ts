@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import { encryptEvent } from '../crypto';
 import type { DomainEventPayload } from '../domain';
-import { openFsplitStorage } from '../storage';
+import { openFsplitStorage, StaleSyncError } from '../storage';
 import {
   ApiError,
   FetchApiClient,
@@ -13,6 +13,90 @@ import {
 import { MockServer, mockSeqMark } from './syncTestFixtures';
 
 describe('Event limit & expired group lifecycle', () => {
+  it.each([
+    ['network', new ApiError('network', null, 'network_error', 'Network unavailable.')],
+    ['server', new ApiError('http', 503, 'unavailable', 'Server unavailable.')],
+    ['not found', new ApiError('http', 404, 'group_not_found', 'Group not found.')],
+    ['history conflict', new ApiError('http', 409, 'history_conflict', 'History changed.')],
+    ['stale generation', new StaleSyncError()],
+    ['unexpected error', new Error('Invalid response.')],
+  ] as const)(
+    'handles a %s error from the final pull after a rejected batch',
+    async (kind, finalPullError) => {
+      const storage = await openFsplitStorage(`test-limit-final-pull-${crypto.randomUUID()}`);
+      try {
+        const server = new MockServer();
+        const base = new FetchApiClient({
+          fetchFn: server.fetchFn,
+          baseUrl: 'https://fsplit.test',
+        });
+        let pulls = 0;
+        const api: FsplitApiClient = {
+          createGroup: (groupId, token, events) => base.createGroup(groupId, token, events),
+          async listEvents(groupId, token, after, limit, known) {
+            pulls += 1;
+            if (pulls === 2) throw finalPullError;
+            return base.listEvents(groupId, token, after, limit, known);
+          },
+          appendEvents: (groupId, token, events, known) =>
+            base.appendEvents(groupId, token, events, known),
+          fetchMeta: () => base.fetchMeta(),
+        };
+        const engine = new SyncEngine({ storage, api });
+        const created = await engine.createLocalGroup({
+          name: 'Final pull error',
+          currencyCode: 'EUR',
+          minorUnitDigits: 2,
+          participantNames: ['Alex', 'Sam'],
+          selfParticipantIndex: 0,
+        });
+        await engine.syncGroup(created.group.groupId);
+        server.groupMaxEvents = 4;
+        const pending = await engine.enqueueGroupEvents(
+          created.group.groupId,
+          [
+            { type: 'group.meta.update', data: { name: 'First pending change' } },
+            { type: 'group.meta.update', data: { name: 'Second pending change' } },
+          ],
+          0,
+        );
+
+        if (kind === 'unexpected error') {
+          await expect(engine.syncGroup(created.group.groupId)).rejects.toBe(finalPullError);
+        } else {
+          const outcome = await engine.syncGroup(created.group.groupId);
+          if (kind === 'not found') {
+            expect(outcome).toEqual({ status: 'expired', groupStatus: 'expired' });
+          } else if (kind === 'history conflict') {
+            expect(outcome).toMatchObject({
+              status: 'synced',
+              historyRebuilt: true,
+              discardedOutboxCount: 2,
+            });
+          } else if (kind === 'stale generation') {
+            expect(outcome).toMatchObject({ status: 'blocked', pendingCount: 2 });
+            expect(pulls).toBeGreaterThan(2);
+          } else {
+            expect(outcome).toMatchObject({
+              status: 'offline_or_error',
+              pendingCount: 2,
+              error: finalPullError,
+            });
+          }
+        }
+
+        if (kind === 'not found' || kind === 'history conflict') {
+          expect(await storage.listOutboxEvents(created.group.groupId)).toEqual([]);
+        } else {
+          expect(await storage.listOutboxEvents(created.group.groupId)).toEqual(pending);
+          expect((await storage.getGroup(created.group.groupId))?.serverLimitReached).toBe(false);
+        }
+      } finally {
+        storage.close();
+      }
+    },
+  );
+
   it('runs a best-effort final pull and preserves outbox when a push reaches the event limit', async () => {
     const storage = await openFsplitStorage(`test-limit-push-${crypto.randomUUID()}`);
     try {
