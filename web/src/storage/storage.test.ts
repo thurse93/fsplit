@@ -8,6 +8,7 @@ import {
   openFsplitStorage,
   parseAndValidateLinksImport,
   StorageError,
+  StaleSyncError,
   type GroupRecord,
   StoredGroupProjection,
 } from './index';
@@ -26,6 +27,7 @@ function makeEnvelope(eventId: string) {
     v: 1,
     iv: 'AAAAAAAAAAAAAAAA',
     payload: 'BBBBBBBBBBBBBBBBBBBBBBBB',
+    seqMark: 'AAAAAAAAAAAAAAAAAAAAAA',
   };
 }
 
@@ -171,7 +173,13 @@ describe('FsplitStorage', () => {
     const commitRes = await storage.commitPushedEvents(
       keys.groupId,
       outbox,
-      [{ eventId: '00000000-0000-4000-8000-000000000010', seq: 5 }],
+      [
+        {
+          eventId: '00000000-0000-4000-8000-000000000010',
+          seq: 5,
+          seqMark: 'AAAAAAAAAAAAAAAAAAAAAA',
+        },
+      ],
       2_000,
     );
     expect((await storage.getGroup(keys.groupId))?.lastActivityAt).toBe(2_000);
@@ -301,6 +309,7 @@ describe('FsplitStorage', () => {
         {
           groupId,
           seq: 1,
+          seqMark: 'AAAAAAAAAAAAAAAAAAAAAA',
           eventId: 'evt-1',
           v: 1,
           iv: 'iv-1',
@@ -451,7 +460,17 @@ describe('FsplitStorage', () => {
       );
       await storage.applyPulledEvents(
         'group-a',
-        [{ groupId: 'group-a', seq: 1, eventId: 'ev-a-1', v: 1, iv: 'iv0', payload: 'p0' }],
+        [
+          {
+            groupId: 'group-a',
+            seq: 1,
+            seqMark: 'AAAAAAAAAAAAAAAAAAAAAA',
+            eventId: 'ev-a-1',
+            v: 1,
+            iv: 'iv0',
+            payload: 'p0',
+          },
+        ],
         1,
         1_000,
       );
@@ -492,6 +511,76 @@ describe('FsplitStorage', () => {
     } finally {
       storage.close();
     }
+  });
+
+  it('invalidates stale sync commits during rebuild even when localOrder is reused', async () => {
+    const secret = generateGroupSecret();
+    const keys = await deriveGroupKeys(secret);
+    const group: GroupRecord = {
+      groupId: keys.groupId,
+      secret,
+      status: 'active',
+      lastSyncedSeq: 0,
+      lastActivityAt: null,
+      cachedName: 'Before rebuild',
+      cachedCurrency: 'EUR',
+      lastOpenedAt: 1_000,
+    };
+    const oldOutbox = await storage.createLocalGroup(group, [makeEnvelope('old-event')]);
+
+    const rebuild = await storage.beginHistoryRebuild(keys.groupId);
+    expect(rebuild).toEqual({ generation: 1, discardedOutboxCount: 1 });
+    expect(await storage.listConfirmedEvents(keys.groupId)).toEqual([]);
+    expect(await storage.listOutboxEvents(keys.groupId)).toEqual([]);
+
+    const rebuiltEvent = {
+      groupId: keys.groupId,
+      seq: 1,
+      ...makeEnvelope('server-event'),
+      seqMark: 'AAAAAAAAAAAAAAAAAAAAAA',
+    };
+    const projection: StoredGroupProjection = {
+      groupId: keys.groupId,
+      projectionVersion: PROJECTION_VERSION,
+      projectedSeq: 1,
+      nextOrderIndex: 0,
+      initialized: true,
+      name: 'After rebuild',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      createdAt: '2026-08-01T00:00:00Z',
+      participants: [],
+      entries: [],
+    };
+    await storage.completeHistoryRebuild(keys.groupId, rebuild!.generation, {
+      events: [rebuiltEvent],
+      lastSyncedSeq: 1,
+      lastActivityAt: 500,
+      serverLimitReached: false,
+      cachedName: 'After rebuild',
+      cachedCurrency: 'EUR',
+      projection,
+      selfParticipantId: null,
+    });
+
+    const newOutbox = await storage.enqueueOutboxEvents(keys.groupId, [makeEnvelope('new-event')]);
+    expect(newOutbox[0]?.localOrder).toBe(oldOutbox[0]?.localOrder);
+    await expect(
+      storage.commitPushedEvents(
+        keys.groupId,
+        oldOutbox,
+        [{ eventId: 'old-event', seq: 2, seqMark: 'AAAAAAAAAAAAAAAAAAAAAA' }],
+        600,
+        undefined,
+        0,
+      ),
+    ).rejects.toBeInstanceOf(StaleSyncError);
+
+    expect(await storage.listOutboxEvents(keys.groupId)).toEqual(newOutbox);
+    expect((await storage.listConfirmedEvents(keys.groupId)).map((event) => event.seq)).toEqual([
+      1,
+    ]);
+    expect((await storage.getGroup(keys.groupId))?.lastActivityAt).toBe(500);
   });
 
   it('returns undefined when the group does not exist', async () => {

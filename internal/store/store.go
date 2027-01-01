@@ -57,9 +57,10 @@ type AcceptedEvent struct {
 
 // CreateGroupResult summarizes the outcome of a CreateGroup operation.
 type CreateGroupResult struct {
-	Created  bool
-	Accepted []AcceptedEvent
-	LastSeq  int64
+	Created      bool
+	Accepted     []AcceptedEvent
+	LastSeq      int64
+	LimitReached bool
 	// LastActivityAt is the Unix time (seconds) of the latest write that stored a new event.
 	LastActivityAt int64
 }
@@ -69,6 +70,7 @@ type AppendEventsResult struct {
 	Accepted       []AcceptedEvent
 	LastSeq        int64
 	LastActivityAt int64
+	LimitReached   bool
 }
 
 // ListEventsResult contains a paginated slice of persisted group events.

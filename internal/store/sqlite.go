@@ -286,6 +286,7 @@ func (s *SQLiteStore) CreateGroup(ctx context.Context, groupID string, accessTok
 				Accepted:       accepted,
 				LastSeq:        newLastSeq,
 				LastActivityAt: lastActivityAt,
+				LimitReached:   s.isLimitReached(newLastSeq),
 			}, nil
 		}
 	}
@@ -318,6 +319,7 @@ func (s *SQLiteStore) CreateGroup(ctx context.Context, groupID string, accessTok
 		Accepted:       accepted,
 		LastSeq:        newLastSeq,
 		LastActivityAt: nowUnix,
+		LimitReached:   s.isLimitReached(newLastSeq),
 	}, nil
 }
 
@@ -473,6 +475,7 @@ func (s *SQLiteStore) AppendEvents(ctx context.Context, groupID string, accessTo
 		Accepted:       accepted,
 		LastSeq:        newLastSeq,
 		LastActivityAt: lastActivityAt,
+		LimitReached:   s.isLimitReached(newLastSeq),
 	}, nil
 }
 

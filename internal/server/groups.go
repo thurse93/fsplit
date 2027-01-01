@@ -71,12 +71,14 @@ type createGroupResponse struct {
 	Accepted       []acceptedEventResponse `json:"accepted"`
 	LastSeq        int64                   `json:"lastSeq"`
 	LastActivityAt int64                   `json:"lastActivityAt"`
+	LimitReached   bool                    `json:"limitReached"`
 }
 
 type appendEventsResponse struct {
 	Accepted       []acceptedEventResponse `json:"accepted"`
 	LastSeq        int64                   `json:"lastSeq"`
 	LastActivityAt int64                   `json:"lastActivityAt"`
+	LimitReached   bool                    `json:"limitReached"`
 }
 
 type eventResponse struct {
@@ -205,6 +207,7 @@ func handleCreateGroup(st store.Store, logger *slog.Logger, tagger *groupTagger)
 			Accepted:       toAcceptedResponses(res.Accepted),
 			LastSeq:        res.LastSeq,
 			LastActivityAt: res.LastActivityAt,
+			LimitReached:   res.LimitReached,
 		})
 	}
 }
@@ -368,6 +371,7 @@ func handleAppendEvents(st store.Store, logger *slog.Logger, tagger *groupTagger
 			Accepted:       toAcceptedResponses(res.Accepted),
 			LastSeq:        res.LastSeq,
 			LastActivityAt: res.LastActivityAt,
+			LimitReached:   res.LimitReached,
 		})
 	}
 }

@@ -33,6 +33,8 @@ export const de: Messages = {
   'home.statusLocalPendingCount': 'Nur lokal · {{count}} ausstehend',
   'home.statusPendingCount': '{{count}} ausstehend',
   'home.statusExpired': 'Abgelaufen · Nur Lesen',
+  'home.statusEventLimit': 'Event-Limit · Nur Lesen',
+  'home.statusRebuilding': 'Historie wird neu aufgebaut…',
   'home.lifecycleWarningLabel': 'Benötigt deine Aufmerksamkeit',
 
   'openLink.title': 'Gruppe per Link öffnen',
@@ -103,9 +105,26 @@ export const de: Messages = {
   'group.statusOfflinePendingCount': 'Offline · {{count}} ausstehend',
   'group.statusConflict': 'Sync-Konflikt · Nur lokal',
   'group.statusExpired': 'Nur Lesen',
+  'group.statusEventLimit': 'Event-Limit · Nur Lesen',
   'group.expiredBannerTitle': 'Gruppe im Nur-Lesen-Modus',
   'group.expiredBannerBody':
-    'Diese Gruppe ist schreibgeschützt, weil sie auf dem Server abgelaufen ist oder das Event-Limit erreicht hat. Lokale Einträge bleiben lesbar.',
+    'Diese Gruppe ist auf dem Server nicht mehr vorhanden. Lokale Einträge bleiben lesbar.',
+  'group.eventLimitBannerTitle': 'Gruppe vorübergehend schreibgeschützt',
+  'group.eventLimitBannerBody':
+    'Das Event-Limit des Servers ist erreicht. Die Gruppe bleibt synchronisierbar und wird wieder editierbar, wenn ein späterer Abgleich meldet, dass das Limit nicht mehr gilt.',
+  'group.historyRebuildTitle': 'Gruppenhistorie wird neu aufgebaut',
+  'group.historyRebuildBody':
+    'Die Server-Historie hat sich geändert. Sie wird erneut geladen und die Gruppe neu aufgebaut. Bis zum Abschluss sind Änderungen pausiert.',
+  'group.historyRebuildRetryHint':
+    'Die Historie konnte noch nicht neu aufgebaut werden. Die bestätigte lokale Historie bleibt bis zu einem erfolgreichen erneuten Versuch verborgen.',
+  'group.historyRebuildRetry': 'Historie erneut aufbauen',
+  'group.historyRebuildRetrying': 'Wird neu aufgebaut…',
+  'group.historyResetNoticeTitle': 'Server-Historie geändert',
+  'group.historyResetNoticeBody':
+    'Beim Neuaufbau wurden {{count}} nicht synchronisierte lokale Änderungen verworfen. Auch zuvor bestätigte Events können fehlen. Ein Restore ist nicht zwingend die Ursache.',
+  'group.historyResetNoticeBodyNone':
+    'Die Gruppe wurde anhand der aktuellen Server-Historie neu aufgebaut. Zuvor bestätigte Events können fehlen. Ein Restore ist nicht zwingend die Ursache.',
+  'group.historyResetNoticeDismissAriaLabel': 'Hinweis zur geänderten Historie schließen',
   'group.lifecycleBannerTitle': 'Brauchst du diese Gruppe noch?',
   'group.lifecycleBannerInactivity':
     'Sie wird wegen Inaktivität bald vom Server entfernt. Wenn du sie nicht mehr brauchst, entferne sie von diesem Gerät. Andernfalls nimm eine Änderung vor und synchronisiere sie – Öffnen allein genügt nicht.',
@@ -157,6 +176,8 @@ export const de: Messages = {
   'identity.addingSelfButton': 'Wird hinzugefügt…',
   'identity.limitReached':
     'Maximal {{max}} aktive Teilnehmer erreicht. Bitte wähle oben einen bestehenden Namen.',
+  'identity.readOnlyCreateDisabled':
+    'Diese Gruppe ist momentan schreibgeschützt. Bitte wähle stattdessen einen bestehenden Teilnehmer.',
   'identity.nameErrorRequired': 'Bitte gib deinen Namen ein.',
   'identity.nameErrorTooLong': 'Der Name darf maximal {{max}} Zeichen lang sein.',
   'identity.saveError': 'Auswahl konnte nicht gespeichert werden. Bitte versuche es erneut.',

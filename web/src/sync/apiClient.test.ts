@@ -49,6 +49,7 @@ describe('FetchApiClient sequence marks', () => {
           lastSeq: 12,
           lastActivityAt: 1_800_000_000,
           hasMore: false,
+          limitReached: true,
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       );
@@ -56,10 +57,16 @@ describe('FetchApiClient sequence marks', () => {
     const api = new FetchApiClient({ fetchFn, baseUrl: 'https://fsplit.test' });
 
     await api.listEvents('group-id', 'token', 8, 200, knownPosition);
-    await api.appendEvents('group-id', 'token', [event('event-3')], knownPosition);
+    const appendResponse = await api.appendEvents(
+      'group-id',
+      'token',
+      [event('event-3')],
+      knownPosition,
+    );
 
     expect(requests[0]?.url).toContain('knownSeq=12&knownSeqMark=AQEBAQEBAQEBAQEBAQEBAQ');
     expect(JSON.parse(requests[1]?.body ?? '{}')).toMatchObject({ knownPosition });
+    expect(appendResponse.limitReached).toBe(true);
   });
 
   it('distinguishes a server history conflict from other HTTP conflicts', () => {

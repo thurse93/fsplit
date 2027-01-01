@@ -652,6 +652,10 @@ func TestGroupEventLimitEnforcement(t *testing.T) {
 		HasMore      bool  `json:"hasMore"`
 		LimitReached bool  `json:"limitReached"`
 	}
+	type appendResp struct {
+		LastSeq      int64 `json:"lastSeq"`
+		LimitReached bool  `json:"limitReached"`
+	}
 
 	// Creating a group with more events than the limit fails atomically with 409 group_event_limit_reached.
 	overCreateRec := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups", token, map[string]any{
@@ -702,6 +706,13 @@ func TestGroupEventLimitEnforcement(t *testing.T) {
 	})
 	if exactRec.Code != http.StatusOK {
 		t.Fatalf("exact-limit append status = %d, want %d; body = %s", exactRec.Code, http.StatusOK, exactRec.Body.String())
+	}
+	var exactResp appendResp
+	if err := json.Unmarshal(exactRec.Body.Bytes(), &exactResp); err != nil {
+		t.Fatalf("decode exact-limit append response: %v", err)
+	}
+	if !exactResp.LimitReached || exactResp.LastSeq != 3 {
+		t.Fatalf("exact-limit append response = %+v, want LimitReached=true LastSeq=3", exactResp)
 	}
 
 	// At limit: GET remains readable and reports limitReached: true.

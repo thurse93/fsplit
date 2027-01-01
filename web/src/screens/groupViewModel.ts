@@ -10,6 +10,7 @@ import type { SyncOutcome } from '../sync/engine';
 export type GroupHeaderStatus =
   | { readonly kind: 'syncing'; readonly tappable: false }
   | { readonly kind: 'expired'; readonly tappable: false }
+  | { readonly kind: 'event_limit'; readonly tappable: true }
   | { readonly kind: 'failed'; readonly pendingCount: number; readonly tappable: true }
   | { readonly kind: 'conflict'; readonly tappable: true }
   | {
@@ -29,6 +30,7 @@ export type ExpenseSplitHint =
 
 export interface ResolveHeaderStatusInput {
   readonly groupStatus: GroupRecord['status'];
+  readonly serverLimitReached?: boolean;
   readonly pendingCount: number;
   readonly syncing: boolean;
   readonly lastOutcome: Pick<SyncOutcome, 'status'> | null;
@@ -67,6 +69,10 @@ export function resolveGroupHeaderStatus(input: ResolveHeaderStatusInput): Group
 
   if (input.syncing) {
     return { kind: 'syncing', tappable: false };
+  }
+
+  if (input.serverLimitReached) {
+    return { kind: 'event_limit', tappable: true };
   }
 
   if (input.operationFailed) {

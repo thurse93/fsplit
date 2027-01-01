@@ -222,6 +222,16 @@ export function GroupScreen({
     };
   }, [initialLoaded.group.status, initialSyncNeeded, syncAndReload]);
 
+  useEffect(
+    () =>
+      engine.subscribeGroupChanges((changedGroupId) => {
+        if (changedGroupId === groupId) {
+          void reloadFromStorage();
+        }
+      }),
+    [engine, groupId, reloadFromStorage],
+  );
+
   const mutateWithEvent = useCallback(
     async (payload: DomainEventPayload): Promise<void> => {
       await engine.enqueueGroupEvent(groupId, payload);
@@ -388,6 +398,8 @@ export function GroupScreen({
 
   const { group, state, pendingCount } = loaded;
   const isExpired = group.status === 'expired';
+  const isReadOnly =
+    isExpired || group.serverLimitReached === true || group.rebuildRequired === true;
   const lifecycleWarning = resolveLifecycleWarning(group, limits, Date.now());
   const displayName = state.name || group.cachedName || t('home.unnamedGroup');
   const showIdentityModal = needsIdentitySelection(group, state);
@@ -415,13 +427,14 @@ export function GroupScreen({
   }, [settlementSheet, state.entries]);
 
   useEffect(() => {
-    if (isExpired) {
+    if (isReadOnly) {
       setUndoToast(null);
     }
-  }, [isExpired]);
+  }, [isReadOnly]);
 
   const headerStatus = resolveGroupHeaderStatus({
     groupStatus: group.status,
+    serverLimitReached: group.serverLimitReached,
     pendingCount,
     syncing,
     lastOutcome,
@@ -434,6 +447,8 @@ export function GroupScreen({
         return t('group.statusSyncing');
       case 'expired':
         return t('group.statusExpired');
+      case 'event_limit':
+        return t('group.statusEventLimit');
       case 'failed':
         return headerStatus.pendingCount > 0
           ? t('group.statusFailedPendingCount', { count: headerStatus.pendingCount })
@@ -461,6 +476,7 @@ export function GroupScreen({
     switch (headerStatus.kind) {
       case 'expired':
       case 'conflict':
+      case 'event_limit':
         return 'text-amber-700 dark:text-amber-400';
       case 'failed':
         return 'text-red-700 dark:text-red-400';
@@ -503,7 +519,50 @@ export function GroupScreen({
     selectTabAndFocus(nextTab);
   };
 
-  return (
+  return group.rebuildRequired ? (
+    <AppShell
+      banner={banner}
+      headerStart={
+        <button
+          type="button"
+          onClick={onBackToOverview}
+          aria-label={t('group.backAriaLabel')}
+          class="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl text-zinc-700 transition-colors hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:text-zinc-300 dark:hover:bg-zinc-800"
+        >
+          <ArrowBackIcon />
+        </button>
+      }
+      headerTitle={<h1>{t('group.historyRebuildTitle')}</h1>}
+    >
+      <div class="mx-auto max-w-lg space-y-4 py-10 text-center">
+        <div class="flex justify-center">
+          <span
+            role="status"
+            aria-label={
+              syncing ? t('group.historyRebuildRetrying') : t('group.historyRebuildTitle')
+            }
+            class="size-8 animate-spin rounded-full border-2 border-zinc-300 border-t-emerald-500 dark:border-zinc-700 dark:border-t-emerald-400"
+          />
+        </div>
+        <p class="text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">
+          {t('group.historyRebuildBody')}
+        </p>
+        {!syncing && (operationFailed || lastOutcome?.status === 'offline_or_error') ? (
+          <p role="status" class="text-sm text-amber-800 dark:text-amber-300">
+            {t('group.historyRebuildRetryHint')}
+          </p>
+        ) : null}
+        <button
+          type="button"
+          disabled={syncing}
+          onClick={() => void syncAndReload()}
+          class="inline-flex min-h-11 items-center justify-center rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 disabled:opacity-60 dark:bg-emerald-500 dark:text-zinc-950 dark:hover:bg-emerald-400"
+        >
+          {syncing ? t('group.historyRebuildRetrying') : t('group.historyRebuildRetry')}
+        </button>
+      </div>
+    </AppShell>
+  ) : (
     <>
       <AppShell
         banner={banner}
@@ -562,7 +621,7 @@ export function GroupScreen({
           </>
         }
         fab={
-          activeTab === 'expenses' && !isExpired ? (
+          activeTab === 'expenses' && !isReadOnly ? (
             <button
               type="button"
               onClick={() => setExpenseSheet({ mode: 'create' })}
@@ -588,7 +647,49 @@ export function GroupScreen({
             </div>
           ) : null}
 
-          {lifecycleWarning ? (
+          {group.serverLimitReached ? (
+            <div
+              role="status"
+              class="flex items-start gap-2.5 rounded-2xl border border-amber-300/80 bg-amber-50 px-4 py-3 text-start text-xs text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/35 dark:text-amber-200"
+            >
+              <AlertTriangleIcon class="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" />
+              <div>
+                <p class="font-semibold">{t('group.eventLimitBannerTitle')}</p>
+                <p class="mt-0.5 leading-relaxed">{t('group.eventLimitBannerBody')}</p>
+              </div>
+            </div>
+          ) : null}
+
+          {typeof group.historyResetDiscardedCount === 'number' ? (
+            <div
+              role="status"
+              class="flex items-start gap-2.5 rounded-2xl border border-amber-300/80 bg-amber-50 px-4 py-3 text-start text-xs text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/35 dark:text-amber-200"
+            >
+              <AlertTriangleIcon class="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" />
+              <div class="min-w-0 flex-1">
+                <p class="font-semibold">{t('group.historyResetNoticeTitle')}</p>
+                <p class="mt-0.5 leading-relaxed">
+                  {group.historyResetDiscardedCount > 0
+                    ? t('group.historyResetNoticeBody', {
+                        count: group.historyResetDiscardedCount,
+                      })
+                    : t('group.historyResetNoticeBodyNone')}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label={t('group.historyResetNoticeDismissAriaLabel')}
+                onClick={() => {
+                  void storage.clearHistoryResetNotice(groupId).then(reloadFromStorage);
+                }}
+                class="inline-flex min-h-8 min-w-8 items-center justify-center rounded-lg text-amber-800 hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600 dark:text-amber-200 dark:hover:bg-amber-900/50"
+              >
+                <CloseIcon class="size-4" />
+              </button>
+            </div>
+          ) : null}
+
+          {!isReadOnly && lifecycleWarning ? (
             <div
               role="status"
               class="flex items-start gap-2.5 rounded-2xl border border-amber-300/80 bg-amber-50 px-4 py-3 text-start text-xs text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/35 dark:text-amber-200"
@@ -708,7 +809,7 @@ export function GroupScreen({
               <BalancesPanel
                 state={state}
                 selfParticipantId={group.selfParticipantId}
-                isExpired={isExpired}
+                isExpired={isReadOnly}
                 onSettle={(transfer) => setSettlementSheet({ mode: 'prefill', prefill: transfer })}
                 onCreateSettlement={() => setSettlementSheet({ mode: 'create' })}
               />
@@ -721,6 +822,7 @@ export function GroupScreen({
         open={showIdentityModal}
         groupName={displayName}
         participants={state.activeParticipants}
+        readOnly={isReadOnly}
         onSelectParticipant={handleSelectSelfParticipant}
         onCreateAndSelectSelf={handleCreateAndSelectSelf}
         onBackToOverview={onBackToOverview}
@@ -755,7 +857,7 @@ export function GroupScreen({
         onClose={() => setExpenseSheet({ mode: 'closed' })}
         state={state}
         selfParticipantId={group.selfParticipantId}
-        isExpired={isExpired}
+        isExpired={isReadOnly}
         entry={activeExpenseEntry}
         onSave={handleSaveExpense}
         onDelete={handleDeleteExpense}
@@ -766,7 +868,7 @@ export function GroupScreen({
         onClose={() => setSettlementSheet({ mode: 'closed' })}
         state={state}
         selfParticipantId={group.selfParticipantId}
-        isExpired={isExpired}
+        isExpired={isReadOnly}
         entry={activeSettlementEntry}
         prefill={settlementSheet.mode === 'prefill' ? settlementSheet.prefill : null}
         onSave={handleSaveSettlement}
@@ -774,7 +876,7 @@ export function GroupScreen({
       />
 
       <UndoSnackbar
-        open={undoToast !== null && !showIdentityModal && !isExpired}
+        open={undoToast !== null && !showIdentityModal && !isReadOnly}
         toastId={undoToast?.id ?? 0}
         message={
           undoToast?.entry.kind === 'settlement'
@@ -783,7 +885,7 @@ export function GroupScreen({
         }
         undoLabel={t('undo.actionButton')}
         dismissAriaLabel={t('undo.dismissAriaLabel')}
-        hasFab={activeTab === 'expenses' && !isExpired}
+        hasFab={activeTab === 'expenses' && !isReadOnly}
         onUndo={handleUndoDelete}
         onDismiss={() => setUndoToast(null)}
       />

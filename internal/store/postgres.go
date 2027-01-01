@@ -185,6 +185,7 @@ func (s *PostgresStore) CreateGroup(ctx context.Context, groupID string, accessT
 				Accepted:       accepted,
 				LastSeq:        newLastSeq,
 				LastActivityAt: nowUnix,
+				LimitReached:   s.isLimitReached(newLastSeq),
 			}, nil
 		}
 
@@ -259,6 +260,7 @@ func (s *PostgresStore) CreateGroup(ctx context.Context, groupID string, accessT
 			Accepted:       accepted,
 			LastSeq:        newLastSeq,
 			LastActivityAt: lastActivityAt,
+			LimitReached:   s.isLimitReached(newLastSeq),
 		}, nil
 	}
 }
@@ -472,6 +474,7 @@ func (s *PostgresStore) AppendEvents(ctx context.Context, groupID string, access
 		Accepted:       accepted,
 		LastSeq:        newLastSeq,
 		LastActivityAt: lastActivityAt,
+		LimitReached:   s.isLimitReached(newLastSeq),
 	}, nil
 }
 

@@ -11,6 +11,13 @@ export interface GroupRecord {
   readonly secret: string;
   readonly status: StoredGroupStatus;
   readonly lastSyncedSeq: number;
+  readonly knownSeq?: number;
+  readonly knownSeqMark?: string;
+  readonly historyGeneration?: number;
+  readonly rebuildRequired?: boolean;
+  readonly rebuildPreviousLastSyncedSeq?: number;
+  readonly serverLimitReached?: boolean;
+  readonly historyResetDiscardedCount?: number;
   /** Server-reported last write in Unix seconds; `null` until first seen from the server. */
   readonly lastActivityAt: number | null;
   readonly cachedName: string;
@@ -27,6 +34,7 @@ export interface GroupMetadataPatch {
   readonly status?: StoredGroupStatus;
   readonly lastSyncedSeq?: number;
   readonly lastActivityAt?: number;
+  readonly serverLimitReached?: boolean;
   readonly cachedName?: string;
   readonly cachedCurrency?: string;
   readonly lastOpenedAt?: number;
@@ -36,6 +44,7 @@ export interface GroupMetadataPatch {
 export interface StoredConfirmedEvent extends EncryptedEventEnvelope {
   readonly groupId: string;
   readonly seq: number;
+  readonly seqMark: string;
 }
 
 export interface StoredOutboxEvent extends EncryptedEventEnvelope {
@@ -50,6 +59,7 @@ export interface StoredGroupProjection extends GroupProjectionSnapshot {
 export interface AcceptedServerEvent {
   readonly eventId: string;
   readonly seq: number;
+  readonly seqMark: string;
 }
 
 export type AppStateKey =
@@ -60,7 +70,8 @@ export interface AppStateRecord {
   readonly value: string;
 }
 
-export type StorageErrorCode = 'group_not_found' | 'group_already_exists' | 'group_expired';
+export type StorageErrorCode =
+  'group_not_found' | 'group_already_exists' | 'group_expired' | 'group_read_only';
 
 /**
  * Typed error raised by the local IndexedDB storage layer.

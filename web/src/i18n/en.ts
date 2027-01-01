@@ -31,6 +31,8 @@ export const en = {
   'home.statusLocalPendingCount': 'Local only · {{count}} pending',
   'home.statusPendingCount': '{{count}} pending',
   'home.statusExpired': 'Expired · Read-only',
+  'home.statusEventLimit': 'Event limit · Read-only',
+  'home.statusRebuilding': 'Rebuilding history…',
   'home.lifecycleWarningLabel': 'Needs your attention',
 
   'openLink.title': 'Open group via link',
@@ -99,9 +101,26 @@ export const en = {
   'group.statusOfflinePendingCount': 'Offline · {{count}} pending',
   'group.statusConflict': 'Sync conflict · Local only',
   'group.statusExpired': 'Read-only',
+  'group.statusEventLimit': 'Event limit · Read-only',
   'group.expiredBannerTitle': 'Group is read-only',
   'group.expiredBannerBody':
-    'This group is read-only because it expired on the server or reached its event limit. Local entries remain available to view.',
+    'This group no longer exists on the server. Local entries remain available to view.',
+  'group.eventLimitBannerTitle': 'Group is temporarily read-only',
+  'group.eventLimitBannerBody':
+    'The server event limit is reached. This group remains available to synchronize; it will become editable again if a later sync reports that the limit no longer applies.',
+  'group.historyRebuildTitle': 'Rebuilding group history',
+  'group.historyRebuildBody':
+    'The server history changed. We are downloading it again and rebuilding the group. Editing is paused until this finishes.',
+  'group.historyRebuildRetryHint':
+    'The history could not be rebuilt yet. Your confirmed local history stays hidden until a retry completes.',
+  'group.historyRebuildRetry': 'Retry history rebuild',
+  'group.historyRebuildRetrying': 'Rebuilding…',
+  'group.historyResetNoticeTitle': 'Server history changed',
+  'group.historyResetNoticeBody':
+    '{{count}} unsynced local changes were discarded while rebuilding. Previously confirmed events may also be missing. This does not necessarily mean a restore occurred.',
+  'group.historyResetNoticeBodyNone':
+    'The group was rebuilt from the current server history. Previously confirmed events may be missing. This does not necessarily mean a restore occurred.',
+  'group.historyResetNoticeDismissAriaLabel': 'Dismiss history change notice',
   'group.lifecycleBannerTitle': 'Do you still need this group?',
   'group.lifecycleBannerInactivity':
     'It will soon be removed from the server due to inactivity. If you no longer need it, remove it from this device. If you do, make a synced change to keep it – just opening it is not enough.',
@@ -153,6 +172,8 @@ export const en = {
   'identity.addingSelfButton': 'Adding…',
   'identity.limitReached':
     'Maximum of {{max}} active participants reached. Choose an existing name above.',
+  'identity.readOnlyCreateDisabled':
+    'This group is read-only right now. Choose an existing participant instead.',
   'identity.nameErrorRequired': 'Please enter your name.',
   'identity.nameErrorTooLong': 'Name may be at most {{max}} characters long.',
   'identity.saveError': 'Could not save your selection. Please try again.',

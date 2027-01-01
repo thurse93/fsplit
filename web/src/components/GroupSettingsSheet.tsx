@@ -55,7 +55,10 @@ export function GroupSettingsSheet({
   const [busy, setBusy] = useState(false);
   const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
 
-  const isExpired = group.status === 'expired';
+  const isExpired =
+    group.status === 'expired' ||
+    group.serverLimitReached === true ||
+    group.rebuildRequired === true;
   const displayGroupName = state.name || group.cachedName || t('home.unnamedGroup');
   const currencyName = getLocalizedCurrencyName(state.currencyCode, locale);
 

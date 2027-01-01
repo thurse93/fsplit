@@ -6,8 +6,8 @@ import { openFsplitStorage } from '../storage';
 import { ApiError, FsplitApiClient, SyncEngine, type ServerEventEnvelope } from './index';
 import { mockSeqMark } from './syncTestFixtures';
 
-describe('Event limit & expired outbox cleanup lifecycle', () => {
-  it('runs a best-effort final pull, clears outbox, reconciles cachedName, and marks expired on 409 group_event_limit_reached during push', async () => {
+describe('Event limit & expired group lifecycle', () => {
+  it('runs a best-effort final pull and preserves outbox when a push reaches the event limit', async () => {
     const storage = await openFsplitStorage(`test-limit-push-${crypto.randomUUID()}`);
     try {
       // 1. Create and sync an active group (seq 1..3: group.init + 2 participants).
@@ -120,29 +120,36 @@ describe('Event limit & expired outbox cleanup lifecycle', () => {
       };
 
       const outcome = await engine.syncGroup(created.group.groupId);
-      expect(outcome).toEqual({ status: 'expired', groupStatus: 'expired' });
+      expect(outcome).toEqual({
+        status: 'synced',
+        groupStatus: 'active',
+        pulledCount: 1,
+        pushedCount: 0,
+        lastSyncedSeq: 4,
+      });
       expect(listCalls).toBe(2); // initial pull + best-effort final pull
 
       const loaded = await engine.loadGroupState(created.group.groupId);
-      expect(loaded?.group.status).toBe('expired');
-      expect(loaded?.pendingCount).toBe(0);
-      expect(loaded?.group.cachedName).toBe('Original Trip');
-      expect(loaded?.state.name).toBe('Original Trip');
-      // Only the confirmed remote expense exists; the rejected 99.00 EUR outbox entry is gone.
+      expect(loaded?.group.status).toBe('active');
+      expect(loaded?.group.serverLimitReached).toBe(true);
+      expect(loaded?.pendingCount).toBe(2);
+      expect(loaded?.group.cachedName).toBe('Rejected Offline Name');
+      expect(loaded?.state.name).toBe('Rejected Offline Name');
       expect(loaded?.state.entries.map((e) => (e.kind === 'expense' ? e.description : ''))).toEqual(
-        ['Remote Final Expense'],
+        expect.arrayContaining(['Remote Final Expense', 'Rejected Local Expense']),
       );
-      expect(loaded?.state.totalExpenses).toBe(2000);
+      expect(loaded?.state.totalExpenses).toBe(11_900);
     } finally {
       storage.close();
     }
   });
 
-  it('transitions active group to expired and clears outbox without pushing when pull reports limitReached=true', async () => {
+  it('keeps a limit-reached group readable and retains its outbox without pushing', async () => {
     const storage = await openFsplitStorage(`test-limit-pull-${crypto.randomUUID()}`);
     try {
       const serverEvents: ServerEventEnvelope[] = [];
       let appendCalled = 0;
+      let limitReached = false;
 
       const api: FsplitApiClient = {
         async createGroup(groupId, _token, events) {
@@ -165,13 +172,26 @@ describe('Event limit & expired outbox cleanup lifecycle', () => {
             events: serverEvents.filter((ev) => ev.seq > afterSeq),
             lastSeq: serverEvents.length,
             hasMore: false,
-            limitReached: true,
+            limitReached,
             lastActivityAt: 1_800_000_000,
           };
         },
-        async appendEvents() {
+        async appendEvents(_groupId, _token, events) {
           appendCalled += 1;
-          throw new Error('appendEvents must not be called when pull reports limitReached');
+          if (limitReached) {
+            throw new Error('appendEvents must not be called when pull reports limitReached');
+          }
+          const accepted = events.map((event) => {
+            const seq = serverEvents.length + 1;
+            const seqMark = mockSeqMark(seq);
+            serverEvents.push({ ...event, seq, seqMark });
+            return { eventId: event.eventId, seq, seqMark };
+          });
+          return {
+            accepted,
+            lastSeq: serverEvents.length,
+            lastActivityAt: 1_800_000_000,
+          };
         },
         async fetchMeta() {
           return { protocolVersion: 1, announcement: null };
@@ -193,21 +213,118 @@ describe('Event limit & expired outbox cleanup lifecycle', () => {
         type: 'group.meta.update',
         data: { name: 'Should Be Discarded' },
       });
+      limitReached = true;
 
       const outcome = await engine.syncGroup(created.group.groupId);
-      expect(outcome).toEqual({ status: 'expired', groupStatus: 'expired' });
+      expect(outcome).toEqual({
+        status: 'synced',
+        groupStatus: 'active',
+        pulledCount: 0,
+        pushedCount: 0,
+        lastSyncedSeq: 3,
+      });
       expect(appendCalled).toBe(0);
 
       const loaded = await engine.loadGroupState(created.group.groupId);
-      expect(loaded?.group.status).toBe('expired');
-      expect(loaded?.pendingCount).toBe(0);
-      expect(loaded?.group.cachedName).toBe('Full Group');
+      expect(loaded?.group.status).toBe('active');
+      expect(loaded?.group.serverLimitReached).toBe(true);
+      expect(loaded?.pendingCount).toBe(1);
+      expect(loaded?.group.cachedName).toBe('Should Be Discarded');
+      expect(loaded?.state.name).toBe('Should Be Discarded');
+
+      limitReached = false;
+      const recovered = await engine.syncGroup(created.group.groupId);
+      expect(recovered.status).toBe('synced');
+      expect((await storage.getGroup(created.group.groupId))?.serverLimitReached).toBe(false);
+      await engine.enqueueGroupEvent(created.group.groupId, {
+        type: 'group.meta.update',
+        data: { name: 'Editable Again' },
+      });
     } finally {
       storage.close();
     }
   });
 
-  it('opens a newly joined group directly as expired when openGroupFromSecret receives limitReached=true', async () => {
+  it('marks the group read-only when a successful push reaches the event limit', async () => {
+    const storage = await openFsplitStorage(`test-limit-successful-push-${crypto.randomUUID()}`);
+    try {
+      const serverEvents: ServerEventEnvelope[] = [];
+      const maxEvents = 4;
+      const api: FsplitApiClient = {
+        async createGroup(groupId, _token, events) {
+          const accepted = events.map((ev, idx) => {
+            const seq = idx + 1;
+            const seqMark = mockSeqMark(seq);
+            serverEvents.push({ seq, seqMark, ...ev });
+            return { eventId: ev.eventId, seq, seqMark };
+          });
+          return {
+            created: true,
+            groupId,
+            accepted,
+            lastSeq: serverEvents.length,
+            lastActivityAt: 1_800_000_000,
+            limitReached: serverEvents.length >= maxEvents,
+          };
+        },
+        async listEvents(_groupId, _token, afterSeq) {
+          return {
+            events: serverEvents.filter((ev) => ev.seq > afterSeq),
+            lastSeq: serverEvents.length,
+            hasMore: false,
+            limitReached: serverEvents.length >= maxEvents,
+            lastActivityAt: 1_800_000_000,
+          };
+        },
+        async appendEvents(_groupId, _token, events) {
+          const accepted = events.map((event) => {
+            const seq = serverEvents.length + 1;
+            const seqMark = mockSeqMark(seq);
+            serverEvents.push({ ...event, seq, seqMark });
+            return { eventId: event.eventId, seq, seqMark };
+          });
+          return {
+            accepted,
+            lastSeq: serverEvents.length,
+            lastActivityAt: 1_800_000_000,
+            limitReached: serverEvents.length >= maxEvents,
+          };
+        },
+        async fetchMeta() {
+          return { protocolVersion: 1, announcement: null };
+        },
+      };
+
+      const engine = new SyncEngine({ storage, api });
+      const created = await engine.createLocalGroup({
+        name: 'Event limit',
+        currencyCode: 'EUR',
+        minorUnitDigits: 2,
+        participantNames: ['Alex', 'Sam'],
+        selfParticipantIndex: 0,
+      });
+      await engine.syncGroup(created.group.groupId);
+
+      await engine.enqueueGroupEvent(created.group.groupId, {
+        type: 'group.meta.update',
+        data: { name: 'At the event limit' },
+      });
+      const outcome = await engine.syncGroup(created.group.groupId);
+
+      expect(outcome.status).toBe('synced');
+      expect((await storage.getGroup(created.group.groupId))?.serverLimitReached).toBe(true);
+      await expect(
+        engine.enqueueGroupEvent(created.group.groupId, {
+          type: 'group.meta.update',
+          data: { name: 'Must remain read-only' },
+        }),
+      ).rejects.toMatchObject({ code: 'group_read_only' });
+    } finally {
+      storage.close();
+    }
+  });
+
+  it('opens a limit-reached group as active and read-only', async () => {
     const storageA = await openFsplitStorage(`test-open-limit-a-${crypto.randomUUID()}`);
     const storageB = await openFsplitStorage(`test-open-limit-b-${crypto.randomUUID()}`);
     try {
@@ -259,12 +376,14 @@ describe('Event limit & expired outbox cleanup lifecycle', () => {
       const opened = await engineB.openGroupFromSecret(created.keys.secret);
       expect(opened.status).toBe('opened');
       if (opened.status === 'opened') {
-        expect(opened.group.status).toBe('expired');
+        expect(opened.group.status).toBe('active');
+        expect(opened.group.serverLimitReached).toBe(true);
         expect(opened.state.name).toBe('Read-Only Shared Trip');
       }
 
       const storedOnB = await storageB.getGroup(created.group.groupId);
-      expect(storedOnB?.status).toBe('expired');
+      expect(storedOnB?.status).toBe('active');
+      expect(storedOnB?.serverLimitReached).toBe(true);
     } finally {
       storageA.close();
       storageB.close();

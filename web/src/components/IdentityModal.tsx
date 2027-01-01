@@ -11,6 +11,7 @@ export interface IdentityModalProps {
   readonly open: boolean;
   readonly groupName: string;
   readonly participants: readonly Participant[];
+  readonly readOnly?: boolean;
   readonly onSelectParticipant: (participantId: string) => Promise<void>;
   readonly onCreateAndSelectSelf: (name: string) => Promise<void>;
   readonly onBackToOverview: () => void;
@@ -36,6 +37,7 @@ export function IdentityModal({
   open,
   groupName,
   participants,
+  readOnly = false,
   onSelectParticipant,
   onCreateAndSelectSelf,
   onBackToOverview,
@@ -164,7 +166,7 @@ export function IdentityModal({
 
   const handleCreateSelf = async (event: Event) => {
     event.preventDefault();
-    if (submitting) return;
+    if (submitting || readOnly) return;
 
     const validationError = validateAddParticipant(newName, participants.length);
     if (validationError) {
@@ -256,7 +258,11 @@ export function IdentityModal({
               {t('identity.notListedHeading')}
             </h3>
 
-            {atLimit ? (
+            {readOnly ? (
+              <p class="mt-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950/50 dark:text-zinc-400">
+                {t('identity.readOnlyCreateDisabled')}
+              </p>
+            ) : atLimit ? (
               <p class="mt-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950/50 dark:text-zinc-400">
                 {t('identity.limitReached', { max: MAX_ACTIVE_PARTICIPANTS })}
               </p>

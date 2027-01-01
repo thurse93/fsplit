@@ -4,15 +4,23 @@ export type HomeGroupStatusDescriptor =
   | { readonly kind: 'local_only' }
   | { readonly kind: 'local_pending_count'; readonly count: number }
   | { readonly kind: 'pending_count'; readonly count: number }
-  | { readonly kind: 'expired' };
+  | { readonly kind: 'expired' }
+  | { readonly kind: 'event_limit' }
+  | { readonly kind: 'rebuilding' };
 
 /**
  * Resolves the optional status subline for a group row on the Home screen.
  * Synchronized active groups intentionally return null (status is only shown on deviation).
  */
 export function resolveHomeGroupStatus(
-  group: Pick<GroupSummary, 'status' | 'pendingCount'>,
+  group: Pick<GroupSummary, 'status' | 'pendingCount' | 'serverLimitReached' | 'rebuildRequired'>,
 ): HomeGroupStatusDescriptor | null {
+  if (group.rebuildRequired) {
+    return { kind: 'rebuilding' };
+  }
+  if (group.serverLimitReached) {
+    return { kind: 'event_limit' };
+  }
   switch (group.status) {
     case 'expired':
       return { kind: 'expired' };

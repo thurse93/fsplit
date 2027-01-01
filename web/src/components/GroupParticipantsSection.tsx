@@ -60,7 +60,10 @@ export function GroupParticipantsSection({
   const [renameDraft, setRenameDraft] = useState('');
   const [renameError, setRenameError] = useState<ParticipantNameValidationError | null>(null);
 
-  const isExpired = group.status === 'expired';
+  const isExpired =
+    group.status === 'expired' ||
+    group.serverLimitReached === true ||
+    group.rebuildRequired === true;
   const activeCount = state.activeParticipants.length;
   const atLimit = activeCount >= MAX_ACTIVE_PARTICIPANTS;
 

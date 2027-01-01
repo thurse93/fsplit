@@ -81,6 +81,13 @@ function applyMetadataPatch(existing: GroupRecord, patch: GroupMetadataPatch): G
     secret: string;
     status: StoredGroupStatus;
     lastSyncedSeq: number;
+    knownSeq?: number;
+    knownSeqMark?: string;
+    historyGeneration?: number;
+    rebuildRequired?: boolean;
+    rebuildPreviousLastSyncedSeq?: number;
+    serverLimitReached?: boolean;
+    historyResetDiscardedCount?: number;
     lastActivityAt: number | null;
     cachedName: string;
     cachedCurrency: string;
@@ -91,6 +98,25 @@ function applyMetadataPatch(existing: GroupRecord, patch: GroupMetadataPatch): G
     secret: existing.secret,
     status: patch.status ?? existing.status,
     lastSyncedSeq: patch.lastSyncedSeq ?? existing.lastSyncedSeq,
+    ...(existing.knownSeq !== undefined ? { knownSeq: existing.knownSeq } : {}),
+    ...(existing.knownSeqMark !== undefined ? { knownSeqMark: existing.knownSeqMark } : {}),
+    ...(existing.historyGeneration !== undefined
+      ? { historyGeneration: existing.historyGeneration }
+      : {}),
+    ...(existing.rebuildRequired !== undefined
+      ? { rebuildRequired: existing.rebuildRequired }
+      : {}),
+    ...(existing.rebuildPreviousLastSyncedSeq !== undefined
+      ? { rebuildPreviousLastSyncedSeq: existing.rebuildPreviousLastSyncedSeq }
+      : {}),
+    ...(patch.serverLimitReached !== undefined
+      ? { serverLimitReached: patch.serverLimitReached }
+      : existing.serverLimitReached !== undefined
+        ? { serverLimitReached: existing.serverLimitReached }
+        : {}),
+    ...(existing.historyResetDiscardedCount !== undefined
+      ? { historyResetDiscardedCount: existing.historyResetDiscardedCount }
+      : {}),
     lastActivityAt: latestActivity(existing.lastActivityAt, patch.lastActivityAt ?? null),
     cachedName: patch.cachedName ?? existing.cachedName,
     cachedCurrency: patch.cachedCurrency ?? existing.cachedCurrency,
@@ -113,6 +139,29 @@ export interface CommitPushedEventsResult {
   readonly committedCount: number;
 }
 
+export interface HistoryRebuildState {
+  readonly generation: number;
+  readonly discardedOutboxCount: number;
+}
+
+export interface HistoryRebuildInput {
+  readonly events: readonly StoredConfirmedEvent[];
+  readonly lastSyncedSeq: number;
+  readonly lastActivityAt: number;
+  readonly serverLimitReached: boolean;
+  readonly cachedName: string;
+  readonly cachedCurrency: string;
+  readonly projection: StoredGroupProjection;
+  readonly selfParticipantId: string | null;
+}
+
+export class StaleSyncError extends Error {
+  constructor() {
+    super('Sync result belongs to an outdated group history.');
+    this.name = 'StaleSyncError';
+  }
+}
+
 /**
  * IndexedDB persistence repository for fsplit groups, confirmed event logs,
  * unsynced offline outbox events, incremental confirmed projection snapshots,
@@ -131,6 +180,26 @@ export class FsplitStorage {
 
   async getGroup(groupId: string): Promise<GroupRecord | undefined> {
     return this.db.get('groups', groupId);
+  }
+
+  async getKnownPosition(
+    groupId: string,
+  ): Promise<{ readonly seq: number; readonly seqMark?: string } | undefined> {
+    const group = await this.getGroup(groupId);
+    if (!group) {
+      return undefined;
+    }
+
+    const seq = Math.max(group.lastSyncedSeq, group.knownSeq ?? 0);
+    if (seq === 0) {
+      return { seq: 0 };
+    }
+    if (seq === group.knownSeq && group.knownSeqMark) {
+      return { seq, seqMark: group.knownSeqMark };
+    }
+
+    const event = await this.db.get('events', [groupId, seq]);
+    return event ? { seq, seqMark: event.seqMark } : { seq };
   }
 
   /**
@@ -270,29 +339,45 @@ export class FsplitStorage {
   }
 
   /**
-   * Persists a newly opened remote group together with its confirmed events and optional
-   * initial confirmed projection snapshot. Uses a transactional read-modify-write so local
-   * metadata (such as `selfParticipantId` written concurrently by another tab) is preserved.
+   * Persists a newly opened remote group and its confirmed history. A concurrently created
+   * cursor-zero import can be initialized safely, while any group with local history or outbox
+   * state wins over the stale link-open response.
    */
   async saveOpenedRemoteGroup(
     group: GroupRecord,
     confirmedEvents: readonly StoredConfirmedEvent[],
     initialProjection?: StoredGroupProjection,
   ): Promise<GroupRecord> {
-    const tx = this.db.transaction(['groups', 'events', 'projections'], 'readwrite');
+    const tx = this.db.transaction(['groups', 'events', 'outbox', 'projections'], 'readwrite');
     const groupStore = tx.objectStore('groups');
     const eventsStore = tx.objectStore('events');
     const projectionsStore = tx.objectStore('projections');
 
-    const [existing, existingProjection] = await Promise.all([
-      groupStore.get(group.groupId),
-      initialProjection ? projectionsStore.get(group.groupId) : Promise.resolve(undefined),
-    ]);
+    const existing = await groupStore.get(group.groupId);
+    if (existing) {
+      const [eventCount, outboxCount] = await Promise.all([
+        eventsStore.count(groupSeqRange(group.groupId)),
+        tx.objectStore('outbox').count(groupSeqRange(group.groupId)),
+      ]);
+      if (
+        existing.lastSyncedSeq > 0 ||
+        eventCount > 0 ||
+        outboxCount > 0 ||
+        existing.rebuildRequired
+      ) {
+        const updated = {
+          ...existing,
+          lastOpenedAt: Math.max(existing.lastOpenedAt, group.lastOpenedAt),
+        };
+        await groupStore.put(updated);
+        await tx.done;
+        return updated;
+      }
+    }
 
     const merged: GroupRecord = existing
       ? {
           ...group,
-          lastSyncedSeq: Math.max(existing.lastSyncedSeq, group.lastSyncedSeq),
           lastOpenedAt: Math.max(existing.lastOpenedAt, group.lastOpenedAt),
           lastActivityAt: latestActivity(existing.lastActivityAt, group.lastActivityAt),
           ...(group.selfParticipantId !== undefined
@@ -311,10 +396,7 @@ export class FsplitStorage {
     const shouldPutProjection =
       initialProjection !== undefined &&
       initialProjection.groupId === group.groupId &&
-      initialProjection.projectedSeq <= merged.lastSyncedSeq &&
-      (existingProjection === undefined ||
-        existingProjection.projectionVersion !== initialProjection.projectionVersion ||
-        existingProjection.projectedSeq < initialProjection.projectedSeq);
+      initialProjection.projectedSeq <= merged.lastSyncedSeq;
 
     if (shouldPutProjection && initialProjection) {
       writes.push(projectionsStore.put(initialProjection));
@@ -372,6 +454,57 @@ export class FsplitStorage {
     await this.db.put('projections', record);
   }
 
+  async putProjectionForHistory(
+    groupId: string,
+    generation: number,
+    record: StoredGroupProjection,
+  ): Promise<boolean> {
+    const tx = this.db.transaction(['groups', 'projections'], 'readwrite');
+    const groupStore = tx.objectStore('groups');
+    const group = await groupStore.get(groupId);
+    if (
+      !group ||
+      group.rebuildRequired ||
+      (group.historyGeneration ?? 0) !== generation ||
+      record.groupId !== groupId ||
+      record.projectedSeq > group.lastSyncedSeq
+    ) {
+      await tx.done;
+      return false;
+    }
+    const projections = tx.objectStore('projections');
+    const existing = await projections.get(groupId);
+    if (
+      existing &&
+      existing.projectedSeq <= group.lastSyncedSeq &&
+      existing.projectedSeq > record.projectedSeq
+    ) {
+      await tx.done;
+      return false;
+    }
+    await projections.put(record);
+    await tx.done;
+    return true;
+  }
+
+  async updateGroupForHistory(
+    groupId: string,
+    generation: number,
+    patch: GroupMetadataPatch,
+  ): Promise<GroupRecord | undefined> {
+    const tx = this.db.transaction('groups', 'readwrite');
+    const store = tx.objectStore('groups');
+    const group = await store.get(groupId);
+    if (!group || group.rebuildRequired || (group.historyGeneration ?? 0) !== generation) {
+      await tx.done;
+      return undefined;
+    }
+    const updated = applyMetadataPatch(group, patch);
+    await store.put(updated);
+    await tx.done;
+    return updated;
+  }
+
   async deleteProjection(groupId: string): Promise<void> {
     await this.db.delete('projections', groupId);
   }
@@ -400,6 +533,14 @@ export class FsplitStorage {
     if (group.status === 'expired') {
       await tx.done;
       throw new StorageError('group_expired', `Group ${groupId} is expired and read-only`);
+    }
+    if (group.rebuildRequired) {
+      await tx.done;
+      throw new StorageError('group_read_only', `Group ${groupId} is rebuilding its history`);
+    }
+    if (group.serverLimitReached) {
+      await tx.done;
+      throw new StorageError('group_read_only', `Group ${groupId} reached the event limit`);
     }
 
     const lastCursor = await outboxStore.openCursor(groupSeqRange(groupId), 'prev');
@@ -439,6 +580,8 @@ export class FsplitStorage {
     events: readonly StoredConfirmedEvent[],
     nextLastSyncedSeq: number,
     lastActivityAt: number,
+    expectedGeneration?: number,
+    serverLimitReached?: boolean,
   ): Promise<number> {
     const tx = this.db.transaction(['groups', 'events', 'outbox'], 'readwrite');
     const groupStore = tx.objectStore('groups');
@@ -450,14 +593,27 @@ export class FsplitStorage {
       await tx.done;
       return 0;
     }
+    if (
+      group.rebuildRequired ||
+      (expectedGeneration !== undefined && (group.historyGeneration ?? 0) !== expectedGeneration)
+    ) {
+      await tx.done;
+      throw new StaleSyncError();
+    }
 
     const confirmedIds = new Set<string>();
     let highestEventSeq = group.lastSyncedSeq;
+    let knownSeq = Math.max(group.lastSyncedSeq, group.knownSeq ?? 0);
+    let knownSeqMark = group.knownSeq === knownSeq ? group.knownSeqMark : undefined;
 
     for (const ev of events) {
       confirmedIds.add(ev.eventId);
       if (ev.seq > highestEventSeq) {
         highestEventSeq = ev.seq;
+      }
+      if (ev.seq > knownSeq) {
+        knownSeq = ev.seq;
+        knownSeqMark = ev.seqMark;
       }
     }
 
@@ -491,12 +647,25 @@ export class FsplitStorage {
     }
 
     const resolvedLastSeq = Math.max(group.lastSyncedSeq, highestEventSeq, nextLastSyncedSeq);
-    if (resolvedLastSeq !== group.lastSyncedSeq || lastActivityAt !== group.lastActivityAt) {
-      writes.push(
-        groupStore.put(
-          applyMetadataPatch(group, { lastSyncedSeq: resolvedLastSeq, lastActivityAt }),
-        ),
-      );
+    const metadataPatch: GroupMetadataPatch = {
+      ...(resolvedLastSeq !== group.lastSyncedSeq ? { lastSyncedSeq: resolvedLastSeq } : {}),
+      lastActivityAt,
+      ...(serverLimitReached !== undefined ? { serverLimitReached } : {}),
+    };
+    const updated = applyMetadataPatch(group, metadataPatch);
+    const updatedWithKnownPosition: GroupRecord = {
+      ...updated,
+      knownSeq,
+      ...(knownSeqMark !== undefined ? { knownSeqMark } : {}),
+    };
+    if (
+      resolvedLastSeq !== group.lastSyncedSeq ||
+      lastActivityAt !== group.lastActivityAt ||
+      serverLimitReached !== undefined ||
+      knownSeq !== (group.knownSeq ?? 0) ||
+      knownSeqMark !== group.knownSeqMark
+    ) {
+      writes.push(groupStore.put(updatedWithKnownPosition));
     }
 
     await Promise.all(writes);
@@ -515,6 +684,8 @@ export class FsplitStorage {
     accepted: readonly AcceptedServerEvent[],
     lastActivityAt: number,
     nextStatus?: StoredGroupStatus,
+    expectedGeneration?: number,
+    serverLimitReached?: boolean,
   ): Promise<CommitPushedEventsResult> {
     const tx = this.db.transaction(['groups', 'events', 'outbox'], 'readwrite');
     const groupStore = tx.objectStore('groups');
@@ -526,6 +697,13 @@ export class FsplitStorage {
       await tx.done;
       return { lastSyncedSeq: 0, committedCount: 0 };
     }
+    if (
+      group.rebuildRequired ||
+      (expectedGeneration !== undefined && (group.historyGeneration ?? 0) !== expectedGeneration)
+    ) {
+      await tx.done;
+      throw new StaleSyncError();
+    }
 
     const batchByEventId = new Map<string, StoredOutboxEvent>();
     for (const item of outboxBatch) {
@@ -535,14 +713,19 @@ export class FsplitStorage {
     const confirmedSeqs: number[] = [];
     const writes: Promise<unknown>[] = [];
     let committedCount = 0;
+    let knownSeq = Math.max(group.lastSyncedSeq, group.knownSeq ?? 0);
+    let knownSeqMark = group.knownSeq === knownSeq ? group.knownSeqMark : undefined;
 
     for (const entry of accepted) {
       const outboxItem = batchByEventId.get(entry.eventId);
       if (!outboxItem) continue;
+      const currentOutboxItem = await outboxStore.get([groupId, outboxItem.localOrder]);
+      if (currentOutboxItem?.eventId !== entry.eventId) continue;
 
       const confirmed: StoredConfirmedEvent = {
         groupId,
         seq: entry.seq,
+        seqMark: entry.seqMark,
         eventId: outboxItem.eventId,
         v: outboxItem.v,
         iv: outboxItem.iv,
@@ -552,6 +735,10 @@ export class FsplitStorage {
       writes.push(outboxStore.delete([groupId, outboxItem.localOrder]));
       confirmedSeqs.push(entry.seq);
       committedCount += 1;
+      if (entry.seq > knownSeq) {
+        knownSeq = entry.seq;
+        knownSeqMark = entry.seqMark;
+      }
     }
 
     const nextLastSyncedSeq = advanceContiguousSeq(group.lastSyncedSeq, confirmedSeqs);
@@ -559,8 +746,14 @@ export class FsplitStorage {
       lastSyncedSeq: nextLastSyncedSeq,
       lastActivityAt,
       ...(nextStatus !== undefined ? { status: nextStatus } : {}),
+      ...(serverLimitReached !== undefined ? { serverLimitReached } : {}),
     };
-    writes.push(groupStore.put(applyMetadataPatch(group, patch)));
+    const updated: GroupRecord = {
+      ...applyMetadataPatch(group, patch),
+      knownSeq,
+      ...(knownSeqMark !== undefined ? { knownSeqMark } : {}),
+    };
+    writes.push(groupStore.put(updated));
 
     await Promise.all(writes);
     await tx.done;
@@ -585,7 +778,10 @@ export class FsplitStorage {
    * all remaining unsynced outbox events for that group so rejected or orphaned
    * offline mutations never diverge local balances from the confirmed server state.
    */
-  async markGroupExpiredAndClearOutbox(groupId: string): Promise<GroupRecord | undefined> {
+  async markGroupExpiredAndClearOutbox(
+    groupId: string,
+    expectedGeneration?: number,
+  ): Promise<GroupRecord | undefined> {
     const tx = this.db.transaction(['groups', 'outbox'], 'readwrite');
     const groupStore = tx.objectStore('groups');
     const outboxStore = tx.objectStore('outbox');
@@ -595,11 +791,158 @@ export class FsplitStorage {
       await tx.done;
       return undefined;
     }
+    if (expectedGeneration !== undefined && (group.historyGeneration ?? 0) !== expectedGeneration) {
+      await tx.done;
+      throw new StaleSyncError();
+    }
 
-    const updated = applyMetadataPatch(group, { status: 'expired' });
+    const updated: GroupRecord = {
+      ...applyMetadataPatch(group, { status: 'expired', serverLimitReached: false }),
+      historyGeneration: (group.historyGeneration ?? 0) + 1,
+      rebuildRequired: false,
+      rebuildPreviousLastSyncedSeq: undefined,
+    };
     await Promise.all([groupStore.put(updated), outboxStore.delete(groupSeqRange(groupId))]);
     await tx.done;
     return updated;
+  }
+
+  async setServerLimitReached(
+    groupId: string,
+    reached: boolean,
+    expectedGeneration?: number,
+  ): Promise<GroupRecord | undefined> {
+    const tx = this.db.transaction('groups', 'readwrite');
+    const groupStore = tx.objectStore('groups');
+    const group = await groupStore.get(groupId);
+    if (!group) {
+      await tx.done;
+      return undefined;
+    }
+    if (
+      group.rebuildRequired ||
+      (expectedGeneration !== undefined && (group.historyGeneration ?? 0) !== expectedGeneration)
+    ) {
+      await tx.done;
+      throw new StaleSyncError();
+    }
+    const updated = applyMetadataPatch(group, { serverLimitReached: reached });
+    await groupStore.put(updated);
+    await tx.done;
+    return updated;
+  }
+
+  async beginHistoryRebuild(groupId: string): Promise<HistoryRebuildState | undefined> {
+    const tx = this.db.transaction(['groups', 'events', 'outbox', 'projections'], 'readwrite');
+    const groupStore = tx.objectStore('groups');
+    const group = await groupStore.get(groupId);
+    if (!group) {
+      await tx.done;
+      return undefined;
+    }
+    if (group.status === 'expired') {
+      await tx.done;
+      return undefined;
+    }
+    if (group.rebuildRequired) {
+      const state = {
+        generation: group.historyGeneration ?? 0,
+        discardedOutboxCount: group.historyResetDiscardedCount ?? 0,
+      };
+      await tx.done;
+      return state;
+    }
+
+    const outboxStore = tx.objectStore('outbox');
+    const discardedOutboxCount = await outboxStore.count(groupSeqRange(groupId));
+    const generation = (group.historyGeneration ?? 0) + 1;
+    const updated: GroupRecord = {
+      ...group,
+      lastSyncedSeq: 0,
+      knownSeq: 0,
+      knownSeqMark: undefined,
+      lastActivityAt: null,
+      historyGeneration: generation,
+      rebuildRequired: true,
+      rebuildPreviousLastSyncedSeq: group.lastSyncedSeq,
+      serverLimitReached: false,
+      historyResetDiscardedCount: discardedOutboxCount,
+    };
+    await Promise.all([
+      groupStore.put(updated),
+      tx.objectStore('events').delete(groupSeqRange(groupId)),
+      outboxStore.delete(groupSeqRange(groupId)),
+      tx.objectStore('projections').delete(groupId),
+    ]);
+    await tx.done;
+    return { generation, discardedOutboxCount };
+  }
+
+  async completeHistoryRebuild(
+    groupId: string,
+    generation: number,
+    input: HistoryRebuildInput,
+  ): Promise<GroupRecord | undefined> {
+    const tx = this.db.transaction(['groups', 'events', 'projections'], 'readwrite');
+    const groupStore = tx.objectStore('groups');
+    const eventsStore = tx.objectStore('events');
+    const projectionsStore = tx.objectStore('projections');
+    const group = await groupStore.get(groupId);
+    if (
+      !group ||
+      group.status === 'expired' ||
+      !group.rebuildRequired ||
+      (group.historyGeneration ?? 0) !== generation
+    ) {
+      await tx.done;
+      return undefined;
+    }
+
+    let knownSeqMark: string | undefined;
+    if (input.lastSyncedSeq > 0) {
+      knownSeqMark = input.events.find((event) => event.seq === input.lastSyncedSeq)?.seqMark;
+      if (!knownSeqMark) {
+        await tx.done;
+        throw new Error('Cannot complete history rebuild without the final sequence mark.');
+      }
+    }
+
+    const updated: GroupRecord = {
+      ...group,
+      status: 'active',
+      lastSyncedSeq: input.lastSyncedSeq,
+      knownSeq: input.lastSyncedSeq,
+      ...(knownSeqMark !== undefined ? { knownSeqMark } : {}),
+      lastActivityAt: input.lastActivityAt,
+      cachedName: input.cachedName,
+      cachedCurrency: input.cachedCurrency,
+      serverLimitReached: input.serverLimitReached,
+      rebuildRequired: false,
+      rebuildPreviousLastSyncedSeq: undefined,
+      historyGeneration: generation,
+      selfParticipantId: input.selfParticipantId ?? undefined,
+    };
+
+    const writes: Promise<unknown>[] = [
+      groupStore.put(updated),
+      projectionsStore.put(input.projection),
+    ];
+    for (const event of input.events) {
+      writes.push(eventsStore.put(event));
+    }
+    await Promise.all(writes);
+    await tx.done;
+    return updated;
+  }
+
+  async clearHistoryResetNotice(groupId: string): Promise<void> {
+    const tx = this.db.transaction('groups', 'readwrite');
+    const store = tx.objectStore('groups');
+    const group = await store.get(groupId);
+    if (group) {
+      await store.put({ ...group, historyResetDiscardedCount: undefined });
+    }
+    await tx.done;
   }
 }
 

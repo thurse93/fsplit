@@ -51,7 +51,7 @@ describe('classifySyncApiError', () => {
     expect(notFoundErr.isEventLimitReached).toBe(false);
 
     expect(classifySyncApiError(limitErr, { currentStatus: 'active', lastSyncedSeq: 10 })).toEqual({
-      action: 'mark_expired',
+      action: 'mark_event_limit',
       runFinalPull: true,
     });
 
@@ -68,10 +68,10 @@ describe('classifySyncApiError', () => {
     ).toEqual({ action: 'offline_or_error', groupStatus: 'active' });
   });
 
-  it('marks an active group expired with final pull on 409 group_event_limit_reached', () => {
+  it('keeps an active group readable with final pull on 409 group_event_limit_reached', () => {
     expect(
       classifySyncApiError(EVENT_LIMIT_REACHED, { currentStatus: 'active', lastSyncedSeq: 10 }),
-    ).toEqual({ action: 'mark_expired', runFinalPull: true });
+    ).toEqual({ action: 'mark_event_limit', runFinalPull: true });
   });
 
   it('keeps local_pending intact as conflict on 409 group_event_limit_reached', () => {

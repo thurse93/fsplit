@@ -18,6 +18,10 @@ export type SyncApiErrorTransition =
       readonly runFinalPull: boolean;
     }
   | {
+      readonly action: 'mark_event_limit';
+      readonly runFinalPull: boolean;
+    }
+  | {
       readonly action: 'conflict';
       readonly groupStatus: 'local_pending';
     }
@@ -36,7 +40,7 @@ export function classifySyncApiError(
 ): SyncApiErrorTransition {
   if (error.isEventLimitReached) {
     if (context.currentStatus === 'active') {
-      return { action: 'mark_expired', runFinalPull: true };
+      return { action: 'mark_event_limit', runFinalPull: true };
     }
     // Protect local_pending groups from data loss: keep local state and outbox intact.
     return { action: 'conflict', groupStatus: 'local_pending' };
