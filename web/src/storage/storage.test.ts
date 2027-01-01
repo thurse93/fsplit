@@ -278,6 +278,41 @@ describe('FsplitStorage', () => {
     expect((await storage.listConfirmedEvents(keys.groupId)).map((ev) => ev.seq)).toEqual([5]);
   });
 
+  it('rejects a conflicting overlapping event even when the highest known position is unchanged', async () => {
+    const groupId = 'overlapping-history';
+    const original = { groupId, seq: 4, ...makeEnvelope('original') };
+    await storage.putGroup({
+      groupId,
+      secret: 'secret',
+      status: 'active',
+      lastSyncedSeq: 3,
+      knownSeq: 5,
+      knownSeqMark: 'highest-marker',
+      lastActivityAt: null,
+      cachedName: 'Trip',
+      cachedCurrency: 'EUR',
+      lastOpenedAt: 1_000,
+    });
+    await storage.applyPulledEvents(groupId, [original], 3, 1_000);
+    await storage.enqueueOutboxEvents(groupId, [makeEnvelope('pending')]);
+    const groupBefore = await storage.getGroup(groupId);
+
+    await expect(
+      storage.applyPulledEvents(
+        groupId,
+        [{ ...original, eventId: 'old-history', seqMark: 'different-marker' }],
+        4,
+        2_000,
+        0,
+        false,
+        { seq: 5, seqMark: 'highest-marker' },
+      ),
+    ).rejects.toBeInstanceOf(StaleSyncError);
+    expect(await storage.getGroup(groupId)).toEqual(groupBefore);
+    expect(await storage.listConfirmedEvents(groupId)).toEqual([original]);
+    expect(await storage.countOutboxEvents(groupId)).toBe(1);
+  });
+
   it('saveOpenedRemoteGroup preserves existing selfParticipantId', async () => {
     const groupId = 'group-multi-tab-1';
     const secret = 'A'.repeat(43);

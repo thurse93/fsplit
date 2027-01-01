@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { generateGroupSecret } from '../crypto';
+import { encryptEvent, generateGroupSecret } from '../crypto';
 import { DomainEventPayload } from '../domain';
 import {
   FsplitStorage,
@@ -473,6 +473,95 @@ describe('SyncEngine lifecycle & synchronization', () => {
       );
       expect((await delayedEngine.loadGroupState(created.group.groupId))?.state.name).toBe(
         'Remote tab edit',
+      );
+    } finally {
+      sharedTabStorage.close();
+    }
+  });
+
+  it('retries a delayed pull after another tab adopts a different history from a common prefix', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Common prefix',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    await engineA.syncGroup(created.group.groupId);
+    await engineB.openGroupFromSecret(created.keys.secret);
+    await engineB.enqueueGroupEvent(created.group.groupId, {
+      type: 'group.meta.update',
+      data: { name: 'Old history' },
+    });
+    await engineB.syncGroup(created.group.groupId);
+
+    const sharedTabStorage = await openFsplitStorage(storageNameA);
+    try {
+      const baseApi = new FetchApiClient({
+        fetchFn: server.fetchFn,
+        baseUrl: 'https://fsplit.test',
+      });
+      let releasePage: (() => void) | undefined;
+      let signalFetched: (() => void) | undefined;
+      const fetched = new Promise<void>((resolve) => {
+        signalFetched = resolve;
+      });
+      const gate = new Promise<void>((resolve) => {
+        releasePage = resolve;
+      });
+      let delayed = false;
+      const delayedApi: FsplitApiClient = {
+        createGroup: (groupId, token, events) => baseApi.createGroup(groupId, token, events),
+        async listEvents(groupId, token, afterSeq, limit, knownPosition) {
+          const page = await baseApi.listEvents(groupId, token, afterSeq, limit, knownPosition);
+          if (!delayed) {
+            delayed = true;
+            signalFetched?.();
+            await gate;
+          }
+          return page;
+        },
+        appendEvents: (groupId, token, events, knownPosition) =>
+          baseApi.appendEvents(groupId, token, events, knownPosition),
+        fetchMeta: () => baseApi.fetchMeta(),
+      };
+      const delayedEngine = new SyncEngine({ storage: storageA, api: delayedApi });
+      const otherTab = new SyncEngine({ storage: sharedTabStorage, api: baseApi });
+      const delayedSync = delayedEngine.syncGroup(created.group.groupId);
+      await fetched;
+
+      const serverGroup = server.groups.get(created.group.groupId);
+      if (!serverGroup) throw new Error('Expected the server group.');
+      serverGroup.events.splice(3);
+      for (const [seq, name] of [
+        [4, 'Restored history'],
+        [5, 'Latest server state'],
+      ] as const) {
+        const envelope = await encryptEvent(created.keys, crypto.randomUUID(), {
+          type: 'group.meta.update',
+          data: { name },
+        });
+        serverGroup.events.push({ ...envelope, seq, seqMark: mockSeqMark(seq, 3_000) });
+      }
+      expect((await otherTab.syncGroup(created.group.groupId)).status).toBe('synced');
+      await otherTab.enqueueGroupEvent(created.group.groupId, {
+        type: 'group.meta.update',
+        data: { name: 'Pending edit' },
+      });
+
+      releasePage?.();
+      expect((await delayedSync).status).toBe('synced');
+      expect((await storageA.getGroup(created.group.groupId))?.historyGeneration ?? 0).toBe(0);
+      expect(await storageA.countOutboxEvents(created.group.groupId)).toBe(0);
+      expect(await storageA.listConfirmedEvents(created.group.groupId)).toEqual(
+        serverGroup.events.map((event) => ({ ...event, groupId: created.group.groupId })),
+      );
+      expect((await delayedEngine.loadGroupState(created.group.groupId))?.state.name).toBe(
+        'Pending edit',
+      );
+      expect((await delayedEngine.syncGroup(created.group.groupId)).status).toBe('synced');
+      expect(await storageA.listConfirmedEvents(created.group.groupId)).toEqual(
+        serverGroup.events.map((event) => ({ ...event, groupId: created.group.groupId })),
       );
     } finally {
       sharedTabStorage.close();

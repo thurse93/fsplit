@@ -671,6 +671,7 @@ export class FsplitStorage {
     lastActivityAt: number,
     expectedGeneration?: number,
     serverLimitReached?: boolean,
+    expectedPosition?: { readonly seq: number; readonly seqMark?: string },
   ): Promise<number> {
     const tx = this.db.transaction(['groups', 'events', 'outbox'], 'readwrite');
     const groupStore = tx.objectStore('groups');
@@ -690,6 +691,20 @@ export class FsplitStorage {
       throw new StaleSyncError();
     }
 
+    if (expectedPosition) {
+      const currentSeq = Math.max(group.lastSyncedSeq, group.knownSeq ?? 0);
+      const currentMark =
+        currentSeq === 0
+          ? undefined
+          : currentSeq === group.knownSeq && group.knownSeqMark
+            ? group.knownSeqMark
+            : (await eventsStore.get([groupId, currentSeq]))?.seqMark;
+      if (currentSeq !== expectedPosition.seq || currentMark !== expectedPosition.seqMark) {
+        await tx.done;
+        throw new StaleSyncError();
+      }
+    }
+
     const confirmedIds = new Set<string>();
     let highestEventSeq = group.lastSyncedSeq;
     let knownSeq = Math.max(group.lastSyncedSeq, group.knownSeq ?? 0);
@@ -706,14 +721,24 @@ export class FsplitStorage {
       }
     }
 
-    const [existingKeys, pending] = await Promise.all([
+    const [existingEvents, pending] = await Promise.all([
       events.length > 0
-        ? Promise.all(events.map((ev) => eventsStore.getKey([groupId, ev.seq])))
-        : Promise.resolve<Array<[string, number] | undefined>>([]),
+        ? Promise.all(events.map((ev) => eventsStore.get([groupId, ev.seq])))
+        : Promise.resolve<Array<StoredConfirmedEvent | undefined>>([]),
       confirmedIds.size > 0
         ? outboxStore.getAll(groupSeqRange(groupId))
         : Promise.resolve<StoredOutboxEvent[]>([]),
     ]);
+
+    if (
+      events.some((event, index) => {
+        const existing = existingEvents[index];
+        return existing !== undefined && existing.seqMark !== event.seqMark;
+      })
+    ) {
+      await tx.done;
+      throw new StaleSyncError();
+    }
 
     const newlySeenSeqs = new Set<number>();
     const writes: Promise<unknown>[] = [];
@@ -722,7 +747,7 @@ export class FsplitStorage {
     for (let i = 0; i < events.length; i += 1) {
       const ev = events[i];
       if (!ev) continue;
-      if (existingKeys[i] === undefined && !newlySeenSeqs.has(ev.seq)) {
+      if (existingEvents[i] === undefined && !newlySeenSeqs.has(ev.seq)) {
         newlySeenSeqs.add(ev.seq);
         newlyStoredCount += 1;
       }

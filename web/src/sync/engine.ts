@@ -1836,6 +1836,7 @@ export class SyncEngine {
         page.lastActivityAt,
         historyGeneration,
         page.limitReached === true,
+        knownPosition,
       );
 
       pulledCount += newlyStoredCount;
