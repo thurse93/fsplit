@@ -89,15 +89,15 @@ type Store interface {
 	// Returns ErrGroupEventLimitReached if persisting new events would exceed the configured per-group event limit.
 	CreateGroup(ctx context.Context, groupID string, accessTokenHash []byte, events []NewEvent) (CreateGroupResult, error)
 
-	// ListEvents returns up to limit events with seq > afterSeq without updating last_activity_at.
+	// ListEvents checks known and returns up to limit events with seq > afterSeq without updating last_activity_at.
 	// Returns ErrGroupNotFound if the group does not exist, has expired, or accessTokenHash does not match.
-	ListEvents(ctx context.Context, groupID string, accessTokenHash []byte, afterSeq int64, limit int, known ...KnownPosition) (ListEventsResult, error)
+	ListEvents(ctx context.Context, groupID string, accessTokenHash []byte, afterSeq int64, limit int, known KnownPosition) (ListEventsResult, error)
 
-	// AppendEvents atomically appends new events to an existing, non-expired group while skipping
+	// AppendEvents checks known and atomically appends new events to an existing, non-expired group while skipping
 	// already stored event IDs idempotently. Updates last_activity_at only if at least one new event was stored.
 	// Returns ErrGroupNotFound if the group does not exist, has expired, or accessTokenHash does not match.
 	// Returns ErrGroupEventLimitReached if persisting new events would exceed the configured per-group event limit.
-	AppendEvents(ctx context.Context, groupID string, accessTokenHash []byte, events []NewEvent, known ...KnownPosition) (AppendEventsResult, error)
+	AppendEvents(ctx context.Context, groupID string, accessTokenHash []byte, events []NewEvent, known KnownPosition) (AppendEventsResult, error)
 
 	// DeleteExpiredGroups permanently removes all groups whose inactivity exceeds the configured TTL
 	// (including cascading deletion of their events) and returns the number of deleted groups.
@@ -110,28 +110,20 @@ type Store interface {
 	Close() error
 }
 
-func validateKnownPosition(known []KnownPosition) (KnownPosition, error) {
-	if len(known) > 1 {
-		return KnownPosition{}, errors.New("at most one known position may be provided")
-	}
-	if len(known) == 0 {
-		return KnownPosition{}, nil
-	}
-
-	position := known[0]
+func validateKnownPosition(position KnownPosition) error {
 	if position.Seq < 0 {
-		return KnownPosition{}, errors.New("known position sequence must be >= 0")
+		return errors.New("known position sequence must be >= 0")
 	}
 	if position.Seq == 0 {
 		if len(position.SeqMark) != 0 {
-			return KnownPosition{}, errors.New("position zero must not have a mark")
+			return errors.New("position zero must not have a mark")
 		}
-		return position, nil
+		return nil
 	}
 	if len(position.SeqMark) != SeqMarkBytes {
-		return KnownPosition{}, fmt.Errorf("known position seqMark must be %d bytes", SeqMarkBytes)
+		return fmt.Errorf("known position seqMark must be %d bytes", SeqMarkBytes)
 	}
-	return position, nil
+	return nil
 }
 
 func newSeqMark() ([]byte, error) {

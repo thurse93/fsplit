@@ -324,15 +324,14 @@ func (s *SQLiteStore) CreateGroup(ctx context.Context, groupID string, accessTok
 }
 
 // ListEvents returns up to limit persisted events with seq > afterSeq without modifying last_activity_at.
-func (s *SQLiteStore) ListEvents(ctx context.Context, groupID string, accessTokenHash []byte, afterSeq int64, limit int, known ...KnownPosition) (ListEventsResult, error) {
+func (s *SQLiteStore) ListEvents(ctx context.Context, groupID string, accessTokenHash []byte, afterSeq int64, limit int, knownPosition KnownPosition) (ListEventsResult, error) {
 	if afterSeq < 0 {
 		return ListEventsResult{}, errors.New("afterSeq must be >= 0")
 	}
 	if limit <= 0 {
 		return ListEventsResult{}, errors.New("limit must be > 0")
 	}
-	knownPosition, err := validateKnownPosition(known)
-	if err != nil {
+	if err := validateKnownPosition(knownPosition); err != nil {
 		return ListEventsResult{}, err
 	}
 
@@ -411,12 +410,11 @@ func (s *SQLiteStore) ListEvents(ctx context.Context, groupID string, accessToke
 }
 
 // AppendEvents atomically appends new events to an existing, non-expired group.
-func (s *SQLiteStore) AppendEvents(ctx context.Context, groupID string, accessTokenHash []byte, events []NewEvent, known ...KnownPosition) (AppendEventsResult, error) {
+func (s *SQLiteStore) AppendEvents(ctx context.Context, groupID string, accessTokenHash []byte, events []NewEvent, knownPosition KnownPosition) (AppendEventsResult, error) {
 	if len(events) == 0 {
 		return AppendEventsResult{}, errors.New("events must not be empty")
 	}
-	knownPosition, err := validateKnownPosition(known)
-	if err != nil {
+	if err := validateKnownPosition(knownPosition); err != nil {
 		return AppendEventsResult{}, err
 	}
 

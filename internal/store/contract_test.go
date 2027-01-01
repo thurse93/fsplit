@@ -199,15 +199,15 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		}
 
 		// Anti-enumeration: unknown group and wrong token both return ErrGroupNotFound.
-		if _, err := st.ListEvents(ctx, "missing", token, 0, 10); !errors.Is(err, ErrGroupNotFound) {
+		if _, err := st.ListEvents(ctx, "missing", token, 0, 10, KnownPosition{}); !errors.Is(err, ErrGroupNotFound) {
 			t.Fatalf("ListEvents(missing) err = %v, want ErrGroupNotFound", err)
 		}
-		if _, err := st.ListEvents(ctx, "grp-page", wrongToken, 0, 10); !errors.Is(err, ErrGroupNotFound) {
+		if _, err := st.ListEvents(ctx, "grp-page", wrongToken, 0, 10, KnownPosition{}); !errors.Is(err, ErrGroupNotFound) {
 			t.Fatalf("ListEvents(wrong token) err = %v, want ErrGroupNotFound", err)
 		}
 
 		// First page of size 2.
-		p1, err := st.ListEvents(ctx, "grp-page", token, 0, 2)
+		p1, err := st.ListEvents(ctx, "grp-page", token, 0, 2, KnownPosition{})
 		if err != nil {
 			t.Fatalf("ListEvents(page 1) error = %v", err)
 		}
@@ -224,7 +224,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		}
 
 		// Second page starting after seq 2.
-		p2, err := st.ListEvents(ctx, "grp-page", token, 2, 2)
+		p2, err := st.ListEvents(ctx, "grp-page", token, 2, 2, KnownPosition{})
 		if err != nil {
 			t.Fatalf("ListEvents(page 2) error = %v", err)
 		}
@@ -237,7 +237,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		}
 
 		// Empty page after lastSeq returns a non-nil empty slice.
-		p3, err := st.ListEvents(ctx, "grp-page", token, 3, 2)
+		p3, err := st.ListEvents(ctx, "grp-page", token, 3, 2, KnownPosition{})
 		if err != nil {
 			t.Fatalf("ListEvents(page 3) error = %v", err)
 		}
@@ -257,6 +257,19 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		created, err := st.CreateGroup(ctx, "grp-position", token, []NewEvent{original})
 		if err != nil {
 			t.Fatalf("CreateGroup() error = %v", err)
+		}
+		for _, invalid := range []KnownPosition{
+			{Seq: -1},
+			{Seq: 0, SeqMark: []byte{1}},
+			{Seq: 1},
+			{Seq: 1, SeqMark: []byte{1}},
+		} {
+			if _, err := st.ListEvents(ctx, "grp-position", token, 0, 10, invalid); err == nil {
+				t.Fatalf("ListEvents(%+v) succeeded with an invalid position", invalid)
+			}
+			if _, err := st.AppendEvents(ctx, "grp-position", token, []NewEvent{original}, invalid); err == nil {
+				t.Fatalf("AppendEvents(%+v) succeeded with an invalid position", invalid)
+			}
 		}
 		known := KnownPosition{Seq: 1, SeqMark: created.Accepted[0].SeqMark}
 		if _, err := st.ListEvents(ctx, "grp-position", token, 0, 10, known); err != nil {
@@ -296,7 +309,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 			t.Fatal("store test environment does not provide resetGroup")
 		}
 		env.resetGroup(t, "grp-position")
-		reissued, err := st.AppendEvents(ctx, "grp-position", token, []NewEvent{original})
+		reissued, err := st.AppendEvents(ctx, "grp-position", token, []NewEvent{original}, KnownPosition{})
 		if err != nil {
 			t.Fatalf("AppendEvents(reissued event) error = %v", err)
 		}
@@ -328,7 +341,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		// Zombie-group protection: appending to a non-existent group must fail with ErrGroupNotFound.
 		_, err := st.AppendEvents(ctx, "ghost", token, []NewEvent{
 			{EventID: "e1", ProtocolVersion: 1, IV: []byte("iv1"), Payload: []byte("p1")},
-		})
+		}, KnownPosition{})
 		if !errors.Is(err, ErrGroupNotFound) {
 			t.Fatalf("AppendEvents(missing) err = %v, want ErrGroupNotFound", err)
 		}
@@ -342,13 +355,13 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		// Anti-enumeration: wrong token on AppendEvents must fail with ErrGroupNotFound.
 		if _, err := st.AppendEvents(ctx, "grp-1", wrongToken, []NewEvent{
 			{EventID: "e2", ProtocolVersion: 1, IV: []byte("iv2"), Payload: []byte("p2")},
-		}); !errors.Is(err, ErrGroupNotFound) {
+		}, KnownPosition{}); !errors.Is(err, ErrGroupNotFound) {
 			t.Fatalf("AppendEvents(wrong token) err = %v, want ErrGroupNotFound", err)
 		}
 
 		// Read access must NOT bump last_activity_at.
 		clk.Advance(50 * time.Second)
-		listed, err := st.ListEvents(ctx, "grp-1", token, 0, 10)
+		listed, err := st.ListEvents(ctx, "grp-1", token, 0, 10, KnownPosition{})
 		if err != nil {
 			t.Fatalf("ListEvents() error = %v", err)
 		}
@@ -362,7 +375,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		// Pure duplicate retry must NOT bump last_activity_at.
 		dupRes, err := st.AppendEvents(ctx, "grp-1", token, []NewEvent{
 			{EventID: "e1", ProtocolVersion: 1, IV: []byte("iv1"), Payload: []byte("p1")},
-		})
+		}, KnownPosition{})
 		if err != nil {
 			t.Fatalf("AppendEvents(duplicate) error = %v", err)
 		}
@@ -383,7 +396,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 			{EventID: "e1", ProtocolVersion: 1, IV: []byte("iv1"), Payload: []byte("p1")},
 			{EventID: "e2", ProtocolVersion: 1, IV: []byte("iv2"), Payload: []byte("p2")},
 			{EventID: "e2", ProtocolVersion: 1, IV: []byte("iv2"), Payload: []byte("p2")},
-		})
+		}, KnownPosition{})
 		if err != nil {
 			t.Fatalf("AppendEvents(new) error = %v", err)
 		}
@@ -430,7 +443,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 
 		// At exactly +60s (now - last_activity == ttl), grp-expiring is still valid (not strictly > ttl).
 		clk.Advance(30 * time.Second)
-		if _, err := st.ListEvents(ctx, "grp-expiring", token, 0, 10); err != nil {
+		if _, err := st.ListEvents(ctx, "grp-expiring", token, 0, 10, KnownPosition{}); err != nil {
 			t.Fatalf("ListEvents at exact TTL boundary error = %v, want nil", err)
 		}
 		if deleted, err := st.DeleteExpiredGroups(ctx); err != nil || deleted != 0 {
@@ -439,12 +452,12 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 
 		// At +61s, grp-expiring is expired on access (both read and write) even before cleanup runs.
 		clk.Advance(1 * time.Second)
-		if _, err := st.ListEvents(ctx, "grp-expiring", token, 0, 10); !errors.Is(err, ErrGroupNotFound) {
+		if _, err := st.ListEvents(ctx, "grp-expiring", token, 0, 10, KnownPosition{}); !errors.Is(err, ErrGroupNotFound) {
 			t.Fatalf("ListEvents(expired) err = %v, want ErrGroupNotFound", err)
 		}
 		if _, err := st.AppendEvents(ctx, "grp-expiring", token, []NewEvent{
 			{EventID: "e3", ProtocolVersion: 1, IV: []byte("iv3"), Payload: []byte("p3")},
-		}); !errors.Is(err, ErrGroupNotFound) {
+		}, KnownPosition{}); !errors.Is(err, ErrGroupNotFound) {
 			t.Fatalf("AppendEvents(expired) err = %v, want ErrGroupNotFound", err)
 		}
 
@@ -461,7 +474,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 			t.Fatalf("orphaned events after cascade delete = %d, want 0", orphanedEvents)
 		}
 
-		fresh, err := st.ListEvents(ctx, "grp-fresh", token, 0, 10)
+		fresh, err := st.ListEvents(ctx, "grp-fresh", token, 0, 10, KnownPosition{})
 		if err != nil || len(fresh.Events) != 1 {
 			t.Fatalf("ListEvents(grp-fresh) = (%+v, %v), want 1 event", fresh, err)
 		}
@@ -486,7 +499,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		if err != nil || deleted != 0 {
 			t.Fatalf("DeleteExpiredGroups(ttl=0) = (%d, %v), want (0, nil)", deleted, err)
 		}
-		res, err := st.ListEvents(ctx, "grp-forever", token, 0, 10)
+		res, err := st.ListEvents(ctx, "grp-forever", token, 0, 10, KnownPosition{})
 		if err != nil || len(res.Events) != 1 {
 			t.Fatalf("ListEvents(ttl=0) = (%+v, %v), want 1 event", res, err)
 		}
@@ -524,7 +537,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 							IV:              []byte("iv"),
 							Payload:         []byte("payload"),
 						},
-					})
+					}, KnownPosition{})
 					if err != nil {
 						errCh <- fmt.Errorf("writer %d iter %d: %w", writerID, i, err)
 						return
@@ -535,7 +548,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 			go func(readerID int) {
 				defer wg.Done()
 				for range eventsPerWriter {
-					if _, err := st.ListEvents(ctx, "grp-concurrent", token, 0, 50); err != nil {
+					if _, err := st.ListEvents(ctx, "grp-concurrent", token, 0, 50, KnownPosition{}); err != nil {
 						errCh <- fmt.Errorf("reader %d: %w", readerID, err)
 						return
 					}
@@ -550,7 +563,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 			t.Fatalf("concurrent access failed: %v", err)
 		}
 
-		res, err := st.ListEvents(ctx, "grp-concurrent", token, 0, 100)
+		res, err := st.ListEvents(ctx, "grp-concurrent", token, 0, 100, KnownPosition{})
 		if err != nil {
 			t.Fatalf("final ListEvents() error = %v", err)
 		}
@@ -692,7 +705,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		}); !errors.Is(err, ErrGroupEventLimitReached) {
 			t.Fatalf("CreateGroup(over limit) err = %v, want ErrGroupEventLimitReached", err)
 		}
-		if _, err := st.ListEvents(ctx, "grp-too-big", token, 0, 10); !errors.Is(err, ErrGroupNotFound) {
+		if _, err := st.ListEvents(ctx, "grp-too-big", token, 0, 10, KnownPosition{}); !errors.Is(err, ErrGroupNotFound) {
 			t.Fatalf("ListEvents(rolled-back group) err = %v, want ErrGroupNotFound", err)
 		}
 		if got := env.countEvents(t, "grp-too-big"); got != 0 {
@@ -715,7 +728,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 			t.Fatalf("CreateGroup() error = %v", err)
 		}
 
-		listBefore, err := st.ListEvents(ctx, "grp-limit", token, 0, 10)
+		listBefore, err := st.ListEvents(ctx, "grp-limit", token, 0, 10, KnownPosition{})
 		if err != nil {
 			t.Fatalf("ListEvents(below limit) error = %v", err)
 		}
@@ -727,7 +740,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		clk.Advance(10 * time.Second)
 		if _, err := st.AppendEvents(ctx, "grp-limit", token, []NewEvent{
 			mkEv("e2"), mkEv("e3"), mkEv("e4"),
-		}); !errors.Is(err, ErrGroupEventLimitReached) {
+		}, KnownPosition{}); !errors.Is(err, ErrGroupEventLimitReached) {
 			t.Fatalf("AppendEvents(crossing limit) err = %v, want ErrGroupEventLimitReached", err)
 		}
 		if got := env.countEvents(t, "grp-limit"); got != 1 {
@@ -742,7 +755,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		fullActivity := clk.Now().Unix()
 		appRes, err := st.AppendEvents(ctx, "grp-limit", token, []NewEvent{
 			mkEv("e1"), mkEv("e2"), mkEv("e3"), mkEv("e3"),
-		})
+		}, KnownPosition{})
 		if err != nil {
 			t.Fatalf("AppendEvents(up to exact limit) error = %v", err)
 		}
@@ -752,14 +765,14 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 
 		// Group is now full: ListEvents remains readable (including pagination) with LimitReached == true.
 		clk.Advance(5 * time.Second)
-		page1, err := st.ListEvents(ctx, "grp-limit", token, 0, 2)
+		page1, err := st.ListEvents(ctx, "grp-limit", token, 0, 2, KnownPosition{})
 		if err != nil {
 			t.Fatalf("ListEvents(full page 1) error = %v", err)
 		}
 		if !page1.LimitReached || !page1.HasMore || page1.LastSeq != 3 || len(page1.Events) != 2 {
 			t.Fatalf("ListEvents(full page 1) = %+v, want LimitReached=true HasMore=true LastSeq=3 len=2", page1)
 		}
-		page2, err := st.ListEvents(ctx, "grp-limit", token, 2, 2)
+		page2, err := st.ListEvents(ctx, "grp-limit", token, 2, 2, KnownPosition{})
 		if err != nil {
 			t.Fatalf("ListEvents(full page 2) error = %v", err)
 		}
@@ -772,11 +785,11 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 
 		// Single new event on full group is rejected without bumping last_activity_at.
 		clk.Advance(5 * time.Second)
-		if _, err := st.AppendEvents(ctx, "grp-limit", token, []NewEvent{mkEv("e4")}); !errors.Is(err, ErrGroupEventLimitReached) {
+		if _, err := st.AppendEvents(ctx, "grp-limit", token, []NewEvent{mkEv("e4")}, KnownPosition{}); !errors.Is(err, ErrGroupEventLimitReached) {
 			t.Fatalf("AppendEvents(single over limit) err = %v, want ErrGroupEventLimitReached", err)
 		}
 		// Mixed batch (existing + new) on full group is also rejected atomically.
-		if _, err := st.AppendEvents(ctx, "grp-limit", token, []NewEvent{mkEv("e1"), mkEv("e4")}); !errors.Is(err, ErrGroupEventLimitReached) {
+		if _, err := st.AppendEvents(ctx, "grp-limit", token, []NewEvent{mkEv("e1"), mkEv("e4")}, KnownPosition{}); !errors.Is(err, ErrGroupEventLimitReached) {
 			t.Fatalf("AppendEvents(mixed over limit) err = %v, want ErrGroupEventLimitReached", err)
 		}
 		if got := env.countEvents(t, "grp-limit"); got != 3 {
@@ -787,7 +800,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		}
 
 		// Pure idempotent AppendEvents retry on full group succeeds without bumping last_activity_at.
-		dupAppend, err := st.AppendEvents(ctx, "grp-limit", token, []NewEvent{mkEv("e1"), mkEv("e2"), mkEv("e3")})
+		dupAppend, err := st.AppendEvents(ctx, "grp-limit", token, []NewEvent{mkEv("e1"), mkEv("e2"), mkEv("e3")}, KnownPosition{})
 		if err != nil {
 			t.Fatalf("AppendEvents(idempotent retry on full group) error = %v", err)
 		}
@@ -815,16 +828,16 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		}
 
 		// Anti-enumeration: wrong token on full group still returns ErrGroupNotFound.
-		if _, err := st.AppendEvents(ctx, "grp-limit", wrongToken, []NewEvent{mkEv("e4")}); !errors.Is(err, ErrGroupNotFound) {
+		if _, err := st.AppendEvents(ctx, "grp-limit", wrongToken, []NewEvent{mkEv("e4")}, KnownPosition{}); !errors.Is(err, ErrGroupNotFound) {
 			t.Fatalf("AppendEvents(wrong token on full group) err = %v, want ErrGroupNotFound", err)
 		}
 
 		// TTL expiration still takes precedence and cleans up full groups normally.
 		clk.Advance(56 * time.Second) // > 60s since fullActivity
-		if _, err := st.ListEvents(ctx, "grp-limit", token, 0, 10); !errors.Is(err, ErrGroupNotFound) {
+		if _, err := st.ListEvents(ctx, "grp-limit", token, 0, 10, KnownPosition{}); !errors.Is(err, ErrGroupNotFound) {
 			t.Fatalf("ListEvents(expired full group) err = %v, want ErrGroupNotFound", err)
 		}
-		if _, err := st.AppendEvents(ctx, "grp-limit", token, []NewEvent{mkEv("e4")}); !errors.Is(err, ErrGroupNotFound) {
+		if _, err := st.AppendEvents(ctx, "grp-limit", token, []NewEvent{mkEv("e4")}, KnownPosition{}); !errors.Is(err, ErrGroupNotFound) {
 			t.Fatalf("AppendEvents(expired full group) err = %v, want ErrGroupNotFound", err)
 		}
 		deleted, err := st.DeleteExpiredGroups(ctx)
@@ -859,11 +872,11 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 				Payload:         []byte("payload"),
 			})
 		}
-		if _, err := st.AppendEvents(ctx, "grp-unlimited", token, batch); err != nil {
+		if _, err := st.AppendEvents(ctx, "grp-unlimited", token, batch, KnownPosition{}); err != nil {
 			t.Fatalf("AppendEvents(unlimited) error = %v", err)
 		}
 
-		res, err := st.ListEvents(ctx, "grp-unlimited", token, 0, 50)
+		res, err := st.ListEvents(ctx, "grp-unlimited", token, 0, 50, KnownPosition{})
 		if err != nil {
 			t.Fatalf("ListEvents(unlimited) error = %v", err)
 		}
@@ -910,7 +923,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 						IV:              []byte("iv"),
 						Payload:         []byte("payload"),
 					},
-				})
+				}, KnownPosition{})
 				if errors.Is(err, ErrGroupEventLimitReached) {
 					limited.Add(1)
 					return
@@ -934,7 +947,7 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 			t.Fatalf("succeeded=%d limited=%d, want succeeded=4 limited=4", succeeded.Load(), limited.Load())
 		}
 
-		res, err := st.ListEvents(ctx, "grp-race-limit", token, 0, 20)
+		res, err := st.ListEvents(ctx, "grp-race-limit", token, 0, 20, KnownPosition{})
 		if err != nil {
 			t.Fatalf("ListEvents() error = %v", err)
 		}

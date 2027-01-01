@@ -89,8 +89,8 @@ func openMemoryStore(t *testing.T) *store.SQLiteStore {
 
 type stubStore struct {
 	createFn func(ctx context.Context, groupID string, accessTokenHash []byte, events []store.NewEvent) (store.CreateGroupResult, error)
-	listFn   func(ctx context.Context, groupID string, accessTokenHash []byte, afterSeq int64, limit int, known ...store.KnownPosition) (store.ListEventsResult, error)
-	appendFn func(ctx context.Context, groupID string, accessTokenHash []byte, events []store.NewEvent, known ...store.KnownPosition) (store.AppendEventsResult, error)
+	listFn   func(ctx context.Context, groupID string, accessTokenHash []byte, afterSeq int64, limit int, known store.KnownPosition) (store.ListEventsResult, error)
+	appendFn func(ctx context.Context, groupID string, accessTokenHash []byte, events []store.NewEvent, known store.KnownPosition) (store.AppendEventsResult, error)
 	pingFn   func(ctx context.Context) error
 }
 
@@ -101,16 +101,16 @@ func (s *stubStore) CreateGroup(ctx context.Context, groupID string, accessToken
 	return store.CreateGroupResult{}, nil
 }
 
-func (s *stubStore) ListEvents(ctx context.Context, groupID string, accessTokenHash []byte, afterSeq int64, limit int, known ...store.KnownPosition) (store.ListEventsResult, error) {
+func (s *stubStore) ListEvents(ctx context.Context, groupID string, accessTokenHash []byte, afterSeq int64, limit int, known store.KnownPosition) (store.ListEventsResult, error) {
 	if s.listFn != nil {
-		return s.listFn(ctx, groupID, accessTokenHash, afterSeq, limit, known...)
+		return s.listFn(ctx, groupID, accessTokenHash, afterSeq, limit, known)
 	}
 	return store.ListEventsResult{}, nil
 }
 
-func (s *stubStore) AppendEvents(ctx context.Context, groupID string, accessTokenHash []byte, events []store.NewEvent, known ...store.KnownPosition) (store.AppendEventsResult, error) {
+func (s *stubStore) AppendEvents(ctx context.Context, groupID string, accessTokenHash []byte, events []store.NewEvent, known store.KnownPosition) (store.AppendEventsResult, error) {
 	if s.appendFn != nil {
-		return s.appendFn(ctx, groupID, accessTokenHash, events, known...)
+		return s.appendFn(ctx, groupID, accessTokenHash, events, known)
 	}
 	return store.AppendEventsResult{}, nil
 }
@@ -275,7 +275,7 @@ func TestLoggingWarnOnSlowRequest(t *testing.T) {
 
 	logger, buf := newTestLogger(slog.LevelDebug)
 	st := &stubStore{
-		listFn: func(_ context.Context, _ string, _ []byte, _ int64, _ int, _ ...store.KnownPosition) (store.ListEventsResult, error) {
+		listFn: func(_ context.Context, _ string, _ []byte, _ int64, _ int, _ store.KnownPosition) (store.ListEventsResult, error) {
 			time.Sleep(25 * time.Millisecond)
 			return store.ListEventsResult{Events: nil, LastSeq: 0, HasMore: false}, nil
 		},
@@ -484,7 +484,7 @@ func TestLoggingPanicRecovery(t *testing.T) {
 
 	logger, buf := newTestLogger(slog.LevelDebug)
 	st := &stubStore{
-		listFn: func(_ context.Context, _ string, _ []byte, _ int64, _ int, _ ...store.KnownPosition) (store.ListEventsResult, error) {
+		listFn: func(_ context.Context, _ string, _ []byte, _ int64, _ int, _ store.KnownPosition) (store.ListEventsResult, error) {
 			panic("simulated nil deref")
 		},
 	}
@@ -536,7 +536,7 @@ func TestLoggingHealthzFailureAndStore5xxLogError(t *testing.T) {
 		pingFn: func(_ context.Context) error {
 			return errors.New("database is locked")
 		},
-		listFn: func(_ context.Context, _ string, _ []byte, _ int64, _ int, _ ...store.KnownPosition) (store.ListEventsResult, error) {
+		listFn: func(_ context.Context, _ string, _ []byte, _ int64, _ int, _ store.KnownPosition) (store.ListEventsResult, error) {
 			return store.ListEventsResult{}, errors.New("disk I/O error")
 		},
 	}

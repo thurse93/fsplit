@@ -256,7 +256,7 @@ func TestSQLiteEventBinaryStorageSchema(t *testing.T) {
 		t.Fatalf("length(seq_mark) = %d, want %d", seqMarkLen, SeqMarkBytes)
 	}
 
-	listed, err := st.ListEvents(ctx, "grp-blob", token, 0, 10)
+	listed, err := st.ListEvents(ctx, "grp-blob", token, 0, 10, KnownPosition{})
 	if err != nil {
 		t.Fatalf("ListEvents() error = %v", err)
 	}

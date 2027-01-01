@@ -48,11 +48,11 @@ func (f *failingStore) CreateGroup(context.Context, string, []byte, []store.NewE
 	return store.CreateGroupResult{}, f.err
 }
 
-func (f *failingStore) ListEvents(context.Context, string, []byte, int64, int, ...store.KnownPosition) (store.ListEventsResult, error) {
+func (f *failingStore) ListEvents(context.Context, string, []byte, int64, int, store.KnownPosition) (store.ListEventsResult, error) {
 	return store.ListEventsResult{}, f.err
 }
 
-func (f *failingStore) AppendEvents(context.Context, string, []byte, []store.NewEvent, ...store.KnownPosition) (store.AppendEventsResult, error) {
+func (f *failingStore) AppendEvents(context.Context, string, []byte, []store.NewEvent, store.KnownPosition) (store.AppendEventsResult, error) {
 	return store.AppendEventsResult{}, f.err
 }
 
@@ -284,6 +284,26 @@ func TestHistoryPositionContract(t *testing.T) {
 	mark, err := base64.RawURLEncoding.Strict().DecodeString(createBody.Accepted[0].SeqMark)
 	if err != nil || len(mark) != store.SeqMarkBytes {
 		t.Fatalf("create seqMark %q is not 16-byte Base64URL", createBody.Accepted[0].SeqMark)
+	}
+
+	omittedList := doJSONRequest(t, h, http.MethodGet,
+		"/api/v1/groups/"+groupID+"/events?after=0", token, nil)
+	zeroList := doJSONRequest(t, h, http.MethodGet,
+		"/api/v1/groups/"+groupID+"/events?after=0&knownSeq=0", token, nil)
+	if omittedList.Code != http.StatusOK || zeroList.Code != http.StatusOK ||
+		!bytes.Equal(omittedList.Body.Bytes(), zeroList.Body.Bytes()) {
+		t.Fatalf("unanchored pulls differ: omitted = %d %s, zero = %d %s",
+			omittedList.Code, omittedList.Body.String(), zeroList.Code, zeroList.Body.String())
+	}
+
+	omittedPush := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups/"+groupID+"/events", token,
+		map[string]any{"events": []any{firstEvent}})
+	zeroPush := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups/"+groupID+"/events", token,
+		map[string]any{"events": []any{firstEvent}, "knownPosition": map[string]any{"seq": 0}})
+	if omittedPush.Code != http.StatusOK || zeroPush.Code != http.StatusOK ||
+		!bytes.Equal(omittedPush.Body.Bytes(), zeroPush.Body.Bytes()) {
+		t.Fatalf("unanchored pushes differ: omitted = %d %s, zero = %d %s",
+			omittedPush.Code, omittedPush.Body.String(), zeroPush.Code, zeroPush.Body.String())
 	}
 
 	listTarget := "/api/v1/groups/" + groupID + "/events?after=0&knownSeq=1&knownSeqMark=" + createBody.Accepted[0].SeqMark
