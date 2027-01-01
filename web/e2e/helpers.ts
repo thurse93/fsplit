@@ -267,3 +267,54 @@ export function setGroupLastActivityInSqlite(groupUrl: string, lastActivityAt: n
     db.close();
   }
 }
+
+/**
+ * Rewinds one E2E group's event history atomically to emulate a consistent older database
+ * snapshot. This does not replace the open SQLite file or test the operational restore process.
+ */
+export function rewindGroupHistoryInSqlite(groupUrl: string, lastSeq: number): void {
+  if (!Number.isSafeInteger(lastSeq) || lastSeq < 0) {
+    throw new Error(`Expected lastSeq to be a non-negative safe integer, got ${lastSeq}.`);
+  }
+
+  const sqlitePath = process.env.FSPLIT_E2E_SQLITE_PATH;
+  if (!sqlitePath) {
+    throw new Error('FSPLIT_E2E_SQLITE_PATH is not set; run tests via Playwright config.');
+  }
+
+  const groupId = deriveGroupIdFromUrl(groupUrl);
+  const db = new DatabaseSync(sqlitePath);
+  try {
+    db.exec('PRAGMA busy_timeout = 5000;');
+    db.exec('BEGIN IMMEDIATE;');
+
+    try {
+      const current = db.prepare('SELECT last_seq FROM groups WHERE group_id = ?').get(groupId);
+      if (!current) {
+        throw new Error(`Expected group "${groupId}" to exist in the E2E SQLite database.`);
+      }
+      if (lastSeq > Number(current.last_seq)) {
+        throw new Error(
+          `Cannot rewind group "${groupId}" to seq ${lastSeq}; current last_seq is ${String(current.last_seq)}.`,
+        );
+      }
+
+      db.prepare('DELETE FROM events WHERE group_id = ? AND seq > ?').run(groupId, lastSeq);
+      const result = db
+        .prepare('UPDATE groups SET last_seq = ?, last_activity_at = ? WHERE group_id = ?')
+        .run(lastSeq, Math.floor(Date.now() / 1000), groupId);
+      if (Number(result.changes) !== 1) {
+        throw new Error(
+          `Expected to update 1 group row for groupId "${groupId}", updated ${String(result.changes)}.`,
+        );
+      }
+
+      db.exec('COMMIT;');
+    } catch (error) {
+      db.exec('ROLLBACK;');
+      throw error;
+    }
+  } finally {
+    db.close();
+  }
+}

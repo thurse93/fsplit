@@ -74,6 +74,11 @@ make build
 
 The test suite is intentionally layered. Browser tests should cover critical
 journeys rather than duplicate domain arithmetic or parser unit tests.
+The Chromium CI suite includes an integrated two-client history-rebuild journey.
+It rewinds the isolated E2E SQLite fixture in one transaction; it does not
+replace a database file or prove PostgreSQL failover, backup restoration, or
+deployment coordination. Those operational paths need a separate controlled
+restore exercise.
 
 ## Commands
 

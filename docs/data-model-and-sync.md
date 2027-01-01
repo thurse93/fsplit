@@ -159,6 +159,21 @@ Push operations:
 The first sync of a locally created group uses group creation rather than a
 regular append. Subsequent retries are idempotent.
 
+## Changed server history
+
+Each confirmed server position has an immutable `seqMark` in addition to its
+sequence. Before pulling or pushing, a client checks a known position against
+the current server history. If the position is missing or its mark differs,
+the client pauses edits, drops that group's outbox, and rebuilds its confirmed
+events and projection from the current server history. The UI reports how many
+unsynced changes were discarded; previously confirmed events can also be lost.
+
+A matching known position means the client pulls newer events and then pushes
+its outbox as usual. A client cannot detect a restore that preserves its known
+history prefix, so an older offline edit can still be accepted and win under
+the normal last-write-wins rule. A history mismatch indicates changed server
+history, not necessarily a restore.
+
 ## Local storage
 
 The browser stores:

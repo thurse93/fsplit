@@ -260,6 +260,35 @@ docker compose exec -T postgres \
 Restore using the corresponding PostgreSQL restore tooling and verify
 application health after the restore.
 
+### Coordinated restore
+
+A restore changes the authoritative event history. Pause application traffic
+to every instance before switching databases, allow in-flight requests and
+transactions to finish, and prevent any instance from writing to the old
+database after the switch. All instances must use the same restored database
+before traffic resumes; health checks alone do not prove that they share the
+same history.
+
+For SQLite, stop the application before restoring or replacing the database
+file. An open SQLite file must not be replaced. Restart the application against
+the restored file before allowing traffic.
+
+For PostgreSQL, the application reads `FSPLIT_POSTGRES_DSN` at startup and has
+no runtime DSN reload operation. A controlled switch behind a stable endpoint
+must also invalidate connections to the old database so the connection pools
+reconnect to the restored one. A disposable local test with two application
+instances and a switchable TCP endpoint verified this behavior without
+restarting either process. Still verify the actual proxy and deployment before
+relying on a live switch. If it cannot be demonstrated, keep traffic paused and
+restart every application instance against the restored database.
+
+After the switch, verify database identity and history consistency across all
+instances before resuming writes. On a client's next sync, a detected history
+mismatch discards that group's unsynced outbox and rebuilds its confirmed
+history. If the client's known history still matches, the mismatch is
+undetectable and normal pull-then-push behavior applies. Do not promise
+zero-downtime restoration.
+
 ## Scaling and upgrades
 
 - SQLite: run one application instance.
