@@ -219,6 +219,11 @@ The event limit is a configurable maximum for events in one group.
 - An idempotent retry of events already stored remains successful.
 - Reading remains possible after a group reaches the limit.
 - The client transitions the group to read-only after observing the limit.
+- If an unsent batch is too large for the remaining capacity, the client retains
+  the entire batch and reports synchronization as blocked rather than splitting
+  it. A later retry sends the same batch together.
+- Pending local changes remain visible but unconfirmed, so displayed balances
+  may differ from those on other devices until synchronization succeeds.
 - TTL cleanup can still expire the server copy.
 
 The default limit and API behavior are part of [HTTP API](api.md).
