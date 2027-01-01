@@ -59,7 +59,7 @@ describe('SyncEngine write-path validation & metadata patching', () => {
 
     let caught: unknown;
     try {
-      await engine.enqueueGroupEvents(created.group.groupId, invalidBatch);
+      await engine.enqueueGroupEvents(created.group.groupId, invalidBatch, 0);
     } catch (error) {
       caught = error;
     }
@@ -106,7 +106,7 @@ describe('SyncEngine write-path validation & metadata patching', () => {
     };
 
     await expect(
-      engine.enqueueGroupEvent(created.group.groupId, invalidExpense),
+      engine.enqueueGroupEvent(created.group.groupId, invalidExpense, 0),
     ).rejects.toMatchObject({
       name: 'DomainError',
       code: 'invalid_event_payload',
@@ -131,10 +131,14 @@ describe('SyncEngine write-path validation & metadata patching', () => {
     expect(created.state.name).toBe('Italy 2026');
     expect(created.state.activeParticipants.map((p) => p.name)).toEqual(['Alex', 'Sam']);
 
-    const enqueued = await engine.enqueueGroupEvents(created.group.groupId, [
-      { type: 'group.meta.update', data: { name: '  First Rename  ' } },
-      { type: 'group.meta.update', data: { name: '  Toskana 2026  ' } },
-    ]);
+    const enqueued = await engine.enqueueGroupEvents(
+      created.group.groupId,
+      [
+        { type: 'group.meta.update', data: { name: '  First Rename  ' } },
+        { type: 'group.meta.update', data: { name: '  Toskana 2026  ' } },
+      ],
+      0,
+    );
 
     expect(enqueued).toHaveLength(2);
     const secondEnvelope = enqueued[1];
@@ -164,13 +168,17 @@ describe('SyncEngine write-path validation & metadata patching', () => {
       selfParticipantIndex: 0,
     });
 
-    const enqueued = await engine.enqueueGroupEvent(created.group.groupId, {
-      type: 'participant.upsert',
-      data: {
-        participantId: crypto.randomUUID(),
-        name: '  Chris  ',
+    const enqueued = await engine.enqueueGroupEvent(
+      created.group.groupId,
+      {
+        type: 'participant.upsert',
+        data: {
+          participantId: crypto.randomUUID(),
+          name: '  Chris  ',
+        },
       },
-    });
+      0,
+    );
 
     const decryptedPayload = await decryptEvent(created.keys, enqueued);
     expect(decryptedPayload).toMatchObject({

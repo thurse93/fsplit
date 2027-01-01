@@ -89,25 +89,29 @@ describe('Event limit & expired group lifecycle', () => {
       );
 
       // Local offline mutations (expense + rename) that will be rejected by 409.
-      await engine.enqueueGroupEvents(created.group.groupId, [
-        { type: 'group.meta.update', data: { name: 'Rejected Offline Name' } },
-        {
-          type: 'entry.upsert',
-          data: {
-            entryId: crypto.randomUUID(),
-            kind: 'expense',
-            description: 'Rejected Local Expense',
-            date: '2026-08-06',
-            amount: 9900,
-            payers: [{ participantId: samId!, amount: 9900 }],
-            split: {
-              mode: 'equal',
-              participants: [{ participantId: alexId! }, { participantId: samId! }],
+      await engine.enqueueGroupEvents(
+        created.group.groupId,
+        [
+          { type: 'group.meta.update', data: { name: 'Rejected Offline Name' } },
+          {
+            type: 'entry.upsert',
+            data: {
+              entryId: crypto.randomUUID(),
+              kind: 'expense',
+              description: 'Rejected Local Expense',
+              date: '2026-08-06',
+              amount: 9900,
+              payers: [{ participantId: samId!, amount: 9900 }],
+              split: {
+                mode: 'equal',
+                participants: [{ participantId: alexId! }, { participantId: samId! }],
+              },
+              updatedAt: '2026-08-06T12:00:00Z',
             },
-            updatedAt: '2026-08-06T12:00:00Z',
           },
-        },
-      ]);
+        ],
+        0,
+      );
 
       // Add the remote event after initial pull is prepared so only the final pull sees it.
       const origList = api.listEvents.bind(api);
@@ -209,10 +213,14 @@ describe('Event limit & expired group lifecycle', () => {
       await engine.syncGroup(created.group.groupId);
 
       // Enqueue a local offline edit before pulling the limitReached flag.
-      await engine.enqueueGroupEvent(created.group.groupId, {
-        type: 'group.meta.update',
-        data: { name: 'Should Be Discarded' },
-      });
+      await engine.enqueueGroupEvent(
+        created.group.groupId,
+        {
+          type: 'group.meta.update',
+          data: { name: 'Should Be Discarded' },
+        },
+        0,
+      );
       limitReached = true;
 
       const outcome = await engine.syncGroup(created.group.groupId);
@@ -236,10 +244,14 @@ describe('Event limit & expired group lifecycle', () => {
       const recovered = await engine.syncGroup(created.group.groupId);
       expect(recovered.status).toBe('synced');
       expect((await storage.getGroup(created.group.groupId))?.serverLimitReached).toBe(false);
-      await engine.enqueueGroupEvent(created.group.groupId, {
-        type: 'group.meta.update',
-        data: { name: 'Editable Again' },
-      });
+      await engine.enqueueGroupEvent(
+        created.group.groupId,
+        {
+          type: 'group.meta.update',
+          data: { name: 'Editable Again' },
+        },
+        0,
+      );
     } finally {
       storage.close();
     }
@@ -305,19 +317,27 @@ describe('Event limit & expired group lifecycle', () => {
       });
       await engine.syncGroup(created.group.groupId);
 
-      await engine.enqueueGroupEvent(created.group.groupId, {
-        type: 'group.meta.update',
-        data: { name: 'At the event limit' },
-      });
+      await engine.enqueueGroupEvent(
+        created.group.groupId,
+        {
+          type: 'group.meta.update',
+          data: { name: 'At the event limit' },
+        },
+        0,
+      );
       const outcome = await engine.syncGroup(created.group.groupId);
 
       expect(outcome.status).toBe('synced');
       expect((await storage.getGroup(created.group.groupId))?.serverLimitReached).toBe(true);
       await expect(
-        engine.enqueueGroupEvent(created.group.groupId, {
-          type: 'group.meta.update',
-          data: { name: 'Must remain read-only' },
-        }),
+        engine.enqueueGroupEvent(
+          created.group.groupId,
+          {
+            type: 'group.meta.update',
+            data: { name: 'Must remain read-only' },
+          },
+          0,
+        ),
       ).rejects.toMatchObject({ code: 'group_read_only' });
     } finally {
       storage.close();
@@ -439,10 +459,14 @@ describe('Event limit & expired group lifecycle', () => {
       await engine.syncGroup(created.group.groupId);
 
       // Enqueue offline mutation after TTL expiry on server.
-      await engine.enqueueGroupEvent(created.group.groupId, {
-        type: 'group.meta.update',
-        data: { name: 'Stale Offline Rename' },
-      });
+      await engine.enqueueGroupEvent(
+        created.group.groupId,
+        {
+          type: 'group.meta.update',
+          data: { name: 'Stale Offline Rename' },
+        },
+        0,
+      );
       expiredOnServer = true;
 
       const outcome = await engine.syncGroup(created.group.groupId);

@@ -603,6 +603,8 @@ export class SyncEngine {
   async enqueueGroupEvents(
     groupId: string,
     payloads: readonly DomainEventPayload[],
+    expectedGeneration: number,
+    localPatch?: Pick<GroupMetadataPatch, 'selfParticipantId'>,
   ): Promise<StoredOutboxEvent[]> {
     // Validate and normalize every payload up front before opening IndexedDB or encrypting.
     const normalizedPayloads = payloads.map((payload) => validateDomainEventPayload(payload));
@@ -610,6 +612,9 @@ export class SyncEngine {
     const group = await this.storage.getGroup(groupId);
     if (!group) {
       throw new StorageError('group_not_found', `Group ${groupId} does not exist`);
+    }
+    if ((group.historyGeneration ?? 0) !== expectedGeneration) {
+      throw new StaleSyncError();
     }
     if (group.status === 'expired') {
       throw new StorageError('group_expired', `Group ${groupId} is expired and read-only`);
@@ -635,14 +640,26 @@ export class SyncEngine {
       }
     }
 
-    return this.storage.enqueueOutboxEvents(groupId, envelopes, metadataPatch);
+    return this.storage.enqueueOutboxEvents(
+      groupId,
+      envelopes,
+      expectedGeneration,
+      metadataPatch || localPatch ? { ...metadataPatch, ...localPatch } : undefined,
+    );
   }
 
   async enqueueGroupEvent(
     groupId: string,
     payload: DomainEventPayload,
+    expectedGeneration: number,
+    localPatch?: Pick<GroupMetadataPatch, 'selfParticipantId'>,
   ): Promise<StoredOutboxEvent> {
-    const stored = await this.enqueueGroupEvents(groupId, [payload]);
+    const stored = await this.enqueueGroupEvents(
+      groupId,
+      [payload],
+      expectedGeneration,
+      localPatch,
+    );
     const first = stored[0];
     if (!first) {
       throw new Error('Failed to enqueue event.');

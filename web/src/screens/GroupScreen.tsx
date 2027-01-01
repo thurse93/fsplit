@@ -27,6 +27,7 @@ import {
   type SettlementEntry,
 } from '../domain';
 import { useI18n } from '../i18n';
+import { StaleSyncError } from '../storage';
 import type {
   HistoryBuildProgress,
   InstanceLimits,
@@ -81,25 +82,32 @@ export function GroupScreen({
   const [historyProgress, setHistoryProgress] = useState<HistoryBuildProgress | null>(null);
   const [lastOutcome, setLastOutcome] = useState<SyncOutcome | null>(null);
   const [operationFailed, setOperationFailed] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsGeneration, setSettingsGeneration] = useState<number | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
+  const [staleEdit, setStaleEdit] = useState(false);
+  const [identitySession, setIdentitySession] = useState(0);
 
   const [expenseSheet, setExpenseSheet] = useState<
     | { readonly mode: 'closed' }
-    | { readonly mode: 'create' }
-    | { readonly mode: 'edit'; readonly entry: ProjectedExpenseEntry }
+    | { readonly mode: 'create'; readonly generation: number }
+    | { readonly mode: 'edit'; readonly generation: number; readonly entry: ProjectedExpenseEntry }
   >({ mode: 'closed' });
 
   const [settlementSheet, setSettlementSheet] = useState<
     | { readonly mode: 'closed' }
-    | { readonly mode: 'create' }
-    | { readonly mode: 'prefill'; readonly prefill: SettlementPrefill }
-    | { readonly mode: 'edit'; readonly entry: ProjectedSettlementEntry }
+    | { readonly mode: 'create'; readonly generation: number }
+    | { readonly mode: 'prefill'; readonly generation: number; readonly prefill: SettlementPrefill }
+    | {
+        readonly mode: 'edit';
+        readonly generation: number;
+        readonly entry: ProjectedSettlementEntry;
+      }
   >({ mode: 'closed' });
 
   const [undoToast, setUndoToast] = useState<{
     readonly id: number;
     readonly entry: Entry;
+    readonly generation: number;
   } | null>(null);
   const undoToastSeqRef = useRef(0);
 
@@ -248,106 +256,168 @@ export function GroupScreen({
     [engine, groupId],
   );
 
+  const runGroupEdit = useCallback(
+    async (action: () => Promise<void>): Promise<void> => {
+      try {
+        await action();
+      } catch (error) {
+        if (error instanceof StaleSyncError) {
+          setSettingsGeneration(null);
+          setExpenseSheet({ mode: 'closed' });
+          setSettlementSheet({ mode: 'closed' });
+          setUndoToast(null);
+          setStaleEdit(true);
+          await reloadFromStorage();
+          setIdentitySession((session) => session + 1);
+        }
+        throw error;
+      }
+    },
+    [reloadFromStorage],
+  );
+
   const mutateWithEvent = useCallback(
-    async (payload: DomainEventPayload): Promise<void> => {
-      await engine.enqueueGroupEvent(groupId, payload);
+    async (payload: DomainEventPayload, generation: number): Promise<void> => {
+      await runGroupEdit(async () => {
+        await engine.enqueueGroupEvent(groupId, payload, generation);
+      });
       await reloadFromStorage();
       void syncAndReload();
     },
-    [engine, groupId, reloadFromStorage, syncAndReload],
+    [engine, groupId, reloadFromStorage, runGroupEdit, syncAndReload],
   );
 
   const handleSelectSelfParticipant = useCallback(
-    async (participantId: string): Promise<void> => {
-      // Re-read the latest persisted group state before writing selfParticipantId so a
-      // concurrently deleted participant cannot be selected.
-      const fresh = await engine.loadGroupState(groupId);
-      if (!mountedRef.current) {
-        return;
-      }
-      if (!fresh) {
-        onBackToOverview();
-        return;
-      }
-
-      const isActiveParticipant = fresh.state.activeParticipants.some(
-        (participant) => participant.participantId === participantId,
-      );
-      if (!isActiveParticipant) {
-        setLoaded(fresh);
-        if (fresh.skippedCorruptCount > 0 && !localCorruptDismissedRef.current) {
-          setCorruptWarningCount((prev) => Math.max(prev, fresh.skippedCorruptCount));
+    async (participantId: string, generation: number): Promise<void> =>
+      runGroupEdit(async () => {
+        // Re-read the latest persisted group state before writing selfParticipantId so a
+        // concurrently deleted participant cannot be selected.
+        const fresh = await engine.loadGroupState(groupId);
+        if (!mountedRef.current) {
+          return;
         }
-        return;
-      }
+        if (!fresh) {
+          onBackToOverview();
+          return;
+        }
+        if ((fresh.group.historyGeneration ?? 0) !== generation) {
+          throw new StaleSyncError();
+        }
 
-      await storage.updateGroup(groupId, { selfParticipantId: participantId });
-      await reloadFromStorage();
-    },
-    [engine, groupId, onBackToOverview, reloadFromStorage, storage],
+        const isActiveParticipant = fresh.state.activeParticipants.some(
+          (participant) => participant.participantId === participantId,
+        );
+        if (!isActiveParticipant) {
+          setLoaded(fresh);
+          if (fresh.skippedCorruptCount > 0 && !localCorruptDismissedRef.current) {
+            setCorruptWarningCount((prev) => Math.max(prev, fresh.skippedCorruptCount));
+          }
+          return;
+        }
+
+        const updated = await storage.updateGroupForHistory(groupId, generation, {
+          selfParticipantId: participantId,
+        });
+        if (!updated) throw new StaleSyncError();
+        await reloadFromStorage();
+      }),
+    [engine, groupId, onBackToOverview, reloadFromStorage, runGroupEdit, storage],
   );
 
   const handleCreateAndSelectSelf = useCallback(
-    async (name: string): Promise<void> => {
+    async (name: string, generation: number): Promise<void> => {
       const participantId = crypto.randomUUID();
-      await engine.enqueueGroupEvent(groupId, {
-        type: 'participant.upsert',
-        data: { participantId, name },
+      await runGroupEdit(async () => {
+        await engine.enqueueGroupEvent(
+          groupId,
+          {
+            type: 'participant.upsert',
+            data: { participantId, name },
+          },
+          generation,
+          { selfParticipantId: participantId },
+        );
       });
-      await storage.updateGroup(groupId, { selfParticipantId: participantId });
       await reloadFromStorage();
       void syncAndReload();
     },
-    [engine, groupId, reloadFromStorage, storage, syncAndReload],
+    [engine, groupId, reloadFromStorage, runGroupEdit, syncAndReload],
   );
 
   const handleRenameGroup = useCallback(
     async (name: string): Promise<void> => {
-      await mutateWithEvent({
-        type: 'group.meta.update',
-        data: { name },
-      });
+      if (settingsGeneration === null) throw new Error('Settings are not open.');
+      await mutateWithEvent(
+        {
+          type: 'group.meta.update',
+          data: { name },
+        },
+        settingsGeneration,
+      );
     },
-    [mutateWithEvent],
+    [mutateWithEvent, settingsGeneration],
   );
 
   const handleAddParticipant = useCallback(
     async (name: string): Promise<void> => {
-      await mutateWithEvent({
-        type: 'participant.upsert',
-        data: { participantId: crypto.randomUUID(), name },
-      });
+      if (settingsGeneration === null) throw new Error('Settings are not open.');
+      await mutateWithEvent(
+        {
+          type: 'participant.upsert',
+          data: { participantId: crypto.randomUUID(), name },
+        },
+        settingsGeneration,
+      );
     },
-    [mutateWithEvent],
+    [mutateWithEvent, settingsGeneration],
   );
 
   const handleRenameParticipant = useCallback(
     async (participantId: string, name: string): Promise<void> => {
-      await mutateWithEvent({
-        type: 'participant.upsert',
-        data: { participantId, name },
-      });
+      if (settingsGeneration === null) throw new Error('Settings are not open.');
+      await mutateWithEvent(
+        {
+          type: 'participant.upsert',
+          data: { participantId, name },
+        },
+        settingsGeneration,
+      );
     },
-    [mutateWithEvent],
+    [mutateWithEvent, settingsGeneration],
   );
 
   const handleDeleteParticipant = useCallback(
     async (participantId: string): Promise<void> => {
       const deletingSelf = loaded.group.selfParticipantId === participantId;
-      await engine.enqueueGroupEvent(groupId, {
-        type: 'participant.delete',
-        data: { participantId },
+      if (settingsGeneration === null) throw new Error('Settings are not open.');
+      await runGroupEdit(async () => {
+        await engine.enqueueGroupEvent(
+          groupId,
+          {
+            type: 'participant.delete',
+            data: { participantId },
+          },
+          settingsGeneration,
+          deletingSelf ? { selfParticipantId: null } : undefined,
+        );
       });
 
       if (deletingSelf) {
-        await storage.updateGroup(groupId, { selfParticipantId: null });
-        setSettingsOpen(false);
+        setSettingsGeneration(null);
       }
 
       await reloadFromStorage();
       void syncAndReload();
     },
-    [engine, groupId, loaded.group.selfParticipantId, reloadFromStorage, storage, syncAndReload],
+    [
+      engine,
+      groupId,
+      loaded.group.selfParticipantId,
+      reloadFromStorage,
+      runGroupEdit,
+      settingsGeneration,
+      syncAndReload,
+    ],
   );
 
   const handleRemoveGroup = useCallback(async (): Promise<void> => {
@@ -357,62 +427,79 @@ export function GroupScreen({
 
   const handleSaveExpense = useCallback(
     async (entry: ExpenseEntry): Promise<void> => {
-      await mutateWithEvent({
-        type: 'entry.upsert',
-        data: entry,
-      });
+      if (expenseSheet.mode === 'closed') throw new Error('Expense sheet is not open.');
+      await mutateWithEvent(
+        {
+          type: 'entry.upsert',
+          data: entry,
+        },
+        expenseSheet.generation,
+      );
     },
-    [mutateWithEvent],
+    [expenseSheet, mutateWithEvent],
   );
 
-  const showUndoForDeletedEntry = useCallback((entry: Entry) => {
+  const showUndoForDeletedEntry = useCallback((entry: Entry, generation: number) => {
     undoToastSeqRef.current += 1;
-    setUndoToast({ id: undoToastSeqRef.current, entry });
+    setUndoToast({ id: undoToastSeqRef.current, entry, generation });
   }, []);
 
   const handleDeleteExpense = useCallback(
     async (entry: ProjectedExpenseEntry): Promise<void> => {
-      await mutateWithEvent({
-        type: 'entry.delete',
-        data: { entryId: entry.entryId },
-      });
-      showUndoForDeletedEntry(entry);
+      if (expenseSheet.mode === 'closed') throw new Error('Expense sheet is not open.');
+      await mutateWithEvent(
+        {
+          type: 'entry.delete',
+          data: { entryId: entry.entryId },
+        },
+        expenseSheet.generation,
+      );
+      showUndoForDeletedEntry(entry, expenseSheet.generation);
     },
-    [mutateWithEvent, showUndoForDeletedEntry],
+    [expenseSheet, mutateWithEvent, showUndoForDeletedEntry],
   );
 
   const handleSaveSettlement = useCallback(
     async (entry: SettlementEntry): Promise<void> => {
-      await mutateWithEvent({
-        type: 'entry.upsert',
-        data: entry,
-      });
+      if (settlementSheet.mode === 'closed') throw new Error('Settlement sheet is not open.');
+      await mutateWithEvent(
+        {
+          type: 'entry.upsert',
+          data: entry,
+        },
+        settlementSheet.generation,
+      );
     },
-    [mutateWithEvent],
+    [mutateWithEvent, settlementSheet],
   );
 
   const handleDeleteSettlement = useCallback(
     async (entry: ProjectedSettlementEntry): Promise<void> => {
-      await mutateWithEvent({
-        type: 'entry.delete',
-        data: { entryId: entry.entryId },
-      });
-      showUndoForDeletedEntry(entry);
+      if (settlementSheet.mode === 'closed') throw new Error('Settlement sheet is not open.');
+      await mutateWithEvent(
+        {
+          type: 'entry.delete',
+          data: { entryId: entry.entryId },
+        },
+        settlementSheet.generation,
+      );
+      showUndoForDeletedEntry(entry, settlementSheet.generation);
     },
-    [mutateWithEvent, showUndoForDeletedEntry],
+    [mutateWithEvent, settlementSheet, showUndoForDeletedEntry],
   );
 
   const handleUndoDelete = useCallback(async (): Promise<void> => {
     if (!undoToast) {
       return;
     }
-    const { id, entry } = undoToast;
+    const { id, entry, generation } = undoToast;
     const undoEvent = createUndoEntryUpsert(entry, new Date().toISOString());
-    await mutateWithEvent(undoEvent);
+    await mutateWithEvent(undoEvent, generation);
     setUndoToast((current) => (current?.id === id ? null : current));
   }, [mutateWithEvent, undoToast]);
 
   const { group, state, pendingCount } = loaded;
+  const historyGeneration = group.historyGeneration ?? 0;
   const isExpired = group.status === 'expired';
   const isReadOnly =
     isExpired || group.serverLimitReached === true || group.rebuildRequired === true;
@@ -441,6 +528,30 @@ export function GroupScreen({
     );
     return latest ?? settlementSheet.entry;
   }, [settlementSheet, state.entries]);
+
+  const previousGenerationRef = useRef(historyGeneration);
+  useEffect(() => {
+    if (previousGenerationRef.current === historyGeneration) return;
+    previousGenerationRef.current = historyGeneration;
+    if (
+      settingsGeneration !== null ||
+      expenseSheet.mode !== 'closed' ||
+      settlementSheet.mode !== 'closed' ||
+      showIdentityModal
+    ) {
+      setStaleEdit(true);
+    }
+    setSettingsGeneration(null);
+    setExpenseSheet({ mode: 'closed' });
+    setSettlementSheet({ mode: 'closed' });
+    setUndoToast(null);
+  }, [
+    historyGeneration,
+    settingsGeneration,
+    expenseSheet.mode,
+    settlementSheet.mode,
+    showIdentityModal,
+  ]);
 
   useEffect(() => {
     if (isReadOnly) {
@@ -640,7 +751,7 @@ export function GroupScreen({
 
             <button
               type="button"
-              onClick={() => setSettingsOpen(true)}
+              onClick={() => setSettingsGeneration(historyGeneration)}
               aria-label={t('group.settingsAriaLabel')}
               className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl text-zinc-700 transition-colors hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:text-zinc-300 dark:hover:bg-zinc-800"
             >
@@ -652,7 +763,7 @@ export function GroupScreen({
           activeTab === 'expenses' && !isReadOnly ? (
             <button
               type="button"
-              onClick={() => setExpenseSheet({ mode: 'create' })}
+              onClick={() => setExpenseSheet({ mode: 'create', generation: historyGeneration })}
               aria-label={t('group.addExpenseFab')}
               class="inline-flex min-h-14 min-w-14 items-center justify-center rounded-2xl bg-emerald-600 text-white shadow-lg transition-colors hover:bg-emerald-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 active:scale-95 dark:bg-emerald-500 dark:text-zinc-950 dark:hover:bg-emerald-400"
             >
@@ -662,6 +773,23 @@ export function GroupScreen({
         }
       >
         <div class="space-y-4">
+          {staleEdit ? (
+            <div
+              role="alert"
+              class="flex items-start gap-2.5 rounded-2xl border border-amber-300/80 bg-amber-50 px-4 py-3 text-start text-xs text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/35 dark:text-amber-200"
+            >
+              <AlertTriangleIcon class="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" />
+              <p class="min-w-0 flex-1 leading-relaxed">{t('group.staleEditNotice')}</p>
+              <button
+                type="button"
+                aria-label={t('group.staleEditDismissAriaLabel')}
+                onClick={() => setStaleEdit(false)}
+                class="inline-flex min-h-8 min-w-8 items-center justify-center rounded-lg text-amber-800 hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600 dark:text-amber-200 dark:hover:bg-amber-900/50"
+              >
+                <CloseIcon class="size-4" />
+              </button>
+            </div>
+          ) : null}
           {isExpired ? (
             <div
               role="status"
@@ -821,8 +949,12 @@ export function GroupScreen({
                 isLocalPending={group.status === 'local_pending'}
                 visibleEntryCount={visibleEntryCount}
                 onVisibleEntryCountChange={setVisibleEntryCount}
-                onSelectExpense={(entry) => setExpenseSheet({ mode: 'edit', entry })}
-                onSelectSettlement={(entry) => setSettlementSheet({ mode: 'edit', entry })}
+                onSelectExpense={(entry) =>
+                  setExpenseSheet({ mode: 'edit', entry, generation: historyGeneration })
+                }
+                onSelectSettlement={(entry) =>
+                  setSettlementSheet({ mode: 'edit', entry, generation: historyGeneration })
+                }
                 onShare={() => setShareOpen(true)}
               />
             </div>
@@ -838,8 +970,16 @@ export function GroupScreen({
                 state={state}
                 selfParticipantId={group.selfParticipantId}
                 isExpired={isReadOnly}
-                onSettle={(transfer) => setSettlementSheet({ mode: 'prefill', prefill: transfer })}
-                onCreateSettlement={() => setSettlementSheet({ mode: 'create' })}
+                onSettle={(transfer) =>
+                  setSettlementSheet({
+                    mode: 'prefill',
+                    prefill: transfer,
+                    generation: historyGeneration,
+                  })
+                }
+                onCreateSettlement={() =>
+                  setSettlementSheet({ mode: 'create', generation: historyGeneration })
+                }
               />
             </div>
           )}
@@ -847,25 +987,31 @@ export function GroupScreen({
       </AppShell>
 
       <IdentityModal
+        key={identitySession}
         open={showIdentityModal}
         groupName={displayName}
         participants={state.activeParticipants}
         readOnly={isReadOnly}
+        historyGeneration={historyGeneration}
+        staleEdit={staleEdit}
         onSelectParticipant={handleSelectSelfParticipant}
         onCreateAndSelectSelf={handleCreateAndSelectSelf}
         onBackToOverview={onBackToOverview}
       />
 
       <GroupSettingsSheet
-        open={settingsOpen && !showIdentityModal}
-        onClose={() => setSettingsOpen(false)}
+        open={settingsGeneration !== null && !showIdentityModal}
+        onClose={() => setSettingsGeneration(null)}
         group={group}
         state={state}
         onRenameGroup={handleRenameGroup}
         onAddParticipant={handleAddParticipant}
         onRenameParticipant={handleRenameParticipant}
         onDeleteParticipant={handleDeleteParticipant}
-        onSetSelfParticipant={handleSelectSelfParticipant}
+        onSetSelfParticipant={(participantId) => {
+          if (settingsGeneration === null) throw new Error('Settings are not open.');
+          return handleSelectSelfParticipant(participantId, settingsGeneration);
+        }}
         onRemoveGroup={handleRemoveGroup}
       />
 

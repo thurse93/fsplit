@@ -196,7 +196,7 @@ export interface HistoryRebuildInput {
 
 export class StaleSyncError extends Error {
   constructor() {
-    super('Sync result belongs to an outdated group history.');
+    super('Operation belongs to an outdated group history.');
     this.name = 'StaleSyncError';
   }
 }
@@ -605,6 +605,7 @@ export class FsplitStorage {
   async enqueueOutboxEvents(
     groupId: string,
     envelopes: readonly EncryptedEventEnvelope[],
+    expectedGeneration: number,
     metadataPatch?: Pick<
       GroupMetadataPatch,
       'cachedName' | 'cachedCurrency' | 'lastOpenedAt' | 'selfParticipantId'
@@ -618,6 +619,10 @@ export class FsplitStorage {
     if (!group) {
       await tx.done;
       throw new StorageError('group_not_found', `Group ${groupId} does not exist`);
+    }
+    if ((group.historyGeneration ?? 0) !== expectedGeneration) {
+      await tx.done;
+      throw new StaleSyncError();
     }
     if (group.status === 'expired') {
       await tx.done;

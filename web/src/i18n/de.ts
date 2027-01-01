@@ -127,6 +127,9 @@ export const de: Messages = {
   'group.historyResetNoticeBodyNone':
     'Die Gruppe wurde anhand der aktuellen Server-Historie neu aufgebaut. Zuvor bestätigte Events können fehlen. Ein Restore ist nicht zwingend die Ursache.',
   'group.historyResetNoticeDismissAriaLabel': 'Hinweis zur geänderten Historie schließen',
+  'group.staleEditNotice':
+    'Die Gruppenhistorie hat sich geändert. Deine Bearbeitung wurde nicht gespeichert. Prüfe den aktuellen Gruppenstand, bevor du es erneut versuchst.',
+  'group.staleEditDismissAriaLabel': 'Hinweis zur nicht gespeicherten Bearbeitung schließen',
   'group.lifecycleBannerTitle': 'Brauchst du diese Gruppe noch?',
   'group.lifecycleBannerInactivity':
     'Sie wird wegen Inaktivität bald vom Server entfernt. Wenn du sie nicht mehr brauchst, entferne sie von diesem Gerät. Andernfalls nimm eine Änderung vor und synchronisiere sie – Öffnen allein genügt nicht.',

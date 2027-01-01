@@ -123,6 +123,9 @@ export const en = {
   'group.historyResetNoticeBodyNone':
     'The group was rebuilt from the current server history. Previously confirmed events may be missing. This does not necessarily mean a restore occurred.',
   'group.historyResetNoticeDismissAriaLabel': 'Dismiss history change notice',
+  'group.staleEditNotice':
+    'The group history changed. Your unsaved edit was not saved. Review the current group before trying again.',
+  'group.staleEditDismissAriaLabel': 'Dismiss unsaved edit notice',
   'group.lifecycleBannerTitle': 'Do you still need this group?',
   'group.lifecycleBannerInactivity':
     'It will soon be removed from the server due to inactivity. If you no longer need it, remove it from this device. If you do, make a synced change to keep it – just opening it is not enough.',

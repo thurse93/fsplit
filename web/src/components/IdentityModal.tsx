@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'preact/hooks';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { MAX_ACTIVE_PARTICIPANTS, MAX_PARTICIPANT_NAME_LENGTH, type Participant } from '../domain';
 import { useI18n } from '../i18n';
 import {
@@ -12,8 +12,10 @@ export interface IdentityModalProps {
   readonly groupName: string;
   readonly participants: readonly Participant[];
   readonly readOnly?: boolean;
-  readonly onSelectParticipant: (participantId: string) => Promise<void>;
-  readonly onCreateAndSelectSelf: (name: string) => Promise<void>;
+  readonly historyGeneration: number;
+  readonly staleEdit: boolean;
+  readonly onSelectParticipant: (participantId: string, generation: number) => Promise<void>;
+  readonly onCreateAndSelectSelf: (name: string, generation: number) => Promise<void>;
   readonly onBackToOverview: () => void;
 }
 
@@ -38,6 +40,8 @@ export function IdentityModal({
   groupName,
   participants,
   readOnly = false,
+  historyGeneration,
+  staleEdit,
   onSelectParticipant,
   onCreateAndSelectSelf,
   onBackToOverview,
@@ -51,6 +55,7 @@ export function IdentityModal({
   const dialogRef = useRef<HTMLDivElement>(null);
   const newNameInputRef = useRef<HTMLInputElement>(null);
   const mountedRef = useRef(true);
+  const sessionGenerationRef = useRef(historyGeneration);
 
   const [newName, setNewName] = useState('');
   const [nameError, setNameError] = useState<AddParticipantValidationError | null>(null);
@@ -58,6 +63,10 @@ export function IdentityModal({
   const [submitting, setSubmitting] = useState(false);
 
   const atLimit = participants.length >= MAX_ACTIVE_PARTICIPANTS;
+
+  useLayoutEffect(() => {
+    if (open) sessionGenerationRef.current = historyGeneration;
+  }, [open]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -142,7 +151,7 @@ export function IdentityModal({
     setSubmitting(true);
     setActionError(null);
     try {
-      await onSelectParticipant(participantId);
+      await onSelectParticipant(participantId, sessionGenerationRef.current);
     } catch {
       if (mountedRef.current) {
         setActionError(t('identity.saveError'));
@@ -178,7 +187,7 @@ export function IdentityModal({
     setSubmitting(true);
     setActionError(null);
     try {
-      await onCreateAndSelectSelf(newName.trim());
+      await onCreateAndSelectSelf(newName.trim(), sessionGenerationRef.current);
     } catch {
       if (mountedRef.current) {
         setActionError(t('identity.saveError'));
@@ -226,6 +235,14 @@ export function IdentityModal({
         </div>
 
         <div class="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+          {staleEdit ? (
+            <p
+              role="alert"
+              class="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-start text-xs text-amber-950 dark:border-amber-700 dark:bg-amber-950/35 dark:text-amber-200"
+            >
+              {t('group.staleEditNotice')}
+            </p>
+          ) : null}
           {actionError ? (
             <div
               role="alert"

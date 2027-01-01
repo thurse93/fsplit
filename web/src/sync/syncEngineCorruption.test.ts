@@ -59,10 +59,14 @@ describe('SyncEngine lifecycle & synchronization', () => {
     });
 
     // Device B pushes a valid rename (seq 5) after storing seq 4's mark.
-    await engineB.enqueueGroupEvent(created.group.groupId, {
-      type: 'group.meta.update',
-      data: { name: 'After Corrupt Event' },
-    });
+    await engineB.enqueueGroupEvent(
+      created.group.groupId,
+      {
+        type: 'group.meta.update',
+        data: { name: 'After Corrupt Event' },
+      },
+      0,
+    );
     const syncB = await engineB.syncGroup(created.group.groupId);
     expect(syncB).toEqual({
       status: 'synced',
@@ -140,10 +144,14 @@ describe('SyncEngine lifecycle & synchronization', () => {
       },
     );
 
-    await paginatedEngineB.enqueueGroupEvent(created.group.groupId, {
-      type: 'group.meta.update',
-      data: { name: 'Page 2 Survived' },
-    });
+    await paginatedEngineB.enqueueGroupEvent(
+      created.group.groupId,
+      {
+        type: 'group.meta.update',
+        data: { name: 'Page 2 Survived' },
+      },
+      0,
+    );
     await paginatedEngineB.syncGroup(created.group.groupId);
 
     const syncA = await paginatedEngineA.syncGroup(created.group.groupId);
@@ -340,7 +348,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
         updatedAt: '2026-08-10T12:00:00Z',
       },
     }));
-    await engineA.enqueueGroupEvents(groupId, expensePayloads);
+    await engineA.enqueueGroupEvents(groupId, expensePayloads, 0);
     expect((await engineA.syncGroup(groupId)).status).toBe('synced');
 
     // Warm confirmed projection snapshot on Device A up to seq 8.
@@ -350,28 +358,32 @@ describe('SyncEngine lifecycle & synchronization', () => {
 
     // Device B opens the group and pushes 2 remote events (seq 9: rename, seq 10: expense).
     expect((await engineB.openGroupFromSecret(created.keys.secret)).status).toBe('opened');
-    await engineB.enqueueGroupEvents(groupId, [
-      { type: 'group.meta.update', data: { name: 'Remote Renamed Trip' } },
-      {
-        type: 'entry.upsert',
-        data: {
-          entryId: crypto.randomUUID(),
-          kind: 'expense',
-          description: 'Remote Taxi',
-          date: '2026-08-11',
-          amount: 2400,
-          payers: [{ participantId: sam.participantId, amount: 2400 }],
-          split: {
-            mode: 'equal',
-            participants: [
-              { participantId: alex.participantId },
-              { participantId: sam.participantId },
-            ],
+    await engineB.enqueueGroupEvents(
+      groupId,
+      [
+        { type: 'group.meta.update', data: { name: 'Remote Renamed Trip' } },
+        {
+          type: 'entry.upsert',
+          data: {
+            entryId: crypto.randomUUID(),
+            kind: 'expense',
+            description: 'Remote Taxi',
+            date: '2026-08-11',
+            amount: 2400,
+            payers: [{ participantId: sam.participantId, amount: 2400 }],
+            split: {
+              mode: 'equal',
+              participants: [
+                { participantId: alex.participantId },
+                { participantId: sam.participantId },
+              ],
+            },
+            updatedAt: '2026-08-11T09:00:00Z',
           },
-          updatedAt: '2026-08-11T09:00:00Z',
         },
-      },
-    ]);
+      ],
+      0,
+    );
     expect((await engineB.syncGroup(groupId)).status).toBe('synced');
 
     const decryptSpy = vi.spyOn(crypto.subtle, 'decrypt');
@@ -442,25 +454,29 @@ describe('SyncEngine lifecycle & synchronization', () => {
     expect(snapshotBeforeOutbox?.projectedSeq).toBe(3);
 
     // Local outbox write must show up in state but never be persisted into projections.
-    await engineA.enqueueGroupEvent(groupId, {
-      type: 'entry.upsert',
-      data: {
-        entryId: crypto.randomUUID(),
-        kind: 'expense',
-        description: 'Offline Lunch',
-        date: '2026-08-12',
-        amount: 1800,
-        payers: [{ participantId: alex.participantId, amount: 1800 }],
-        split: {
-          mode: 'equal',
-          participants: [
-            { participantId: alex.participantId },
-            { participantId: sam.participantId },
-          ],
+    await engineA.enqueueGroupEvent(
+      groupId,
+      {
+        type: 'entry.upsert',
+        data: {
+          entryId: crypto.randomUUID(),
+          kind: 'expense',
+          description: 'Offline Lunch',
+          date: '2026-08-12',
+          amount: 1800,
+          payers: [{ participantId: alex.participantId, amount: 1800 }],
+          split: {
+            mode: 'equal',
+            participants: [
+              { participantId: alex.participantId },
+              { participantId: sam.participantId },
+            ],
+          },
+          updatedAt: '2026-08-12T12:00:00Z',
         },
-        updatedAt: '2026-08-12T12:00:00Z',
       },
-    });
+      0,
+    );
     const loadedWithOutbox = await engineA.loadGroupState(groupId);
     expect(loadedWithOutbox?.pendingCount).toBe(1);
     expect(loadedWithOutbox?.state.entries).toHaveLength(1);

@@ -137,6 +137,7 @@ describe('FsplitStorage', () => {
         makeEnvelope('00000000-0000-4000-8000-000000000002'),
         makeEnvelope('00000000-0000-4000-8000-000000000003'),
       ],
+      0,
       { cachedName: 'Weekend Renamed' },
     );
     expect(added.map((e) => e.localOrder)).toEqual([2, 3]);
@@ -144,9 +145,11 @@ describe('FsplitStorage', () => {
 
     await storage.updateGroup(keys.groupId, { status: 'expired' });
     await expect(
-      storage.enqueueOutboxEvents(keys.groupId, [
-        makeEnvelope('00000000-0000-4000-8000-000000000004'),
-      ]),
+      storage.enqueueOutboxEvents(
+        keys.groupId,
+        [makeEnvelope('00000000-0000-4000-8000-000000000004')],
+        0,
+      ),
     ).rejects.toMatchObject<Partial<StorageError>>({ code: 'group_expired' });
   });
 
@@ -165,9 +168,11 @@ describe('FsplitStorage', () => {
       lastOpenedAt: 1000,
     });
 
-    const outbox = await storage.enqueueOutboxEvents(keys.groupId, [
-      makeEnvelope('00000000-0000-4000-8000-000000000010'),
-    ]);
+    const outbox = await storage.enqueueOutboxEvents(
+      keys.groupId,
+      [makeEnvelope('00000000-0000-4000-8000-000000000010')],
+      0,
+    );
 
     // Simulate concurrent remote writes occupying seq 3 and 4, so our event receives seq 5.
     const commitRes = await storage.commitPushedEvents(
@@ -294,7 +299,7 @@ describe('FsplitStorage', () => {
       lastOpenedAt: 1_000,
     });
     await storage.applyPulledEvents(groupId, [original], 3, 1_000);
-    await storage.enqueueOutboxEvents(groupId, [makeEnvelope('pending')]);
+    await storage.enqueueOutboxEvents(groupId, [makeEnvelope('pending')], 0);
     const groupBefore = await storage.getGroup(groupId);
 
     await expect(
@@ -467,9 +472,11 @@ describe('FsplitStorage', () => {
     expect((await storage.getProjection(groupId))?.projectedSeq).toBe(4);
 
     // Enqueueing local outbox events must never modify the confirmed projection snapshot.
-    await storage.enqueueOutboxEvents(groupId, [
-      makeEnvelope('00000000-0000-4000-8000-000000000099'),
-    ]);
+    await storage.enqueueOutboxEvents(
+      groupId,
+      [makeEnvelope('00000000-0000-4000-8000-000000000099')],
+      0,
+    );
     expect(await storage.getProjection(groupId)).toEqual(saved);
   });
 
@@ -538,9 +545,11 @@ describe('FsplitStorage', () => {
 
       // Subsequent local writes are rejected because the group is expired.
       await expect(
-        storage.enqueueOutboxEvents('group-a', [
-          { eventId: 'ev-a-out-3', v: 1, iv: 'iv3', payload: 'p3' },
-        ]),
+        storage.enqueueOutboxEvents(
+          'group-a',
+          [{ eventId: 'ev-a-out-3', v: 1, iv: 'iv3', payload: 'p3' }],
+          1,
+        ),
       ).rejects.toMatchObject({ code: 'group_expired' });
     } finally {
       storage.close();
@@ -600,7 +609,11 @@ describe('FsplitStorage', () => {
       selfParticipantId: null,
     });
 
-    const newOutbox = await storage.enqueueOutboxEvents(keys.groupId, [makeEnvelope('new-event')]);
+    const newOutbox = await storage.enqueueOutboxEvents(
+      keys.groupId,
+      [makeEnvelope('new-event')],
+      1,
+    );
     expect(newOutbox[0]?.localOrder).toBe(oldOutbox[0]?.localOrder);
     await expect(
       storage.commitPushedEvents(

@@ -74,3 +74,45 @@ test('rebuilds two clients from changed server history and discards only the sta
 
   errorsA.expectNoPageErrors();
 });
+
+test('discards an open draft when another tab rebuilds its history', async ({ page }) => {
+  const errors = attachErrorCollectors(page);
+  await page.goto('/');
+  const groupUrl = await createGroup(page, {
+    name: 'Stale draft',
+    selfName: 'Alex',
+    otherParticipants: ['Sam'],
+  });
+  await waitForHeaderStatus(page, 'Synced');
+  await addExpense(page, { amount: '10.00', description: 'Restored away' });
+  await waitForHeaderStatus(page, 'Synced');
+
+  const otherTab = await page.context().newPage();
+  try {
+    await otherTab.goto(groupUrl);
+    await waitForHeaderStatus(otherTab, 'Synced');
+
+    await page.bringToFront();
+    await page.getByRole('button', { name: 'Add expense' }).click();
+    const draft = page.getByRole('dialog', { name: 'Add expense' });
+    await draft.getByLabel('Amount').fill('7.00');
+    await draft.getByLabel('Description').fill('Old draft');
+
+    rewindGroupHistoryInSqlite(groupUrl, 3);
+    await otherTab.bringToFront();
+    await triggerManualSync(otherTab);
+    await page.bringToFront();
+    await expect(draft).toBeHidden();
+    await expect(page.getByRole('alert')).toContainText('Your unsaved edit was not saved');
+    await expect(page.getByText('Old draft')).toHaveCount(0);
+
+    await addExpense(page, { amount: '8.00', description: 'Fresh expense' });
+    await waitForHeaderStatus(page, 'Synced');
+    await triggerManualSync(otherTab);
+    await expect(otherTab.getByText('Fresh expense')).toBeVisible();
+    await expect(otherTab.getByText('Old draft')).toHaveCount(0);
+  } finally {
+    await otherTab.close();
+  }
+  errors.expectNoPageErrors();
+});
