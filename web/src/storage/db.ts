@@ -241,12 +241,18 @@ export class StaleSyncError extends Error {
  */
 export class FsplitStorage {
   private readonly db: IDBPDatabase<FsplitDBSchema>;
+  private readonly pendingStageCleanup = new Map<string, AbortController>();
+  private closed = false;
 
   constructor(db: IDBPDatabase<FsplitDBSchema>) {
     this.db = db;
   }
 
   close(): void {
+    this.closed = true;
+    for (const controller of this.pendingStageCleanup.values()) {
+      controller.abort();
+    }
     this.db.close();
   }
 
@@ -569,7 +575,7 @@ export class FsplitStorage {
     return locks.request(stageLockName(this.db.name, stageId), async () => {
       await this.beginStaging(stageId, groupId);
       try {
-        await this.discardAbandonedStages();
+        await this.discardAbandonedStages(undefined, stageId);
         return await operation();
       } finally {
         await this.discardStagedEvents(stageId);
@@ -577,7 +583,7 @@ export class FsplitStorage {
     });
   }
 
-  async discardAbandonedStages(groupId?: string): Promise<void> {
+  async discardAbandonedStages(groupId?: string, excludeStageId?: string): Promise<void> {
     const locks = getStageLocks();
     if (!locks) {
       throw new StorageError(
@@ -590,7 +596,7 @@ export class FsplitStorage {
     const stages: string[] = [];
     while (cursor) {
       const { stageId, groupId: stagedGroupId, seq } = cursor.value;
-      if (groupId === undefined || stagedGroupId === groupId) {
+      if (stageId !== excludeStageId && (groupId === undefined || stagedGroupId === groupId)) {
         stages.push(stageId);
       }
       cursor =
@@ -604,15 +610,42 @@ export class FsplitStorage {
     await tx.done;
 
     for (const stageId of stages) {
-      await locks.request(
+      if (this.pendingStageCleanup.has(stageId)) {
+        continue;
+      }
+      const acquired = await locks.request(
         stageLockName(this.db.name, stageId),
         { ifAvailable: true },
         async (lock) => {
           if (lock) {
             await this.discardStagedEvents(stageId);
+            return true;
           }
+          return false;
         },
       );
+      if (!acquired && !this.closed && !this.pendingStageCleanup.has(stageId)) {
+        const controller = new AbortController();
+        this.pendingStageCleanup.set(stageId, controller);
+        void locks
+          .request(
+            stageLockName(this.db.name, stageId),
+            { signal: controller.signal },
+            async () => {
+              if (!this.closed) {
+                await this.discardStagedEvents(stageId);
+              }
+            },
+          )
+          .catch((error: unknown) => {
+            if (!controller.signal.aborted) {
+              console.error('Could not clean up an abandoned history stage.', error);
+            }
+          })
+          .finally(() => {
+            this.pendingStageCleanup.delete(stageId);
+          });
+      }
     }
   }
 

@@ -156,6 +156,44 @@ describe('FsplitStorage', () => {
     }
   });
 
+  it('cleans a stage once a closing tab releases its lock after startup', async () => {
+    let release!: () => void;
+    let signalHeld!: () => void;
+    const held = new Promise<void>((resolve) => {
+      signalHeld = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const owner = navigator.locks.request(
+      `fsplit:stage:${JSON.stringify([storageName, 'closing-tab'])}`,
+      async () => {
+        await storage.beginStaging('closing-tab', 'group-a');
+        await storage.stageConfirmedEvents('closing-tab', 'group-a', [
+          { groupId: 'group-a', seq: 1, ...makeEnvelope('event') },
+        ]);
+        signalHeld();
+        await gate;
+      },
+    );
+    await held;
+    const raw = await openDB(storageName);
+    const restarted = await openFsplitStorage(storageName);
+    try {
+      expect(await raw.getAll('stagedEvents')).toHaveLength(2);
+      release();
+      await owner;
+      await vi.waitFor(async () => {
+        expect(await raw.getAll('stagedEvents')).toEqual([]);
+      });
+    } finally {
+      release();
+      await owner;
+      restarted.close();
+      raw.close();
+    }
+  });
+
   it('invalidates an active stage on deletion even if the group is reimported', async () => {
     const group: GroupRecord = {
       groupId: 'group-a',
