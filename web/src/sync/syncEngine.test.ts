@@ -1096,6 +1096,70 @@ describe('SyncEngine lifecycle & synchronization', () => {
     expect(await storageB.listConfirmedEvents(created.group.groupId)).toEqual([]);
   });
 
+  it('uses the committed projection when another tab completes a different rebuild first', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Before restore',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    await engineA.syncGroup(created.group.groupId);
+    await engineA.enqueueGroupEvent(
+      created.group.groupId,
+      { type: 'group.meta.update', data: { name: 'Old rebuild' } },
+      0,
+    );
+    await engineA.syncGroup(created.group.groupId);
+    await storageA.beginHistoryRebuild(created.group.groupId, 0);
+
+    const otherStorage = await openFsplitStorage(storageNameA);
+    const otherEngine = new SyncEngine({
+      storage: otherStorage,
+      api: new FetchApiClient({ fetchFn: server.fetchFn, baseUrl: 'https://fsplit.test' }),
+    });
+    let releaseFirst!: () => void;
+    let signalFirst!: () => void;
+    const firstReady = new Promise<void>((resolve) => {
+      signalFirst = resolve;
+    });
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const complete = storageA.completeHistoryRebuild.bind(storageA);
+    vi.spyOn(storageA, 'completeHistoryRebuild').mockImplementation(async (...args) => {
+      signalFirst();
+      await firstGate;
+      return complete(...args);
+    });
+    const firstSync = engineA.syncGroup(created.group.groupId);
+    try {
+      await firstReady;
+      const serverGroup = server.groups.get(created.group.groupId);
+      if (!serverGroup) throw new Error('Expected the server history.');
+      const replacement = await encryptEvent(created.keys, crypto.randomUUID(), {
+        type: 'group.meta.update',
+        data: { name: 'New rebuild' },
+      });
+      serverGroup.events[3] = { ...replacement, seq: 4, seqMark: mockSeqMark(4, 100_000) };
+
+      expect(await otherEngine.syncGroup(created.group.groupId)).toMatchObject({
+        status: 'synced',
+        historyRebuilt: true,
+      });
+      releaseFirst();
+      expect(await firstSync).toMatchObject({ status: 'synced', lastSyncedSeq: 4 });
+      expect((await engineA.loadGroupState(created.group.groupId))?.state.name).toBe('New rebuild');
+      expect((await storageA.listConfirmedEvents(created.group.groupId)).at(-1)?.eventId).toBe(
+        replacement.eventId,
+      );
+    } finally {
+      releaseFirst();
+      await firstSync;
+      otherStorage.close();
+    }
+  });
+
   it('opens an imported 5,000-event history pagewise and rebuilds an equivalent projection', async () => {
     const created = await engineA.createLocalGroup({
       name: 'Large paged history',

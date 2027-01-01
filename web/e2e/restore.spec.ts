@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import {
   addExpense,
   attachErrorCollectors,
@@ -115,4 +115,134 @@ test('discards an open draft when another tab rebuilds its history', async ({ pa
     await otherTab.close();
   }
   errors.expectNoPageErrors();
+});
+
+test('cleans abandoned stages without deleting one held by another tab', async ({ page }) => {
+  const stageIds = async (target: Page): Promise<string[]> =>
+    target.evaluate(
+      () =>
+        new Promise((resolve, reject) => {
+          const request = indexedDB.open('fsplit_db');
+          request.onerror = () => reject(request.error);
+          request.onsuccess = () => {
+            const db = request.result;
+            const all = db.transaction('stagedEvents').objectStore('stagedEvents').getAll();
+            all.onerror = () => reject(all.error);
+            all.onsuccess = () => {
+              const ids = (all.result as { stageId: string }[]).map((record) => record.stageId);
+              db.close();
+              resolve(ids);
+            };
+          };
+        }),
+    );
+
+  await page.goto('/');
+  await expect(page.getByText('No groups yet')).toBeVisible();
+  await page.evaluate(
+    () =>
+      new Promise<void>((ready, reject) => {
+        const name = `fsplit:stage:${JSON.stringify(['fsplit_db', 'active-tab'])}`;
+        void navigator.locks
+          .request(name, async () => {
+            const db = await new Promise<IDBDatabase>((resolve, fail) => {
+              const request = indexedDB.open('fsplit_db');
+              request.onsuccess = () => resolve(request.result);
+              request.onerror = () => fail(request.error);
+            });
+            await new Promise<void>((resolve, fail) => {
+              const tx = db.transaction('stagedEvents', 'readwrite');
+              const store = tx.objectStore('stagedEvents');
+              store.put({
+                kind: 'stage',
+                stageId: 'active-tab',
+                groupId: 'group-a',
+                seq: 0,
+                invalidated: false,
+              });
+              store.put({
+                stageId: 'active-tab',
+                groupId: 'group-a',
+                seq: 1,
+                eventId: 'active',
+                seqMark: 'mark',
+                v: 1,
+                iv: 'iv',
+                payload: 'payload',
+              });
+              store.put({
+                stageId: 'legacy-orphan',
+                groupId: 'group-b',
+                seq: 1,
+                eventId: 'orphan',
+                seqMark: 'mark',
+                v: 1,
+                iv: 'iv',
+                payload: 'payload',
+              });
+              tx.oncomplete = () => resolve();
+              tx.onerror = () => fail(tx.error);
+            });
+            db.close();
+            ready();
+            await new Promise<void>(() => {});
+          })
+          .catch(reject);
+      }),
+  );
+
+  const second = await page.context().newPage();
+  try {
+    await second.goto('/');
+    await expect(second.getByText('No groups yet')).toBeVisible();
+    await expect.poll(() => stageIds(second)).toEqual(['active-tab', 'active-tab']);
+    await page.close();
+
+    const restarted = await second.context().newPage();
+    try {
+      await restarted.goto('/');
+      await expect(restarted.getByText('No groups yet')).toBeVisible();
+      await expect.poll(() => stageIds(restarted)).toEqual([]);
+    } finally {
+      await restarted.close();
+    }
+  } finally {
+    await second.close();
+  }
+});
+
+test('reports missing Web Locks when opening or rebuilding a history', async ({
+  browser,
+  page,
+}, testInfo) => {
+  await page.goto('/');
+  const groupUrl = await createGroup(page, {
+    name: 'Browser support',
+    selfName: 'Alex',
+    otherParticipants: ['Sam'],
+  });
+  await waitForHeaderStatus(page, 'Synced');
+
+  const otherDevice = await createDeviceContext(browser, testInfo);
+  try {
+    await otherDevice.addInitScript(() => {
+      Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true });
+    });
+    const otherPage = await otherDevice.newPage();
+    await otherPage.goto(groupUrl);
+    await expect(otherPage.getByRole('heading', { name: 'Browser not supported' })).toBeVisible();
+    await expect(otherPage.getByText('Building group history requires Web Locks.')).toBeVisible();
+  } finally {
+    await otherDevice.close();
+  }
+
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true });
+  });
+  rewindGroupHistoryInSqlite(groupUrl, 2);
+  await page
+    .locator('header')
+    .getByRole('button', { name: /Tap to synchronize/ })
+    .click();
+  await expect(page.getByText('Building group history requires Web Locks.')).toBeVisible();
 });

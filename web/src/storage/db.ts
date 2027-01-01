@@ -15,6 +15,7 @@ import {
   type StoredGroupStatus,
   type StoredOutboxEvent,
   type StoredStagedEvent,
+  type StoredStageMarker,
 } from './types';
 
 interface FsplitDBSchema extends DBSchema {
@@ -28,7 +29,7 @@ interface FsplitDBSchema extends DBSchema {
   };
   stagedEvents: {
     key: [string, number];
-    value: StoredStagedEvent;
+    value: StoredStagedEvent | StoredStageMarker;
   };
   outbox: {
     key: [string, number];
@@ -59,6 +60,29 @@ function stagedSeqRange(stageId: string): IDBKeyRange {
   return IDBKeyRange.bound([stageId, 0], [stageId, Number.MAX_SAFE_INTEGER]);
 }
 
+function stageLockName(dbName: string, stageId: string): string {
+  return `fsplit:stage:${JSON.stringify([dbName, stageId])}`;
+}
+
+function getStageLocks(): LockManager | undefined {
+  return typeof navigator === 'undefined' ? undefined : navigator.locks;
+}
+
+function isStageMarker(record: StoredStagedEvent | StoredStageMarker): record is StoredStageMarker {
+  return 'kind' in record && record.kind === 'stage';
+}
+
+async function assertStageActive<StoreNames extends FsplitStoreName[]>(
+  stagedEvents: IDBPObjectStore<FsplitDBSchema, StoreNames, 'stagedEvents', 'readwrite'>,
+  stageId: string,
+  groupId: string,
+): Promise<void> {
+  const marker = await stagedEvents.get([stageId, 0]);
+  if (!marker || !isStageMarker(marker) || marker.groupId !== groupId || marker.invalidated) {
+    throw new StaleSyncError();
+  }
+}
+
 type FsplitStoreName = 'groups' | 'events' | 'stagedEvents' | 'outbox' | 'projections' | 'appState';
 
 async function transferStagedEvents<StoreNames extends FsplitStoreName[]>(
@@ -72,6 +96,11 @@ async function transferStagedEvents<StoreNames extends FsplitStoreName[]>(
     const staged = cursor.value;
     if (staged.groupId !== groupId) {
       throw new Error('Staged event belongs to a different group.');
+    }
+    if (isStageMarker(staged)) {
+      await cursor.delete();
+      cursor = await cursor.continue();
+      continue;
     }
     const event: StoredConfirmedEvent = {
       groupId: staged.groupId,
@@ -401,6 +430,7 @@ export class FsplitStorage {
     const projectionsStore = tx.objectStore('projections');
     const stagedEventsStore = tx.objectStore('stagedEvents');
 
+    await assertStageActive(stagedEventsStore, stageId, group.groupId);
     const existing = await groupStore.get(group.groupId);
     if (
       expectedExistingGeneration !== undefined &&
@@ -448,6 +478,7 @@ export class FsplitStorage {
       const finalStagedEvent = await stagedEventsStore.get([stageId, merged.lastSyncedSeq]);
       if (
         !finalStagedEvent ||
+        isStageMarker(finalStagedEvent) ||
         finalStagedEvent.groupId !== merged.groupId ||
         (merged.knownSeqMark !== undefined && finalStagedEvent.seqMark !== merged.knownSeqMark)
       ) {
@@ -492,9 +523,13 @@ export class FsplitStorage {
     if (events.some((event) => event.groupId !== groupId)) {
       throw new Error('Cannot stage an event for a different group.');
     }
+    if (events.some((event) => !Number.isSafeInteger(event.seq) || event.seq < 1)) {
+      throw new Error('Cannot stage an event without a valid sequence.');
+    }
 
     const tx = this.db.transaction('stagedEvents', 'readwrite');
     const store = tx.objectStore('stagedEvents');
+    await assertStageActive(store, stageId, groupId);
     const writes: Promise<unknown>[] = [];
     for (const event of events) {
       writes.push(store.put({ ...event, stageId }));
@@ -507,13 +542,104 @@ export class FsplitStorage {
     await this.db.delete('stagedEvents', stagedSeqRange(stageId));
   }
 
+  async beginStaging(stageId: string, groupId: string): Promise<void> {
+    const marker: StoredStageMarker = {
+      kind: 'stage',
+      stageId,
+      groupId,
+      seq: 0,
+      invalidated: false,
+    };
+    await this.db.add('stagedEvents', marker);
+  }
+
+  async withHistoryStage<T>(
+    stageId: string,
+    groupId: string,
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    const locks = getStageLocks();
+    if (!locks) {
+      throw new StorageError(
+        'staging_unsupported',
+        'Web Locks are required to safely build group histories.',
+      );
+    }
+
+    return locks.request(stageLockName(this.db.name, stageId), async () => {
+      await this.beginStaging(stageId, groupId);
+      try {
+        await this.discardAbandonedStages();
+        return await operation();
+      } finally {
+        await this.discardStagedEvents(stageId);
+      }
+    });
+  }
+
+  async discardAbandonedStages(groupId?: string): Promise<void> {
+    const locks = getStageLocks();
+    if (!locks) {
+      throw new StorageError(
+        'staging_unsupported',
+        'Web Locks are required to safely clean up group histories.',
+      );
+    }
+    const tx = this.db.transaction('stagedEvents', 'readonly');
+    let cursor = await tx.store.openCursor();
+    const stages: string[] = [];
+    while (cursor) {
+      const { stageId, groupId: stagedGroupId, seq } = cursor.value;
+      if (groupId === undefined || stagedGroupId === groupId) {
+        stages.push(stageId);
+      }
+      cursor =
+        seq < Number.MAX_SAFE_INTEGER
+          ? await cursor.continue([stageId, Number.MAX_SAFE_INTEGER])
+          : await cursor.continue();
+      if (cursor?.value.stageId === stageId) {
+        cursor = await cursor.continue();
+      }
+    }
+    await tx.done;
+
+    for (const stageId of stages) {
+      await locks.request(
+        stageLockName(this.db.name, stageId),
+        { ifAvailable: true },
+        async (lock) => {
+          if (lock) {
+            await this.discardStagedEvents(stageId);
+          }
+        },
+      );
+    }
+  }
+
   /**
    * Atomically removes a group, its confirmed and outbox events, and its cached
    * projection snapshot from local storage.
    */
   async deleteGroup(groupId: string): Promise<void> {
-    const tx = this.db.transaction(['groups', 'events', 'outbox', 'projections'], 'readwrite');
+    const tx = this.db.transaction(
+      ['groups', 'events', 'outbox', 'projections', 'stagedEvents'],
+      'readwrite',
+    );
     const range = groupSeqRange(groupId);
+    let cursor = await tx.objectStore('stagedEvents').openCursor();
+    while (cursor) {
+      const stage = cursor.value;
+      if (isStageMarker(stage) && stage.groupId === groupId && !stage.invalidated) {
+        await cursor.update({ ...stage, invalidated: true });
+      }
+      cursor =
+        stage.seq < Number.MAX_SAFE_INTEGER
+          ? await cursor.continue([stage.stageId, Number.MAX_SAFE_INTEGER])
+          : await cursor.continue();
+      if (cursor?.value.stageId === stage.stageId) {
+        cursor = await cursor.continue();
+      }
+    }
     await Promise.all([
       tx.objectStore('groups').delete(groupId),
       tx.objectStore('events').delete(range),
@@ -521,6 +647,9 @@ export class FsplitStorage {
       tx.objectStore('projections').delete(groupId),
     ]);
     await tx.done;
+    if (getStageLocks()) {
+      await this.discardAbandonedStages(groupId);
+    }
   }
 
   async listConfirmedEvents(groupId: string): Promise<StoredConfirmedEvent[]> {
@@ -1064,6 +1193,7 @@ export class FsplitStorage {
     const eventsStore = tx.objectStore('events');
     const projectionsStore = tx.objectStore('projections');
     const stagedEventsStore = tx.objectStore('stagedEvents');
+    await assertStageActive(stagedEventsStore, input.stageId, groupId);
     const group = await groupStore.get(groupId);
     if (
       !group ||
@@ -1079,6 +1209,7 @@ export class FsplitStorage {
       const finalStagedEvent = await stagedEventsStore.get([input.stageId, input.lastSyncedSeq]);
       if (
         !finalStagedEvent ||
+        isStageMarker(finalStagedEvent) ||
         finalStagedEvent.groupId !== groupId ||
         finalStagedEvent.seqMark !== input.lastSeqMark
       ) {
@@ -1147,5 +1278,16 @@ export async function openFsplitStorage(dbName: string = DB_NAME): Promise<Fspli
     },
   });
 
-  return new FsplitStorage(db);
+  const storage = new FsplitStorage(db);
+  if (getStageLocks()) {
+    try {
+      await storage.discardAbandonedStages();
+    } catch (error) {
+      storage.close();
+      throw error;
+    }
+  } else {
+    console.warn('Web Locks are unavailable; temporary history data cannot be safely cleaned up.');
+  }
+  return storage;
 }

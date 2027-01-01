@@ -10,6 +10,7 @@ import { useHashRoute } from './router/hashRouter';
 import { GroupScreen } from './screens/GroupScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { LinkStatusScreen, type LinkStatusVariant } from './screens/LinkStatusScreen';
+import { StorageError } from './storage';
 import type { HistoryBuildProgress, InstanceLimits, LoadedGroup } from './sync/engine';
 
 type GroupOpenState =
@@ -102,9 +103,17 @@ function GroupRouteView({ secret, banner, limits, onBackToOverview }: GroupRoute
             setOpenState({ status: 'error', variant: { kind: 'corrupted' } });
             break;
         }
-      } catch {
+      } catch (error) {
         if (!cancelled) {
-          setOpenState({ status: 'error', variant: { kind: 'corrupted' } });
+          setOpenState({
+            status: 'error',
+            variant: {
+              kind:
+                error instanceof StorageError && error.code === 'staging_unsupported'
+                  ? 'unsupported_browser'
+                  : 'corrupted',
+            },
+          });
         }
       }
     }

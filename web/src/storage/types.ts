@@ -52,6 +52,14 @@ export interface StoredStagedEvent extends StoredConfirmedEvent {
   readonly stageId: string;
 }
 
+export interface StoredStageMarker {
+  readonly kind: 'stage';
+  readonly stageId: string;
+  readonly groupId: string;
+  readonly seq: 0;
+  readonly invalidated: boolean;
+}
+
 export interface StoredOutboxEvent extends EncryptedEventEnvelope {
   readonly groupId: string;
   readonly localOrder: number;
@@ -76,7 +84,11 @@ export interface AppStateRecord {
 }
 
 export type StorageErrorCode =
-  'group_not_found' | 'group_already_exists' | 'group_expired' | 'group_read_only';
+  | 'group_not_found'
+  | 'group_already_exists'
+  | 'group_expired'
+  | 'group_read_only'
+  | 'staging_unsupported';
 
 /**
  * Typed error raised by the local IndexedDB storage layer.

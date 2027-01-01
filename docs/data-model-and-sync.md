@@ -194,6 +194,14 @@ for the confirmed projection.
 An IndexedDB export can transfer group links between devices. It is not a
 continuous account-based synchronization mechanism.
 
+History downloads use temporary IndexedDB stages protected by Web Locks.
+Abandoned stages are removed at startup and on later attempts; active stages
+in other tabs are left untouched. Removing a group invalidates its active
+stages. History building requires a browser with Web Locks in a secure context;
+without it, existing local data remains available but a history cannot be
+safely built or rebuilt. Update or close older application tabs before using a
+new version, since older versions do not participate in this coordination.
+
 ## TTL and inactivity
 
 The server deletes a group after a configured period of write inactivity.

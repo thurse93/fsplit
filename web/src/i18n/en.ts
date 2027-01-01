@@ -317,6 +317,9 @@ export const en = {
     'This link uses protocol version v{{version}}, which is not supported by this version of fsplit. Please update the app.',
   'linkStatus.corruptedTitle': 'Unable to decrypt group',
   'linkStatus.corruptedBody': 'The encrypted group data could not be verified with this link key.',
+  'linkStatus.unsupportedBrowserTitle': 'Browser not supported',
+  'linkStatus.unsupportedBrowserBody':
+    'Building group history requires Web Locks. Use an up-to-date browser over HTTPS or localhost.',
 
   'expense.createTitle': 'Add expense',
   'expense.editTitle': 'Edit expense',

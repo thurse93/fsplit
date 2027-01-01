@@ -8,6 +8,7 @@ export type LinkStatusVariant =
   | { readonly kind: 'not_found' }
   | { readonly kind: 'offline_or_error' }
   | { readonly kind: 'corrupted' }
+  | { readonly kind: 'unsupported_browser' }
   | { readonly kind: 'invalid' }
   | { readonly kind: 'unsupported_version'; readonly version: number };
 
@@ -56,6 +57,10 @@ export function LinkStatusScreen({
     case 'corrupted':
       title = t('linkStatus.corruptedTitle');
       body = t('linkStatus.corruptedBody');
+      break;
+    case 'unsupported_browser':
+      title = t('linkStatus.unsupportedBrowserTitle');
+      body = t('linkStatus.unsupportedBrowserBody');
       break;
     case 'invalid':
       title = t('linkStatus.invalidTitle');

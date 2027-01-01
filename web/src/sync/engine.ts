@@ -962,114 +962,115 @@ export class SyncEngine {
     onProgress?: (progress: HistoryBuildProgress) => void,
   ): Promise<OpenGroupFromSecretResult> {
     const stageId = this.generateId();
-    let stagingCommitted = false;
-    try {
-      const history = await this.downloadAndProjectHistory(keys.groupId, keys, stageId, onProgress);
-      const { snapshot, lastSeqMark, lastActivityAt, limitReached, skippedCorruptCount } = history;
-      const finalLastSeq = history.lastSyncedSeq;
-
-      let state: GroupState;
+    return this.storage.withHistoryStage(stageId, keys.groupId, async () => {
       try {
-        state = finalizeGroupProjection(snapshot, []);
-      } catch (error) {
-        return {
-          status: 'corrupted',
-          groupId: keys.groupId,
-          error: history.firstCorruptError ?? error,
-        };
-      }
-
-      if (!state.initialized) {
-        return {
-          status: 'corrupted',
-          groupId: keys.groupId,
-          error:
-            history.firstCorruptError ??
-            new Error('Group initialization event could not be decrypted.'),
-        };
-      }
-
-      const record: GroupRecord = {
-        groupId: keys.groupId,
-        secret,
-        status: 'active',
-        lastSyncedSeq: finalLastSeq,
-        knownSeq: finalLastSeq,
-        ...(lastSeqMark !== undefined ? { knownSeqMark: lastSeqMark } : {}),
-        serverLimitReached: limitReached,
-        lastActivityAt,
-        cachedName: state.name,
-        cachedCurrency: state.currencyCode,
-        lastOpenedAt,
-      };
-
-      const initialProjection: StoredGroupProjection | undefined =
-        finalLastSeq > 0
-          ? {
-              groupId: keys.groupId,
-              ...snapshot,
-            }
-          : undefined;
-
-      const savedGroup = await this.storage.saveOpenedRemoteGroup(
-        record,
-        stageId,
-        initialProjection,
-        existing ? (existing.historyGeneration ?? 0) : undefined,
-      );
-      stagingCommitted = true;
-
-      if (
-        savedGroup.status === 'active' &&
-        savedGroup.lastSyncedSeq === 0 &&
-        !savedGroup.rebuildRequired
-      ) {
-        return {
-          status: 'corrupted',
-          groupId: keys.groupId,
-          error: new Error('The imported group could not be initialized safely.'),
-        };
-      }
-
-      if (savedGroup !== record) {
-        return {
-          status: 'existing',
-          group: savedGroup,
+        const history = await this.downloadAndProjectHistory(
+          keys.groupId,
           keys,
-          ...(savedGroup.lastSyncedSeq === finalLastSeq && savedGroup.knownSeqMark === lastSeqMark
-            ? { skippedCorruptCount }
-            : {}),
-        };
-      }
+          stageId,
+          onProgress,
+        );
+        const { snapshot, lastSeqMark, lastActivityAt, limitReached, skippedCorruptCount } =
+          history;
+        const finalLastSeq = history.lastSyncedSeq;
 
-      if (finalLastSeq > 0 && snapshot.projectedSeq <= savedGroup.lastSyncedSeq) {
-        this.projectionCache.set(keys.groupId, {
-          secret,
-          historyGeneration: savedGroup.historyGeneration ?? 0,
-          snapshot,
-        });
-      }
-
-      return {
-        status: 'opened',
-        group: savedGroup,
-        state,
-        keys,
-        skippedCorruptCount,
-      };
-    } catch (error) {
-      if (error instanceof ApiError) {
-        if (error.isNotFound && !existing) {
-          return { status: 'not_found', groupId: keys.groupId };
+        let state: GroupState;
+        try {
+          state = finalizeGroupProjection(snapshot, []);
+        } catch (error) {
+          return {
+            status: 'corrupted',
+            groupId: keys.groupId,
+            error: history.firstCorruptError ?? error,
+          };
         }
-        return { status: 'offline_or_error', groupId: keys.groupId, error };
+
+        if (!state.initialized) {
+          return {
+            status: 'corrupted',
+            groupId: keys.groupId,
+            error:
+              history.firstCorruptError ??
+              new Error('Group initialization event could not be decrypted.'),
+          };
+        }
+
+        const record: GroupRecord = {
+          groupId: keys.groupId,
+          secret,
+          status: 'active',
+          lastSyncedSeq: finalLastSeq,
+          knownSeq: finalLastSeq,
+          ...(lastSeqMark !== undefined ? { knownSeqMark: lastSeqMark } : {}),
+          serverLimitReached: limitReached,
+          lastActivityAt,
+          cachedName: state.name,
+          cachedCurrency: state.currencyCode,
+          lastOpenedAt,
+        };
+
+        const initialProjection: StoredGroupProjection | undefined =
+          finalLastSeq > 0
+            ? {
+                groupId: keys.groupId,
+                ...snapshot,
+              }
+            : undefined;
+
+        const savedGroup = await this.storage.saveOpenedRemoteGroup(
+          record,
+          stageId,
+          initialProjection,
+          existing ? (existing.historyGeneration ?? 0) : undefined,
+        );
+        if (
+          savedGroup.status === 'active' &&
+          savedGroup.lastSyncedSeq === 0 &&
+          !savedGroup.rebuildRequired
+        ) {
+          return {
+            status: 'corrupted',
+            groupId: keys.groupId,
+            error: new Error('The imported group could not be initialized safely.'),
+          };
+        }
+
+        if (savedGroup !== record) {
+          return {
+            status: 'existing',
+            group: savedGroup,
+            keys,
+            ...(savedGroup.lastSyncedSeq === finalLastSeq && savedGroup.knownSeqMark === lastSeqMark
+              ? { skippedCorruptCount }
+              : {}),
+          };
+        }
+
+        if (finalLastSeq > 0 && snapshot.projectedSeq <= savedGroup.lastSyncedSeq) {
+          this.projectionCache.set(keys.groupId, {
+            secret,
+            historyGeneration: savedGroup.historyGeneration ?? 0,
+            snapshot,
+          });
+        }
+
+        return {
+          status: 'opened',
+          group: savedGroup,
+          state,
+          keys,
+          skippedCorruptCount,
+        };
+      } catch (error) {
+        if (error instanceof ApiError) {
+          if (error.isNotFound && !existing) {
+            return { status: 'not_found', groupId: keys.groupId };
+          }
+          return { status: 'offline_or_error', groupId: keys.groupId, error };
+        }
+        throw error;
       }
-      throw error;
-    } finally {
-      if (!stagingCommitted) {
-        await this.storage.discardStagedEvents(stageId);
-      }
-    }
+    });
   }
 
   /**
@@ -1684,8 +1685,7 @@ export class SyncEngine {
     generation: number,
   ): Promise<HistoryRebuildResult> {
     const stageId = this.generateId();
-    let stagingCommitted = false;
-    try {
+    return this.storage.withHistoryStage(stageId, groupId, async () => {
       const rebuildState = await this.storage.getGroup(groupId);
       if (
         !rebuildState ||
@@ -1740,24 +1740,7 @@ export class SyncEngine {
       };
       const completed = await this.storage.completeHistoryRebuild(groupId, generation, input);
       if (!completed) {
-        const latest = await this.storage.getGroup(groupId);
-        if (!latest || (latest.historyGeneration ?? 0) !== generation) {
-          throw new StaleSyncError();
-        }
-        if (latest.rebuildRequired) {
-          throw new StaleSyncError();
-        }
-        this.projectionCache.set(groupId, {
-          secret: latest.secret,
-          historyGeneration: generation,
-          snapshot,
-        });
-        return {
-          pulledCount: processedEvents,
-          lastSyncedSeq: latest.lastSyncedSeq,
-          skippedCorruptCount,
-          discardedOutboxCount: latest.historyResetDiscardedCount ?? 0,
-        };
+        throw new StaleSyncError();
       }
 
       this.projectionCache.set(groupId, {
@@ -1765,18 +1748,13 @@ export class SyncEngine {
         historyGeneration: generation,
         snapshot,
       });
-      stagingCommitted = true;
       return {
         pulledCount: processedEvents,
         lastSyncedSeq: completed.lastSyncedSeq,
         skippedCorruptCount,
         discardedOutboxCount: completed.historyResetDiscardedCount ?? 0,
       };
-    } finally {
-      if (!stagingCommitted) {
-        await this.storage.discardStagedEvents(stageId);
-      }
-    }
+    });
   }
 
   private async handleSyncApiError(

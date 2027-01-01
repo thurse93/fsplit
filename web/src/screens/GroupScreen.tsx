@@ -27,7 +27,7 @@ import {
   type SettlementEntry,
 } from '../domain';
 import { useI18n } from '../i18n';
-import { StaleSyncError } from '../storage';
+import { StaleSyncError, StorageError } from '../storage';
 import type {
   HistoryBuildProgress,
   InstanceLimits,
@@ -82,6 +82,7 @@ export function GroupScreen({
   const [historyProgress, setHistoryProgress] = useState<HistoryBuildProgress | null>(null);
   const [lastOutcome, setLastOutcome] = useState<SyncOutcome | null>(null);
   const [operationFailed, setOperationFailed] = useState(false);
+  const [stagingUnsupported, setStagingUnsupported] = useState(false);
   const [settingsGeneration, setSettingsGeneration] = useState<number | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [staleEdit, setStaleEdit] = useState(false);
@@ -162,16 +163,20 @@ export function GroupScreen({
 
     setSyncing(true);
     setOperationFailed(false);
+    setStagingUnsupported(false);
 
     let outcome: SyncOutcome | null = null;
     let reloadFailed = false;
     try {
       try {
         outcome = await engine.syncGroup(groupId);
-      } catch {
+      } catch (error) {
         // Unexpected sync errors still trigger a local reload to keep UI consistent.
         if (mountedRef.current && syncRunRef.current === runId) {
           setOperationFailed(true);
+          setStagingUnsupported(
+            error instanceof StorageError && error.code === 'staging_unsupported',
+          );
           setLastOutcome(null);
         }
       }
@@ -694,7 +699,9 @@ export function GroupScreen({
         ) : null}
         {!syncing && (operationFailed || lastOutcome?.status === 'offline_or_error') ? (
           <p role="status" class="text-sm text-amber-800 dark:text-amber-300">
-            {t('group.historyRebuildRetryHint')}
+            {stagingUnsupported
+              ? t('linkStatus.unsupportedBrowserBody')
+              : t('group.historyRebuildRetryHint')}
           </p>
         ) : null}
         <button

@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { openDB } from 'idb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deriveGroupKeys, generateGroupSecret } from '../crypto';
 import {
@@ -33,13 +34,173 @@ function makeEnvelope(eventId: string) {
 
 describe('FsplitStorage', () => {
   let storage: FsplitStorage;
+  let storageName: string;
 
   beforeEach(async () => {
-    storage = await openFsplitStorage(nextDbName());
+    storageName = nextDbName();
+    storage = await openFsplitStorage(storageName);
   });
 
   afterEach(() => {
     storage.close();
+    vi.unstubAllGlobals();
+  });
+
+  it('cleans abandoned and legacy stages on restart without touching concurrent builds', async () => {
+    let releaseFirst!: () => void;
+    let signalFirst!: () => void;
+    const firstStarted = new Promise<void>((resolve) => {
+      signalFirst = resolve;
+    });
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const first = storage.withHistoryStage('active-first', 'group-a', async () => {
+      await storage.stageConfirmedEvents('active-first', 'group-a', [
+        { groupId: 'group-a', seq: 1, ...makeEnvelope('active-event') },
+      ]);
+      signalFirst();
+      await firstGate;
+      await storage.stageConfirmedEvents('active-first', 'group-a', [
+        { groupId: 'group-a', seq: 2, ...makeEnvelope('second-event') },
+      ]);
+    });
+    await firstStarted;
+
+    const raw = await openDB(storageName);
+    try {
+      await storage.beginStaging('orphan', 'group-a');
+      await storage.stageConfirmedEvents('orphan', 'group-a', [
+        { groupId: 'group-a', seq: 1, ...makeEnvelope('orphan-event') },
+      ]);
+      await raw.add('stagedEvents', {
+        stageId: 'legacy-orphan',
+        groupId: 'group-b',
+        seq: 1,
+        ...makeEnvelope('legacy-event'),
+      });
+
+      const restarted = await openFsplitStorage(storageName);
+      try {
+        expect((await raw.getAll('stagedEvents')).map((record) => record.stageId)).toEqual([
+          'active-first',
+          'active-first',
+        ]);
+        let releaseSecond!: () => void;
+        let signalSecond!: () => void;
+        const secondStarted = new Promise<void>((resolve) => {
+          signalSecond = resolve;
+        });
+        const secondGate = new Promise<void>((resolve) => {
+          releaseSecond = resolve;
+        });
+        const second = restarted.withHistoryStage('active-second', 'group-b', async () => {
+          await restarted.stageConfirmedEvents('active-second', 'group-b', [
+            { groupId: 'group-b', seq: 1, ...makeEnvelope('other-active-event') },
+          ]);
+          signalSecond();
+          await secondGate;
+        });
+        try {
+          await secondStarted;
+          releaseFirst();
+          await first;
+          expect((await raw.getAll('stagedEvents')).map((record) => record.stageId)).toEqual([
+            'active-second',
+            'active-second',
+          ]);
+        } finally {
+          releaseSecond();
+          await second;
+        }
+        expect(await raw.getAll('stagedEvents')).toEqual([]);
+      } finally {
+        restarted.close();
+      }
+    } finally {
+      releaseFirst();
+      await first;
+      raw.close();
+    }
+  });
+
+  it('cleans every failed attempt and refuses unsafe staging without Web Locks', async () => {
+    const raw = await openDB(storageName);
+    try {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        await expect(
+          storage.withHistoryStage(`failure-${attempt}`, 'group-a', async () => {
+            await storage.stageConfirmedEvents(`failure-${attempt}`, 'group-a', [
+              { groupId: 'group-a', seq: 1, ...makeEnvelope('event') },
+            ]);
+            throw new Error('Interrupted download');
+          }),
+        ).rejects.toThrow('Interrupted download');
+      }
+      expect(await raw.getAll('stagedEvents')).toEqual([]);
+      await storage.beginStaging('orphan', 'group-a');
+      vi.stubGlobal('navigator', {});
+      await expect(
+        storage.withHistoryStage('unsupported', 'group-a', async () => {}),
+      ).rejects.toMatchObject({
+        code: 'staging_unsupported',
+      });
+      await expect(storage.discardAbandonedStages()).rejects.toMatchObject({
+        code: 'staging_unsupported',
+      });
+      expect((await raw.getAll('stagedEvents')).map((record) => record.stageId)).toEqual([
+        'orphan',
+      ]);
+    } finally {
+      raw.close();
+    }
+  });
+
+  it('invalidates an active stage on deletion even if the group is reimported', async () => {
+    const group: GroupRecord = {
+      groupId: 'group-a',
+      secret: 'A'.repeat(43),
+      status: 'active',
+      lastSyncedSeq: 0,
+      lastActivityAt: null,
+      cachedName: 'Imported',
+      cachedCurrency: 'EUR',
+      lastOpenedAt: 1,
+    };
+    const raw = await openDB(storageName);
+    try {
+      await storage.putGroup(group);
+      await storage.withHistoryStage('active-stage', group.groupId, async () => {
+        await storage.stageConfirmedEvents('active-stage', group.groupId, [
+          { groupId: group.groupId, seq: 1, ...makeEnvelope('event') },
+        ]);
+        await storage.beginStaging('abandoned-stage', group.groupId);
+        await storage.deleteGroup(group.groupId);
+        expect((await raw.getAll('stagedEvents')).map((record) => record.stageId)).toEqual([
+          'active-stage',
+          'active-stage',
+        ]);
+        await storage.putGroup(group);
+        await expect(
+          storage.saveOpenedRemoteGroup(
+            { ...group, lastSyncedSeq: 1 },
+            'active-stage',
+            undefined,
+            0,
+          ),
+        ).rejects.toBeInstanceOf(StaleSyncError);
+        await expect(
+          storage.stageConfirmedEvents('active-stage', group.groupId, [
+            { groupId: group.groupId, seq: 2, ...makeEnvelope('late-event') },
+          ]),
+        ).rejects.toBeInstanceOf(StaleSyncError);
+      });
+      expect(await storage.getGroup(group.groupId)).toEqual(group);
+      expect(await storage.listConfirmedEvents(group.groupId)).toEqual([]);
+      expect(await raw.getAll('stagedEvents')).toEqual([]);
+    } finally {
+      raw.close();
+    }
   });
 
   it('creates local_pending group atomically with outbox events and lists summaries sorted by lastOpenedAt', async () => {
@@ -334,6 +495,7 @@ describe('FsplitStorage', () => {
       selfParticipantId: 'participant-alice',
     });
 
+    await storage.beginStaging('stage-existing-group', groupId);
     const saved = await storage.saveOpenedRemoteGroup(
       {
         groupId,
@@ -370,6 +532,7 @@ describe('FsplitStorage', () => {
       { groupId: groupA, seq: 4, ...makeEnvelope('00000000-0000-4000-8000-000000000004') },
       { groupId: groupA, seq: 5, ...makeEnvelope('00000000-0000-4000-8000-000000000005') },
     ];
+    await storage.beginStaging(stagedGroupA, groupA);
     await storage.stageConfirmedEvents(stagedGroupA, groupA, groupAEvents);
     await storage.saveOpenedRemoteGroup(
       {
@@ -389,6 +552,7 @@ describe('FsplitStorage', () => {
       { groupId: groupB, seq: 1, ...makeEnvelope('00000000-0000-4000-8000-000000000101') },
       { groupId: groupB, seq: 2, ...makeEnvelope('00000000-0000-4000-8000-000000000102') },
     ];
+    await storage.beginStaging(stagedGroupB, groupB);
     await storage.stageConfirmedEvents(stagedGroupB, groupB, groupBEvents);
     await storage.saveOpenedRemoteGroup(
       {
@@ -434,6 +598,7 @@ describe('FsplitStorage', () => {
       { groupId, seq: 1, ...makeEnvelope('00000000-0000-4000-8000-000000000001') },
       { groupId, seq: 4, ...makeEnvelope('00000000-0000-4000-8000-000000000004') },
     ];
+    await storage.beginStaging(firstStageId, groupId);
     await storage.stageConfirmedEvents(firstStageId, groupId, firstEvents);
     await storage.saveOpenedRemoteGroup(
       {
@@ -455,6 +620,7 @@ describe('FsplitStorage', () => {
     expect(saved?.name).toBe('Trip @4');
 
     // A stale concurrent saveOpenedRemoteGroup must not overwrite a newer projection.
+    await storage.beginStaging('stage-projection-stale', groupId);
     await storage.saveOpenedRemoteGroup(
       {
         groupId,
@@ -596,6 +762,7 @@ describe('FsplitStorage', () => {
       entries: [],
     };
     const rebuildStageId = 'stage-rebuild-test';
+    await storage.beginStaging(rebuildStageId, keys.groupId);
     await storage.stageConfirmedEvents(rebuildStageId, keys.groupId, [rebuiltEvent]);
     await storage.completeHistoryRebuild(keys.groupId, rebuild!.generation, {
       stageId: rebuildStageId,
