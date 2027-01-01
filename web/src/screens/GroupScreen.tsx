@@ -576,7 +576,9 @@ export function GroupScreen({
       case 'expired':
         return t('group.statusExpired');
       case 'event_limit':
-        return t('group.statusEventLimit');
+        return headerStatus.pendingCount > 0
+          ? t('group.statusEventLimitPending', { count: headerStatus.pendingCount })
+          : t('group.statusEventLimit');
       case 'batch_blocked':
         return t('group.statusBatchBlocked', { count: headerStatus.pendingCount });
       case 'failed':
@@ -816,6 +818,11 @@ export function GroupScreen({
               <div>
                 <p class="font-semibold">{t('group.eventLimitBannerTitle')}</p>
                 <p class="mt-0.5 leading-relaxed">{t('group.eventLimitBannerBody')}</p>
+                {pendingCount > 0 ? (
+                  <p class="mt-1 leading-relaxed">
+                    {t('group.eventLimitPendingNotice', { count: pendingCount })}
+                  </p>
+                ) : null}
               </div>
             </div>
           ) : null}

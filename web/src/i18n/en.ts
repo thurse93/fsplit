@@ -32,7 +32,9 @@ export const en = {
   'home.statusPendingCount': '{{count}} pending',
   'home.statusExpired': 'Expired · Read-only',
   'home.statusEventLimit': 'Event limit · Read-only',
-  'home.statusBatchBlocked': 'Sync blocked · {{count}} pending',
+  'home.statusEventLimitPending': 'Event limit · {{count}} unconfirmed',
+  'home.eventLimitPendingNotice': 'Local balances may differ from other devices.',
+  'home.statusBatchBlocked': 'Sync blocked · {{count}} unconfirmed',
   'home.statusRebuilding': 'Rebuilding history…',
   'home.lifecycleWarningLabel': 'Needs your attention',
 
@@ -103,16 +105,19 @@ export const en = {
   'group.statusConflict': 'Sync conflict · Local only',
   'group.statusExpired': 'Read-only',
   'group.statusEventLimit': 'Event limit · Read-only',
-  'group.statusBatchBlocked': 'Sync blocked · {{count}} pending',
+  'group.statusEventLimitPending': 'Event limit · {{count}} unconfirmed',
+  'group.statusBatchBlocked': 'Sync blocked · {{count}} unconfirmed',
   'group.batchBlockedTitle': 'Pending changes cannot be synchronized',
   'group.batchBlockedBody':
-    'The remaining event capacity is too small for this batch. The changes stay on this device and will be sent together when enough capacity is available.',
+    'The remaining event capacity is too small for this batch. The unconfirmed changes stay on this device and will be sent together when enough capacity is available. Local balances may differ from other devices.',
   'group.expiredBannerTitle': 'Group is read-only',
   'group.expiredBannerBody':
     'This group no longer exists on the server. Local entries remain available to view.',
   'group.eventLimitBannerTitle': 'Group is temporarily read-only',
   'group.eventLimitBannerBody':
     'The server event limit is reached. This group remains available to synchronize; it will become editable again if a later sync reports that the limit no longer applies.',
+  'group.eventLimitPendingNotice':
+    'Unconfirmed local changes: {{count}}. The displayed balances may differ from those on other devices.',
   'group.historyRebuildTitle': 'Rebuilding group history',
   'group.historyRebuildBody':
     'The server history changed. We are downloading it again and rebuilding the group. Editing is paused until this finishes.',

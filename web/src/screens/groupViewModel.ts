@@ -10,7 +10,7 @@ import type { SyncOutcome } from '../sync/engine';
 export type GroupHeaderStatus =
   | { readonly kind: 'syncing'; readonly tappable: false }
   | { readonly kind: 'expired'; readonly tappable: false }
-  | { readonly kind: 'event_limit'; readonly tappable: true }
+  | { readonly kind: 'event_limit'; readonly pendingCount: number; readonly tappable: true }
   | { readonly kind: 'batch_blocked'; readonly pendingCount: number; readonly tappable: true }
   | { readonly kind: 'failed'; readonly pendingCount: number; readonly tappable: true }
   | { readonly kind: 'conflict'; readonly tappable: true }
@@ -74,7 +74,7 @@ export function resolveGroupHeaderStatus(input: ResolveHeaderStatusInput): Group
   }
 
   if (input.serverLimitReached) {
-    return { kind: 'event_limit', tappable: true };
+    return { kind: 'event_limit', pendingCount: input.pendingCount, tappable: true };
   }
 
   if (input.blockedBatchEventIds?.length && input.pendingCount > 0) {

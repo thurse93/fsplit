@@ -64,6 +64,32 @@ describe('needsIdentitySelection', () => {
 });
 
 describe('resolveGroupHeaderStatus', () => {
+  it('retains the pending count alongside the event limit', () => {
+    const base = {
+      groupStatus: 'active' as const,
+      serverLimitReached: true,
+      syncing: false,
+      lastOutcome: null,
+      operationFailed: false,
+    };
+    expect(resolveGroupHeaderStatus({ ...base, pendingCount: 2 })).toEqual({
+      kind: 'event_limit',
+      pendingCount: 2,
+      tappable: true,
+    });
+    expect(resolveGroupHeaderStatus({ ...base, pendingCount: 0 })).toEqual({
+      kind: 'event_limit',
+      pendingCount: 0,
+      tappable: true,
+    });
+    expect(
+      resolveGroupHeaderStatus({ ...base, serverLimitReached: false, pendingCount: 0 }),
+    ).toEqual({
+      kind: 'synced',
+      tappable: true,
+    });
+  });
+
   it('shows a retained batch as blocked rather than synced', () => {
     expect(
       resolveGroupHeaderStatus({

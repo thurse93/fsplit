@@ -240,7 +240,9 @@ export function HomeScreen({
                     : status.kind === 'expired'
                       ? t('home.statusExpired')
                       : status.kind === 'event_limit'
-                        ? t('home.statusEventLimit')
+                        ? status.count > 0
+                          ? t('home.statusEventLimitPending', { count: status.count })
+                          : t('home.statusEventLimit')
                         : status.kind === 'batch_blocked'
                           ? t('home.statusBatchBlocked', { count: status.count })
                           : status.kind === 'rebuilding'
@@ -278,6 +280,12 @@ export function HomeScreen({
                             )}
                             <span class="truncate tabular-nums">{statusLabel}</span>
                           </div>
+                        ) : null}
+                        {(status?.kind === 'event_limit' && status.count > 0) ||
+                        status?.kind === 'batch_blocked' ? (
+                          <p class="mt-0.5 text-xs text-amber-700 dark:text-amber-300">
+                            {t('home.eventLimitPendingNotice')}
+                          </p>
                         ) : null}
                       </div>
 

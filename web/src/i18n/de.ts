@@ -34,7 +34,9 @@ export const de: Messages = {
   'home.statusPendingCount': '{{count}} ausstehend',
   'home.statusExpired': 'Abgelaufen · Nur Lesen',
   'home.statusEventLimit': 'Event-Limit · Nur Lesen',
-  'home.statusBatchBlocked': 'Sync blockiert · {{count}} ausstehend',
+  'home.statusEventLimitPending': 'Event-Limit · {{count}} unbestätigt',
+  'home.eventLimitPendingNotice': 'Lokale Salden können von anderen Geräten abweichen.',
+  'home.statusBatchBlocked': 'Sync blockiert · {{count}} unbestätigt',
   'home.statusRebuilding': 'Historie wird neu aufgebaut…',
   'home.lifecycleWarningLabel': 'Benötigt deine Aufmerksamkeit',
 
@@ -107,16 +109,19 @@ export const de: Messages = {
   'group.statusConflict': 'Sync-Konflikt · Nur lokal',
   'group.statusExpired': 'Nur Lesen',
   'group.statusEventLimit': 'Event-Limit · Nur Lesen',
-  'group.statusBatchBlocked': 'Sync blockiert · {{count}} ausstehend',
+  'group.statusEventLimitPending': 'Event-Limit · {{count}} unbestätigt',
+  'group.statusBatchBlocked': 'Sync blockiert · {{count}} unbestätigt',
   'group.batchBlockedTitle': 'Ausstehende Änderungen können nicht synchronisiert werden',
   'group.batchBlockedBody':
-    'Die verbleibende Event-Kapazität reicht für diesen Batch nicht aus. Die Änderungen bleiben auf diesem Gerät und werden gemeinsam gesendet, sobald genügend Platz verfügbar ist.',
+    'Die verbleibende Event-Kapazität reicht für diesen Batch nicht aus. Die unbestätigten Änderungen bleiben auf diesem Gerät und werden gemeinsam gesendet, sobald genügend Platz verfügbar ist. Lokale Salden können von anderen Geräten abweichen.',
   'group.expiredBannerTitle': 'Gruppe im Nur-Lesen-Modus',
   'group.expiredBannerBody':
     'Diese Gruppe ist auf dem Server nicht mehr vorhanden. Lokale Einträge bleiben lesbar.',
   'group.eventLimitBannerTitle': 'Gruppe vorübergehend schreibgeschützt',
   'group.eventLimitBannerBody':
     'Das Event-Limit des Servers ist erreicht. Die Gruppe bleibt synchronisierbar und wird wieder editierbar, wenn ein späterer Abgleich meldet, dass das Limit nicht mehr gilt.',
+  'group.eventLimitPendingNotice':
+    'Unbestätigte lokale Änderungen: {{count}}. Die angezeigten Salden können von denen auf anderen Geräten abweichen.',
   'group.historyRebuildTitle': 'Gruppenhistorie wird neu aufgebaut',
   'group.historyRebuildBody':
     'Die Server-Historie hat sich geändert. Sie wird erneut geladen und die Gruppe neu aufgebaut. Bis zum Abschluss sind Änderungen pausiert.',

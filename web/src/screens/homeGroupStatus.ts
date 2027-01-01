@@ -5,7 +5,7 @@ export type HomeGroupStatusDescriptor =
   | { readonly kind: 'local_pending_count'; readonly count: number }
   | { readonly kind: 'pending_count'; readonly count: number }
   | { readonly kind: 'expired' }
-  | { readonly kind: 'event_limit' }
+  | { readonly kind: 'event_limit'; readonly count: number }
   | { readonly kind: 'batch_blocked'; readonly count: number }
   | { readonly kind: 'rebuilding' };
 
@@ -23,7 +23,7 @@ export function resolveHomeGroupStatus(
     return { kind: 'rebuilding' };
   }
   if (group.serverLimitReached) {
-    return { kind: 'event_limit' };
+    return { kind: 'event_limit', count: group.pendingCount };
   }
   if (group.blockedBatchEventIds?.length && group.pendingCount > 0) {
     return { kind: 'batch_blocked', count: group.pendingCount };
