@@ -24,7 +24,7 @@ test('warns about approaching lifecycle limits until the group expires', async (
   let metaReachable = true;
 
   // The server runs with a 365 day TTL; a 5 event limit is only advertised to the client.
-  const newDevice = async (serviceWorkers: 'allow' | 'block' = 'allow') => {
+  const newDevice = async (serviceWorkers: 'allow' | 'block' = 'block') => {
     const context = await createDeviceContext(browser, testInfo, { serviceWorkers });
     contexts.push(context);
     await context.route('**/api/v1/meta', (route) =>
@@ -67,7 +67,7 @@ test('warns about approaching lifecycle limits until the group expires', async (
     await expect(b.page.getByText(EVENT_LIMIT_ONLY)).toBeVisible();
 
     ageGroup(groupUrl);
-    const c = await newDevice();
+    const c = await newDevice('allow');
     await openGroupAndSelectIdentity(c.page, groupUrl, 'Sam');
     await waitForHeaderStatus(c.page, 'Synced');
     await expect(c.page.getByText(BOTH)).toBeVisible();

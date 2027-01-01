@@ -5,6 +5,7 @@ import {
   attachErrorCollectors,
   createDeviceContext,
   createGroup,
+  waitForControllingServiceWorker,
   waitForHeaderStatus,
 } from './helpers';
 
@@ -79,12 +80,13 @@ test('exports and imports group links across devices with origin validation, sel
     expect(item.selfParticipantId?.length).toBeGreaterThan(0);
   }
 
-  const contextB = await createDeviceContext(browser, testInfo);
+  const contextB = await createDeviceContext(browser, testInfo, { serviceWorkers: 'allow' });
   try {
     const pageB = await contextB.newPage();
     const errorsB = attachErrorCollectors(pageB);
 
     await pageB.goto('/');
+    await waitForControllingServiceWorker(pageB);
     await pageB.getByRole('button', { name: 'Import groups from another device' }).click();
     const settingsB = pageB.getByRole('dialog', { name: 'App settings' });
     await expect(settingsB).toBeVisible();
@@ -157,7 +159,7 @@ test('keeps an interrupted imported group non-editable and retries the full down
   });
   await waitForHeaderStatus(pageA, 'Synced');
 
-  const contextB = await createDeviceContext(browser, testInfo);
+  const contextB = await createDeviceContext(browser, testInfo, { serviceWorkers: 'block' });
   try {
     const pageB = await contextB.newPage();
     const errors = attachErrorCollectors(pageB);

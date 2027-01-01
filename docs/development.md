@@ -75,6 +75,10 @@ make build
 The test suite is intentionally layered. Browser tests should cover critical
 journeys rather than duplicate domain arithmetic or parser unit tests.
 
+Playwright tests block service workers by default so request interception remains reliable.
+Tests covering PWA behavior or a service-worker-controlled journey must explicitly allow the worker in the
+relevant context ensure its activated.
+
 ## Commands
 
 | Command | Result |

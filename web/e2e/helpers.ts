@@ -74,7 +74,7 @@ export async function createDeviceContext(
     hasTouch,
     deviceScaleFactor,
     userAgent,
-    serviceWorkers: options.serviceWorkers,
+    serviceWorkers: options.serviceWorkers ?? 'block',
   });
 }
 

@@ -101,26 +101,30 @@ test.describe('operator legal links configured through the API', () => {
   });
 });
 
-test('serves /THIRD_PARTY_NOTICES.txt offline via Service Worker precache', async ({
-  context,
-  page,
-}) => {
-  const errors = attachErrorCollectors(page);
+test.describe(() => {
+  test.use({ serviceWorkers: 'allow' });
 
-  await page.goto('/');
-  await waitForControllingServiceWorker(page);
+  test('serves /THIRD_PARTY_NOTICES.txt offline via Service Worker precache', async ({
+    context,
+    page,
+  }) => {
+    const errors = attachErrorCollectors(page);
 
-  await context.setOffline(true);
-  try {
-    await page.getByRole('button', { name: 'Open app settings' }).click();
-    await page.getByRole('button', { name: 'Open-source licenses' }).click();
+    await page.goto('/');
+    await waitForControllingServiceWorker(page);
 
-    const licensesDialog = page.getByRole('dialog', { name: 'Open-source licenses' });
-    await expect(licensesDialog).toBeVisible();
-    await expect(licensesDialog.locator('pre')).toContainText('Third-Party Notices');
-  } finally {
-    await context.setOffline(false);
-  }
+    await context.setOffline(true);
+    try {
+      await page.getByRole('button', { name: 'Open app settings' }).click();
+      await page.getByRole('button', { name: 'Open-source licenses' }).click();
 
-  errors.expectNoPageErrors();
+      const licensesDialog = page.getByRole('dialog', { name: 'Open-source licenses' });
+      await expect(licensesDialog).toBeVisible();
+      await expect(licensesDialog.locator('pre')).toContainText('Third-Party Notices');
+    } finally {
+      await context.setOffline(false);
+    }
+
+    errors.expectNoPageErrors();
+  });
 });
