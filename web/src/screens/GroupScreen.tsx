@@ -82,7 +82,7 @@ export function GroupScreen({
   const [historyProgress, setHistoryProgress] = useState<HistoryBuildProgress | null>(null);
   const [lastOutcome, setLastOutcome] = useState<SyncOutcome | null>(null);
   const [operationFailed, setOperationFailed] = useState(false);
-  const [stagingUnsupported, setStagingUnsupported] = useState(false);
+  const [locksUnsupported, setLocksUnsupported] = useState(false);
   const [settingsGeneration, setSettingsGeneration] = useState<number | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [staleEdit, setStaleEdit] = useState(false);
@@ -163,7 +163,7 @@ export function GroupScreen({
 
     setSyncing(true);
     setOperationFailed(false);
-    setStagingUnsupported(false);
+    setLocksUnsupported(false);
 
     let outcome: SyncOutcome | null = null;
     let reloadFailed = false;
@@ -174,9 +174,7 @@ export function GroupScreen({
         // Unexpected sync errors still trigger a local reload to keep UI consistent.
         if (mountedRef.current && syncRunRef.current === runId) {
           setOperationFailed(true);
-          setStagingUnsupported(
-            error instanceof StorageError && error.code === 'staging_unsupported',
-          );
+          setLocksUnsupported(error instanceof StorageError && error.code === 'locks_unsupported');
           setLastOutcome(null);
         }
       }
@@ -699,7 +697,7 @@ export function GroupScreen({
         ) : null}
         {!syncing && (operationFailed || lastOutcome?.status === 'offline_or_error') ? (
           <p role="status" class="text-sm text-amber-800 dark:text-amber-300">
-            {stagingUnsupported
+            {locksUnsupported
               ? t('linkStatus.unsupportedBrowserBody')
               : t('group.historyRebuildRetryHint')}
           </p>
@@ -786,6 +784,15 @@ export function GroupScreen({
         }
       >
         <div class="space-y-4">
+          {locksUnsupported ? (
+            <div
+              role="alert"
+              class="flex items-start gap-2.5 rounded-2xl border border-amber-300/80 bg-amber-50 px-4 py-3 text-start text-xs text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/35 dark:text-amber-200"
+            >
+              <AlertTriangleIcon class="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" />
+              <p>{t('linkStatus.unsupportedBrowserBody')}</p>
+            </div>
+          ) : null}
           {staleEdit ? (
             <div
               role="alert"

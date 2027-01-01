@@ -319,7 +319,7 @@ export const en = {
   'linkStatus.corruptedBody': 'The encrypted group data could not be verified with this link key.',
   'linkStatus.unsupportedBrowserTitle': 'Browser not supported',
   'linkStatus.unsupportedBrowserBody':
-    'Building group history requires Web Locks. Use an up-to-date browser over HTTPS or localhost.',
+    'Synchronizing changes and building group history require Web Locks. Use an up-to-date browser over HTTPS or localhost.',
 
   'expense.createTitle': 'Add expense',
   'expense.editTitle': 'Edit expense',

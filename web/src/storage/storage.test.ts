@@ -143,10 +143,10 @@ describe('FsplitStorage', () => {
       await expect(
         storage.withHistoryStage('unsupported', 'group-a', async () => {}),
       ).rejects.toMatchObject({
-        code: 'staging_unsupported',
+        code: 'locks_unsupported',
       });
       await expect(storage.discardAbandonedStages()).rejects.toMatchObject({
-        code: 'staging_unsupported',
+        code: 'locks_unsupported',
       });
       expect((await raw.getAll('stagedEvents')).map((record) => record.stageId)).toEqual([
         'orphan',

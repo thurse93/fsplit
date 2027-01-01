@@ -197,10 +197,11 @@ continuous account-based synchronization mechanism.
 History downloads use temporary IndexedDB stages protected by Web Locks.
 Abandoned stages are removed at startup and on later attempts; active stages
 in other tabs are left untouched. Removing a group invalidates its active
-stages. History building requires a browser with Web Locks in a secure context;
-without it, existing local data remains available but a history cannot be
-safely built or rebuilt. Update or close older application tabs before using a
-new version, since older versions do not participate in this coordination.
+stages. History building and pushing changes require a browser with Web Locks
+in a secure context; without it, existing local data remains available, but a
+history cannot be safely built or rebuilt and pending changes cannot be pushed.
+Update or close older application tabs before using a new version, since older
+versions do not participate in this coordination.
 
 ## TTL and inactivity
 
@@ -229,7 +230,9 @@ The event limit is a configurable maximum for events in one group.
 - The client transitions the group to read-only after observing the limit.
 - If an unsent batch is too large for the remaining capacity, the client retains
   the entire batch and reports synchronization as blocked rather than splitting
-  it. A later retry sends the same batch together.
+  it. Pushes from different tabs are serialized so a concurrent attempt cannot
+  split the batch before it is marked blocked. A later retry sends the same
+  batch together.
 - Pending local changes remain visible but unconfirmed, so displayed balances
   may differ from those on other devices until synchronization succeeds.
 - TTL cleanup can still expire the server copy.

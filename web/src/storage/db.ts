@@ -64,7 +64,7 @@ function stageLockName(dbName: string, stageId: string): string {
   return `fsplit:stage:${JSON.stringify([dbName, stageId])}`;
 }
 
-function getStageLocks(): LockManager | undefined {
+function getWebLocks(): LockManager | undefined {
   return typeof navigator === 'undefined' ? undefined : navigator.locks;
 }
 
@@ -564,10 +564,10 @@ export class FsplitStorage {
     groupId: string,
     operation: () => Promise<T>,
   ): Promise<T> {
-    const locks = getStageLocks();
+    const locks = getWebLocks();
     if (!locks) {
       throw new StorageError(
-        'staging_unsupported',
+        'locks_unsupported',
         'Web Locks are required to safely build group histories.',
       );
     }
@@ -583,11 +583,19 @@ export class FsplitStorage {
     });
   }
 
+  async withGroupPushLock<T>(groupId: string, operation: () => Promise<T>): Promise<T> {
+    const locks = getWebLocks();
+    if (!locks) {
+      throw new StorageError('locks_unsupported', 'Web Locks are required to safely push events.');
+    }
+    return locks.request(`fsplit:push:${JSON.stringify([this.db.name, groupId])}`, operation);
+  }
+
   async discardAbandonedStages(groupId?: string, excludeStageId?: string): Promise<void> {
-    const locks = getStageLocks();
+    const locks = getWebLocks();
     if (!locks) {
       throw new StorageError(
-        'staging_unsupported',
+        'locks_unsupported',
         'Web Locks are required to safely clean up group histories.',
       );
     }
@@ -680,7 +688,7 @@ export class FsplitStorage {
       tx.objectStore('projections').delete(groupId),
     ]);
     await tx.done;
-    if (getStageLocks()) {
+    if (getWebLocks()) {
       await this.discardAbandonedStages(groupId);
     }
   }
@@ -1312,7 +1320,7 @@ export async function openFsplitStorage(dbName: string = DB_NAME): Promise<Fspli
   });
 
   const storage = new FsplitStorage(db);
-  if (getStageLocks()) {
+  if (getWebLocks()) {
     try {
       await storage.discardAbandonedStages();
     } catch (error) {

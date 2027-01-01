@@ -330,7 +330,7 @@ export const de: Messages = {
     'Die verschlüsselten Gruppendaten konnten mit diesem Link-Schlüssel nicht verifiziert werden.',
   'linkStatus.unsupportedBrowserTitle': 'Browser nicht unterstützt',
   'linkStatus.unsupportedBrowserBody':
-    'Für den Aufbau der Gruppenhistorie sind Web Locks erforderlich. Verwende einen aktuellen Browser über HTTPS oder localhost.',
+    'Für das Synchronisieren von Änderungen und den Aufbau der Gruppenhistorie sind Web Locks erforderlich. Verwende einen aktuellen Browser über HTTPS oder localhost.',
 
   'expense.createTitle': 'Ausgabe erfassen',
   'expense.editTitle': 'Ausgabe bearbeiten',

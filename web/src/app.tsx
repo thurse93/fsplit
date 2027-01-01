@@ -109,7 +109,7 @@ function GroupRouteView({ secret, banner, limits, onBackToOverview }: GroupRoute
             status: 'error',
             variant: {
               kind:
-                error instanceof StorageError && error.code === 'staging_unsupported'
+                error instanceof StorageError && error.code === 'locks_unsupported'
                   ? 'unsupported_browser'
                   : 'corrupted',
             },

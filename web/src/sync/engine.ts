@@ -1198,13 +1198,33 @@ export class SyncEngine {
     try {
       // Phase 1: Initial remote creation (local_pending) or initial pull (active).
       if (currentStatus === 'local_pending') {
-        const createPhase = await this.runCreateRemoteGroupPhase(
-          groupId,
-          keys,
-          lastSyncedSeq,
-          effectiveMaxBodyBytes,
-          historyGeneration,
-        );
+        if ((await this.storage.countOutboxEvents(groupId)) === 0) {
+          return {
+            status: 'synced',
+            groupStatus: 'active',
+            pulledCount: 0,
+            pushedCount: 0,
+            lastSyncedSeq,
+          };
+        }
+        const createPhase = await this.storage.withGroupPushLock(groupId, async () => {
+          const current = await this.storage.getGroup(groupId);
+          if (
+            !current ||
+            current.status !== 'local_pending' ||
+            current.rebuildRequired ||
+            (current.historyGeneration ?? 0) !== historyGeneration
+          ) {
+            throw new StaleSyncError();
+          }
+          return this.runCreateRemoteGroupPhase(
+            groupId,
+            keys,
+            lastSyncedSeq,
+            effectiveMaxBodyBytes,
+            historyGeneration,
+          );
+        });
         if (createPhase.emptyOutbox) {
           return {
             status: 'synced',
@@ -1269,20 +1289,41 @@ export class SyncEngine {
       }
 
       // Phase 2: Drain remaining local outbox events in bounded batches.
-      const pushPhase = await this.runPushDrainPhase(
-        groupId,
-        keys,
-        lastSyncedSeq,
-        hasSeenInit,
-        effectiveMaxBodyBytes,
-        historyGeneration,
-      );
-      lastSyncedSeq = pushPhase.lastSyncedSeq;
-      hasSeenInit = pushPhase.hasSeenInit;
-      pushedCount += pushPhase.pushedCount;
-      highestPushedSeq = Math.max(highestPushedSeq, pushPhase.highestPushedSeq);
-      needsPostPull = needsPostPull || pushPhase.needsPostPull;
-      effectiveMaxBodyBytes = pushPhase.effectiveMaxBodyBytes;
+      if ((await this.storage.countOutboxEvents(groupId)) > 0) {
+        const pushPhase = await this.storage.withGroupPushLock(groupId, async () => {
+          const current = await this.storage.getGroup(groupId);
+          if (
+            !current ||
+            current.status !== 'active' ||
+            current.rebuildRequired ||
+            (current.historyGeneration ?? 0) !== historyGeneration
+          ) {
+            throw new StaleSyncError();
+          }
+          const startSeq = Math.max(lastSyncedSeq, current.lastSyncedSeq);
+          try {
+            return await this.runPushDrainPhase(
+              groupId,
+              keys,
+              startSeq,
+              hasSeenInit || startSeq > 0,
+              effectiveMaxBodyBytes,
+              historyGeneration,
+            );
+          } catch (error) {
+            if (error instanceof BatchLimitError) {
+              await this.storage.markBatchBlocked(groupId, historyGeneration, error.batch);
+            }
+            throw error;
+          }
+        });
+        lastSyncedSeq = pushPhase.lastSyncedSeq;
+        hasSeenInit = pushPhase.hasSeenInit;
+        pushedCount += pushPhase.pushedCount;
+        highestPushedSeq = Math.max(highestPushedSeq, pushPhase.highestPushedSeq);
+        needsPostPull = needsPostPull || pushPhase.needsPostPull;
+        effectiveMaxBodyBytes = pushPhase.effectiveMaxBodyBytes;
+      }
 
       // Phase 3: Post-pull if concurrent remote writes advanced server lastSeq.
       if (needsPostPull) {
@@ -1796,9 +1837,6 @@ export class SyncEngine {
     }
 
     if (transition.action === 'mark_event_limit') {
-      if (error instanceof BatchLimitError) {
-        await this.storage.markBatchBlocked(groupId, historyGeneration, error.batch);
-      }
       let finalPull: PullAllResult | undefined;
       if (transition.runFinalPull) {
         try {

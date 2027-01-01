@@ -88,7 +88,7 @@ export type StorageErrorCode =
   | 'group_already_exists'
   | 'group_expired'
   | 'group_read_only'
-  | 'staging_unsupported';
+  | 'locks_unsupported';
 
 /**
  * Typed error raised by the local IndexedDB storage layer.

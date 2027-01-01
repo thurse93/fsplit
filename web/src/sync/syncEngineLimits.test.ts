@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { encryptEvent } from '../crypto';
 import type { DomainEventPayload } from '../domain';
 import { openFsplitStorage, StaleSyncError } from '../storage';
@@ -419,6 +419,94 @@ describe('Event limit & expired group lifecycle', () => {
       );
     } finally {
       storage.close();
+    }
+  });
+
+  it('does not split a rejected batch between concurrent tabs', async () => {
+    const dbName = `test-concurrent-blocked-batch-${crypto.randomUUID()}`;
+    const storage = await openFsplitStorage(dbName);
+    const otherStorage = await openFsplitStorage(dbName);
+    let releaseFirst!: () => void;
+    let signalFirst!: () => void;
+    let signalSecond!: () => void;
+    const firstStarted = new Promise<void>((resolve) => {
+      signalFirst = resolve;
+    });
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const secondWaiting = new Promise<void>((resolve) => {
+      signalSecond = resolve;
+    });
+    try {
+      const server = new MockServer();
+      const base = new FetchApiClient({ fetchFn: server.fetchFn, baseUrl: 'https://fsplit.test' });
+      const attempts: string[][] = [];
+      const api: FsplitApiClient = {
+        createGroup: (groupId, token, events) => base.createGroup(groupId, token, events),
+        listEvents: (groupId, token, after, limit, known) =>
+          base.listEvents(groupId, token, after, limit, known),
+        async appendEvents(groupId, token, events, known) {
+          attempts.push(events.map((event) => event.eventId));
+          if (attempts.length === 1) {
+            signalFirst();
+            await firstGate;
+          }
+          return base.appendEvents(groupId, token, events, known);
+        },
+        fetchMeta: () => base.fetchMeta(),
+      };
+      const engine = new SyncEngine({ storage, api });
+      const otherTab = new SyncEngine({ storage: otherStorage, api, pushBatchSize: 1 });
+      const created = await engine.createLocalGroup({
+        name: 'Concurrent blocked batch',
+        currencyCode: 'EUR',
+        minorUnitDigits: 2,
+        participantNames: ['Alex', 'Sam'],
+        selfParticipantIndex: 0,
+      });
+      await engine.syncGroup(created.group.groupId);
+      server.groupMaxEvents = 4;
+      const pending = await engine.enqueueGroupEvents(
+        created.group.groupId,
+        [
+          { type: 'group.meta.update', data: { name: 'First change' } },
+          { type: 'group.meta.update', data: { name: 'Second change' } },
+        ],
+        0,
+      );
+      const requestLock = otherStorage.withGroupPushLock.bind(otherStorage);
+      vi.spyOn(otherStorage, 'withGroupPushLock').mockImplementation((groupId, operation) => {
+        signalSecond();
+        return requestLock(groupId, operation);
+      });
+
+      const firstSync = engine.syncGroup(created.group.groupId);
+      let secondSync: ReturnType<typeof otherTab.syncGroup> | undefined;
+      try {
+        await firstStarted;
+        secondSync = otherTab.syncGroup(created.group.groupId);
+        await secondWaiting;
+        expect(attempts).toEqual([pending.map((event) => event.eventId)]);
+        releaseFirst();
+        expect(await firstSync).toMatchObject({ status: 'blocked', pendingCount: 2 });
+        expect(await secondSync).toMatchObject({ status: 'blocked', pendingCount: 2 });
+        expect(attempts).toEqual([
+          pending.map((event) => event.eventId),
+          pending.map((event) => event.eventId),
+        ]);
+        expect(await storage.listOutboxEvents(created.group.groupId)).toEqual(pending);
+        expect(server.groups.get(created.group.groupId)?.events).toHaveLength(3);
+      } finally {
+        releaseFirst();
+        await firstSync;
+        await secondSync;
+      }
+    } finally {
+      releaseFirst();
+      vi.restoreAllMocks();
+      storage.close();
+      otherStorage.close();
     }
   });
 

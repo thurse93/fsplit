@@ -88,6 +88,74 @@ describe('SyncEngine lifecycle & synchronization', () => {
     expect(await storageA.countOutboxEvents(created.group.groupId)).toBe(0);
   });
 
+  it('rechecks local group creation after another tab completes it', async () => {
+    const sharedStorage = await openFsplitStorage(storageNameA);
+    let releaseFirst!: () => void;
+    let signalFirst!: () => void;
+    let signalSecond!: () => void;
+    const firstStarted = new Promise<void>((resolve) => {
+      signalFirst = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const secondWaiting = new Promise<void>((resolve) => {
+      signalSecond = resolve;
+    });
+    const base = new FetchApiClient({ fetchFn: server.fetchFn, baseUrl: 'https://fsplit.test' });
+    let createCalls = 0;
+    const api: FsplitApiClient = {
+      async createGroup(groupId, token, events) {
+        createCalls += 1;
+        signalFirst();
+        await gate;
+        return base.createGroup(groupId, token, events);
+      },
+      listEvents: (groupId, token, after, limit, known) =>
+        base.listEvents(groupId, token, after, limit, known),
+      appendEvents: (groupId, token, events, known) =>
+        base.appendEvents(groupId, token, events, known),
+      fetchMeta: () => base.fetchMeta(),
+    };
+    const firstEngine = new SyncEngine({ storage: storageA, api });
+    const secondEngine = new SyncEngine({ storage: sharedStorage, api, pushBatchSize: 1 });
+    try {
+      const created = await firstEngine.createLocalGroup({
+        name: 'Concurrent create',
+        currencyCode: 'EUR',
+        minorUnitDigits: 2,
+        participantNames: ['Alex', 'Sam'],
+        selfParticipantIndex: 0,
+      });
+      const requestLock = sharedStorage.withGroupPushLock.bind(sharedStorage);
+      vi.spyOn(sharedStorage, 'withGroupPushLock').mockImplementation((groupId, operation) => {
+        signalSecond();
+        return requestLock(groupId, operation);
+      });
+      const firstSync = firstEngine.syncGroup(created.group.groupId);
+      let secondSync: ReturnType<typeof secondEngine.syncGroup> | undefined;
+      try {
+        await firstStarted;
+        secondSync = secondEngine.syncGroup(created.group.groupId);
+        await secondWaiting;
+        expect(createCalls).toBe(1);
+        releaseFirst();
+        expect((await firstSync).status).toBe('synced');
+        expect((await secondSync).status).toBe('synced');
+        expect(createCalls).toBe(1);
+        expect(server.groups.get(created.group.groupId)?.events).toHaveLength(3);
+        expect(await storageA.countOutboxEvents(created.group.groupId)).toBe(0);
+      } finally {
+        releaseFirst();
+        await firstSync;
+        await secondSync;
+      }
+    } finally {
+      releaseFirst();
+      sharedStorage.close();
+    }
+  });
+
   it('enforces a valid selfParticipantIndex on createLocalGroup', async () => {
     await expect(
       engineA.createLocalGroup({

@@ -231,7 +231,9 @@ test('reports missing Web Locks when opening or rebuilding a history', async ({
     const otherPage = await otherDevice.newPage();
     await otherPage.goto(groupUrl);
     await expect(otherPage.getByRole('heading', { name: 'Browser not supported' })).toBeVisible();
-    await expect(otherPage.getByText('Building group history requires Web Locks.')).toBeVisible();
+    await expect(
+      otherPage.getByText('Synchronizing changes and building group history'),
+    ).toBeVisible();
   } finally {
     await otherDevice.close();
   }
@@ -239,10 +241,14 @@ test('reports missing Web Locks when opening or rebuilding a history', async ({
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true });
   });
+  await addExpense(page, { amount: '1.00', description: 'Pending without Web Locks' });
+  await expect(page.getByRole('alert')).toContainText(
+    'Synchronizing changes and building group history',
+  );
   rewindGroupHistoryInSqlite(groupUrl, 2);
   await page
     .locator('header')
     .getByRole('button', { name: /Tap to synchronize/ })
     .click();
-  await expect(page.getByText('Building group history requires Web Locks.')).toBeVisible();
+  await expect(page.getByText('Synchronizing changes and building group history')).toBeVisible();
 });
