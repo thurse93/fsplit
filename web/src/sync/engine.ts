@@ -86,6 +86,7 @@ export type OpenGroupFromSecretResult =
       readonly status: 'existing';
       readonly group: GroupRecord;
       readonly keys: GroupKeys;
+      readonly skippedCorruptCount?: number;
     }
   | {
       readonly status: 'opened';
@@ -622,6 +623,9 @@ export class SyncEngine {
     if (group.rebuildRequired || group.serverLimitReached) {
       throw new StorageError('group_read_only', `Group ${groupId} is currently read-only`);
     }
+    if (group.status === 'active' && group.lastSyncedSeq === 0) {
+      throw new StorageError('group_read_only', `Group ${groupId} has not been initialized`);
+    }
 
     const keys = await this.getKeysForGroup(group);
 
@@ -910,7 +914,7 @@ export class SyncEngine {
 
   /**
    * Opens a shared group link and persists the new group only after its full history is valid.
-   * Existing groups are returned without downloading their history again.
+   * Existing initialized groups are returned without downloading their history again.
    */
   async openGroupFromSecret(
     secret: string,
@@ -919,7 +923,10 @@ export class SyncEngine {
     const keys = await this.getKeysForSecret(secret);
     const existing = await this.storage.getGroup(keys.groupId);
 
-    if (existing) {
+    if (
+      existing &&
+      (existing.status !== 'active' || existing.lastSyncedSeq > 0 || existing.rebuildRequired)
+    ) {
       const updated =
         (await this.storage.updateGroup(keys.groupId, { lastOpenedAt: this.now() })) ?? existing;
       return {
@@ -929,6 +936,16 @@ export class SyncEngine {
       };
     }
 
+    return this.buildOpenedRemoteGroup(secret, keys, existing, this.now(), onProgress);
+  }
+
+  private async buildOpenedRemoteGroup(
+    secret: string,
+    keys: GroupKeys,
+    existing: GroupRecord | undefined,
+    lastOpenedAt: number,
+    onProgress?: (progress: HistoryBuildProgress) => void,
+  ): Promise<OpenGroupFromSecretResult> {
     const stageId = this.generateId();
     let stagingCommitted = false;
     try {
@@ -968,7 +985,7 @@ export class SyncEngine {
         lastActivityAt,
         cachedName: state.name,
         cachedCurrency: state.currencyCode,
-        lastOpenedAt: this.now(),
+        lastOpenedAt,
       };
 
       const initialProjection: StoredGroupProjection | undefined =
@@ -983,11 +1000,31 @@ export class SyncEngine {
         record,
         stageId,
         initialProjection,
+        existing ? (existing.historyGeneration ?? 0) : undefined,
       );
       stagingCommitted = true;
 
+      if (
+        savedGroup.status === 'active' &&
+        savedGroup.lastSyncedSeq === 0 &&
+        !savedGroup.rebuildRequired
+      ) {
+        return {
+          status: 'corrupted',
+          groupId: keys.groupId,
+          error: new Error('The imported group could not be initialized safely.'),
+        };
+      }
+
       if (savedGroup !== record) {
-        return { status: 'existing', group: savedGroup, keys };
+        return {
+          status: 'existing',
+          group: savedGroup,
+          keys,
+          ...(savedGroup.lastSyncedSeq === finalLastSeq && savedGroup.knownSeqMark === lastSeqMark
+            ? { skippedCorruptCount }
+            : {}),
+        };
       }
 
       if (finalLastSeq > 0 && snapshot.projectedSeq <= savedGroup.lastSyncedSeq) {
@@ -1007,7 +1044,7 @@ export class SyncEngine {
       };
     } catch (error) {
       if (error instanceof ApiError) {
-        if (error.isNotFound) {
+        if (error.isNotFound && !existing) {
           return { status: 'not_found', groupId: keys.groupId };
         }
         return { status: 'offline_or_error', groupId: keys.groupId, error };
@@ -1080,7 +1117,7 @@ export class SyncEngine {
   }
 
   private async runSingleSyncCycle(groupId: string): Promise<SyncOutcome> {
-    const group = await this.storage.getGroup(groupId);
+    let group = await this.storage.getGroup(groupId);
     if (!group) {
       throw new StorageError('group_not_found', `Group ${groupId} does not exist`);
     }
@@ -1091,6 +1128,39 @@ export class SyncEngine {
     }
 
     const keys = await this.getKeysForGroup(group);
+    let initiallyPulledCount = 0;
+    let initiallySkippedCorruptCount = 0;
+    if (group.status === 'active' && group.lastSyncedSeq === 0 && !group.rebuildRequired) {
+      const opened = await this.buildOpenedRemoteGroup(
+        group.secret,
+        keys,
+        group,
+        group.lastOpenedAt,
+      );
+      if (opened.status === 'offline_or_error') {
+        return {
+          status: 'offline_or_error',
+          groupStatus: 'active',
+          pendingCount: await this.storage.countOutboxEvents(groupId),
+          error: opened.error,
+        };
+      }
+      if (opened.status === 'corrupted') {
+        throw opened.error;
+      }
+      if (opened.status === 'not_found') {
+        throw new Error('An existing group could not be initialized.');
+      }
+      group = opened.group;
+      if (group.status === 'expired') {
+        return { status: 'expired', groupStatus: 'expired' };
+      }
+      if (group.status === 'active' && group.lastSyncedSeq === 0 && !group.rebuildRequired) {
+        throw new StaleSyncError();
+      }
+      initiallyPulledCount = group.lastSyncedSeq;
+      initiallySkippedCorruptCount = opened.skippedCorruptCount ?? 0;
+    }
     const historyGeneration = group.historyGeneration ?? 0;
     if (group.rebuildRequired) {
       this.publishGroupChanged(groupId);
@@ -1100,9 +1170,9 @@ export class SyncEngine {
     let currentStatus: SyncableGroupStatus = group.status;
     let lastSyncedSeq = group.lastSyncedSeq;
     let hasSeenInit = lastSyncedSeq > 0;
-    let pulledCount = 0;
+    let pulledCount = initiallyPulledCount;
     let pushedCount = 0;
-    let skippedCorruptCount = 0;
+    let skippedCorruptCount = initiallySkippedCorruptCount;
     let pulledMetadataPatch: CachedGroupMetadataPatch | null = null;
     let pulledMetadataSeq = 0;
     let highestPushedSeq = 0;

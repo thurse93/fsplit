@@ -379,13 +379,14 @@ export class FsplitStorage {
 
   /**
    * Persists a newly opened remote group and its confirmed history. A concurrently created
-   * cursor-zero import can be initialized safely, while any group with local history or outbox
-   * state wins over the stale link-open response.
+   * cursor-zero import can be initialized safely without discarding its outbox, while any
+   * group with local history or a different lifecycle wins over the stale link-open response.
    */
   async saveOpenedRemoteGroup(
     group: GroupRecord,
     stageId: string,
     initialProjection?: StoredGroupProjection,
+    expectedExistingGeneration?: number,
   ): Promise<GroupRecord> {
     const tx = this.db.transaction(
       ['groups', 'events', 'outbox', 'projections', 'stagedEvents'],
@@ -397,15 +398,19 @@ export class FsplitStorage {
     const stagedEventsStore = tx.objectStore('stagedEvents');
 
     const existing = await groupStore.get(group.groupId);
+    if (
+      expectedExistingGeneration !== undefined &&
+      (!existing || (existing.historyGeneration ?? 0) !== expectedExistingGeneration)
+    ) {
+      await tx.done;
+      throw new StaleSyncError();
+    }
     if (existing) {
-      const [eventCount, outboxCount] = await Promise.all([
-        eventsStore.count(groupSeqRange(group.groupId)),
-        tx.objectStore('outbox').count(groupSeqRange(group.groupId)),
-      ]);
+      const eventCount = await eventsStore.count(groupSeqRange(group.groupId));
       if (
+        existing.status !== 'active' ||
         existing.lastSyncedSeq > 0 ||
         eventCount > 0 ||
-        outboxCount > 0 ||
         existing.rebuildRequired
       ) {
         const updated = {
@@ -423,6 +428,7 @@ export class FsplitStorage {
 
     let merged: GroupRecord = existing
       ? {
+          ...existing,
           ...group,
           lastOpenedAt: Math.max(existing.lastOpenedAt, group.lastOpenedAt),
           lastActivityAt: latestActivity(existing.lastActivityAt, group.lastActivityAt),
@@ -631,6 +637,10 @@ export class FsplitStorage {
     if (group.rebuildRequired) {
       await tx.done;
       throw new StorageError('group_read_only', `Group ${groupId} is rebuilding its history`);
+    }
+    if (group.status === 'active' && group.lastSyncedSeq === 0) {
+      await tx.done;
+      throw new StorageError('group_read_only', `Group ${groupId} has not been initialized`);
     }
     if (group.serverLimitReached) {
       await tx.done;

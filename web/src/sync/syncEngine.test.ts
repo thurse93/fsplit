@@ -894,7 +894,209 @@ describe('SyncEngine lifecycle & synchronization', () => {
     expect(coldLoadedB?.state.name).toBe('Final Rename 157');
   });
 
-  it('opens and rebuilds a 5,000-event history pagewise with equivalent projections', async () => {
+  it.each(['open', 'sync'] as const)(
+    'keeps an imported group uninitialized when its %s is interrupted after one page',
+    async (operation) => {
+      const created = await engineA.createLocalGroup({
+        name: 'Interrupted import',
+        currencyCode: 'EUR',
+        minorUnitDigits: 2,
+        participantNames: ['Alex', 'Sam'],
+        selfParticipantIndex: 0,
+      });
+      await engineA.syncGroup(created.group.groupId);
+      await importLinksIntoStorage(
+        storageB,
+        JSON.stringify({
+          format: LINKS_EXPORT_FORMAT,
+          version: LINKS_EXPORT_VERSION,
+          origin: 'https://fsplit.test',
+          exportedAt: '2026-08-03T10:00:00Z',
+          groups: [
+            {
+              name: created.group.cachedName,
+              v: LINKS_EXPORT_VERSION,
+              secret: created.keys.secret,
+              selfParticipantId: created.group.selfParticipantId,
+            },
+          ],
+        }),
+        'https://fsplit.test',
+      );
+
+      const baseApi = new FetchApiClient({
+        fetchFn: server.fetchFn,
+        baseUrl: 'https://fsplit.test',
+      });
+      let interrupted = false;
+      const api: FsplitApiClient = {
+        createGroup: (groupId, token, events) => baseApi.createGroup(groupId, token, events),
+        async listEvents(groupId, token, afterSeq, limit, knownPosition) {
+          if (afterSeq > 0 && !interrupted) {
+            interrupted = true;
+            throw new ApiError('network', null, 'network_error', 'Connection interrupted.');
+          }
+          return baseApi.listEvents(groupId, token, afterSeq, limit, knownPosition);
+        },
+        appendEvents: (groupId, token, events, knownPosition) =>
+          baseApi.appendEvents(groupId, token, events, knownPosition),
+        fetchMeta: () => baseApi.fetchMeta(),
+      };
+      const engine = new SyncEngine({ storage: storageB, api, pullLimit: 2 });
+      const stage = vi.spyOn(storageB, 'stageConfirmedEvents');
+      const discard = vi.spyOn(storageB, 'discardStagedEvents');
+      const failed =
+        operation === 'open'
+          ? await engine.openGroupFromSecret(created.keys.secret)
+          : await engine.syncGroup(created.group.groupId);
+      expect(failed.status).toBe('offline_or_error');
+      expect(stage).toHaveBeenCalledTimes(1);
+      expect(stage.mock.calls[0]?.[2]).toHaveLength(2);
+      expect(discard).toHaveBeenCalledTimes(1);
+      expect((await storageB.getGroup(created.group.groupId))?.lastSyncedSeq).toBe(0);
+      expect(await storageB.listConfirmedEvents(created.group.groupId)).toEqual([]);
+      expect(await storageB.getProjection(created.group.groupId)).toBeUndefined();
+      await expect(
+        engine.enqueueGroupEvent(
+          created.group.groupId,
+          {
+            type: 'group.meta.update',
+            data: { name: 'Not initialized' },
+          },
+          0,
+        ),
+      ).rejects.toMatchObject({ code: 'group_read_only' });
+
+      expect(await engine.syncGroup(created.group.groupId)).toMatchObject({
+        status: 'synced',
+        pulledCount: 3,
+        lastSyncedSeq: 3,
+      });
+      const loaded = await engine.loadGroupState(created.group.groupId);
+      expect(loaded?.state).toEqual(created.state);
+      expect(loaded?.group.selfParticipantId).toBe(created.group.selfParticipantId);
+      expect(await storageB.listConfirmedEvents(created.group.groupId)).toHaveLength(3);
+    },
+  );
+
+  it('refuses to initialize an imported group without a valid group.init', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Invalid imported history',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    await engineA.syncGroup(created.group.groupId);
+    await importLinksIntoStorage(
+      storageB,
+      JSON.stringify({
+        format: LINKS_EXPORT_FORMAT,
+        version: LINKS_EXPORT_VERSION,
+        origin: 'https://fsplit.test',
+        exportedAt: '2026-08-03T10:00:00Z',
+        groups: [
+          { name: created.group.cachedName, v: LINKS_EXPORT_VERSION, secret: created.keys.secret },
+        ],
+      }),
+      'https://fsplit.test',
+    );
+    const serverGroup = server.groups.get(created.group.groupId);
+    const first = serverGroup?.events[0];
+    if (!serverGroup || !first) throw new Error('Expected the server history.');
+    const invalidInit = await encryptEvent(created.keys, crypto.randomUUID(), {
+      type: 'participant.upsert',
+      data: { participantId: crypto.randomUUID(), name: 'No initialization' },
+    });
+    serverGroup.events[0] = { ...invalidInit, seq: first.seq, seqMark: first.seqMark };
+
+    expect((await engineB.openGroupFromSecret(created.keys.secret)).status).toBe('corrupted');
+    await expect(engineB.syncGroup(created.group.groupId)).rejects.toThrow(/initialization/i);
+    expect((await storageB.getGroup(created.group.groupId))?.lastSyncedSeq).toBe(0);
+    expect(await storageB.listConfirmedEvents(created.group.groupId)).toEqual([]);
+  });
+
+  it('preserves an existing cursor-zero outbox while initializing the confirmed history', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Pending imported edit',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    await engineA.syncGroup(created.group.groupId);
+    const pending = await encryptEvent(created.keys, crypto.randomUUID(), {
+      type: 'group.meta.update',
+      data: { name: 'Preserved edit' },
+    });
+    await storageB.createLocalGroup(
+      {
+        ...created.group,
+        status: 'active',
+        lastSyncedSeq: 0,
+      },
+      [pending],
+    );
+
+    expect(await engineB.syncGroup(created.group.groupId)).toMatchObject({
+      status: 'synced',
+      pulledCount: 3,
+      pushedCount: 1,
+      lastSyncedSeq: 4,
+    });
+    expect((await engineB.loadGroupState(created.group.groupId))?.state.name).toBe(
+      'Preserved edit',
+    );
+    expect(server.groups.get(created.group.groupId)?.events.at(-1)?.eventId).toBe(pending.eventId);
+  });
+
+  it('does not recreate an imported group deleted while its initial download is in progress', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Deleted during import',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    await engineA.syncGroup(created.group.groupId);
+    await importLinksIntoStorage(
+      storageB,
+      JSON.stringify({
+        format: LINKS_EXPORT_FORMAT,
+        version: LINKS_EXPORT_VERSION,
+        origin: 'https://fsplit.test',
+        exportedAt: '2026-08-03T10:00:00Z',
+        groups: [
+          { name: created.group.cachedName, v: LINKS_EXPORT_VERSION, secret: created.keys.secret },
+        ],
+      }),
+      'https://fsplit.test',
+    );
+
+    let releaseSave: (() => void) | undefined;
+    let signalSave: (() => void) | undefined;
+    const waiting = new Promise<void>((resolve) => {
+      signalSave = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      releaseSave = resolve;
+    });
+    const save = storageB.saveOpenedRemoteGroup.bind(storageB);
+    vi.spyOn(storageB, 'saveOpenedRemoteGroup').mockImplementation(async (...args) => {
+      signalSave?.();
+      await gate;
+      return save(...args);
+    });
+    const opening = engineB.openGroupFromSecret(created.keys.secret);
+    await waiting;
+    await storageB.deleteGroup(created.group.groupId);
+    releaseSave?.();
+    await expect(opening).rejects.toBeInstanceOf(StaleSyncError);
+    expect(await storageB.getGroup(created.group.groupId)).toBeUndefined();
+    expect(await storageB.listConfirmedEvents(created.group.groupId)).toEqual([]);
+  });
+
+  it('opens an imported 5,000-event history pagewise and rebuilds an equivalent projection', async () => {
     const created = await engineA.createLocalGroup({
       name: 'Large paged history',
       currencyCode: 'EUR',
@@ -913,16 +1115,35 @@ describe('SyncEngine lifecycle & synchronization', () => {
     const pushed = await engineA.syncGroup(created.group.groupId);
     expect(pushed).toMatchObject({ status: 'synced', lastSyncedSeq: 5_000 });
 
+    await importLinksIntoStorage(
+      storageB,
+      JSON.stringify({
+        format: LINKS_EXPORT_FORMAT,
+        version: LINKS_EXPORT_VERSION,
+        origin: 'https://fsplit.test',
+        exportedAt: '2026-08-03T10:00:00Z',
+        groups: [
+          { name: created.group.cachedName, v: LINKS_EXPORT_VERSION, secret: created.keys.secret },
+        ],
+      }),
+      'https://fsplit.test',
+    );
+    const stage = vi.spyOn(storageB, 'stageConfirmedEvents');
+    const fullHistoryRead = vi.spyOn(storageB, 'listConfirmedEvents');
     const openProgress: { processedEvents: number; totalEvents?: number }[] = [];
     const opened = await engineB.openGroupFromSecret(created.keys.secret, (progress) => {
       openProgress.push(progress);
     });
-    expect(opened.status).toBe('opened');
+    expect(opened.status).toBe('existing');
     expect(openProgress.at(-1)).toEqual({ processedEvents: 5_000, totalEvents: 5_000 });
-    if (opened.status !== 'opened') return;
+    expect(stage).toHaveBeenCalledTimes(25);
+    expect(stage.mock.calls.every(([, , events]) => events.length <= 200)).toBe(true);
 
     const originalProjection = await engineA.loadGroupState(created.group.groupId);
-    expect(opened.state).toEqual(originalProjection?.state);
+    expect((await engineB.loadGroupState(created.group.groupId))?.state).toEqual(
+      originalProjection?.state,
+    );
+    expect(fullHistoryRead).not.toHaveBeenCalled();
 
     const serverGroup = server.groups.get(created.group.groupId);
     const lastEvent = serverGroup?.events.at(-1);

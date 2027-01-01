@@ -144,6 +144,77 @@ test('exports and imports group links across devices with origin validation, sel
   errorsA.expectNoErrors();
 });
 
+test('keeps an interrupted imported group non-editable and retries the full download', async ({
+  browser,
+  page: pageA,
+  baseURL,
+}, testInfo) => {
+  await pageA.goto('/');
+  const groupUrl = await createGroup(pageA, {
+    name: 'Interrupted Transfer',
+    selfName: 'Alex',
+    otherParticipants: ['Sam'],
+  });
+  await waitForHeaderStatus(pageA, 'Synced');
+
+  const contextB = await createDeviceContext(browser, testInfo);
+  try {
+    const pageB = await contextB.newPage();
+    const errors = attachErrorCollectors(pageB);
+    let interrupt = true;
+    let notifyInterrupted: (() => void) | undefined;
+    const interrupted = new Promise<void>((resolve) => {
+      notifyInterrupted = resolve;
+    });
+    await contextB.route('**/api/v1/groups/*/events?*', async (route) => {
+      if (route.request().method() !== 'GET') {
+        await route.continue();
+        return;
+      }
+      const url = new URL(route.request().url());
+      if (interrupt && Number(url.searchParams.get('after')) > 0) {
+        notifyInterrupted?.();
+        await route.abort('failed');
+        return;
+      }
+      url.searchParams.set('limit', '1');
+      await route.continue({ url: url.toString() });
+    });
+
+    await pageB.goto('/');
+    await pageB.getByRole('button', { name: 'Import groups from another device' }).click();
+    const settings = pageB.getByRole('dialog', { name: 'App settings' });
+    await settings.getByLabel('Or paste exported JSON').fill(
+      JSON.stringify({
+        format: 'fsplit-links',
+        version: 1,
+        origin: baseURL,
+        exportedAt: new Date().toISOString(),
+        groups: [{ name: 'Interrupted Transfer', v: 1, secret: new URL(groupUrl).hash.slice(4) }],
+      }),
+    );
+    await settings.getByRole('button', { name: 'Import', exact: true }).click();
+    await expect(settings.getByRole('status')).toContainText(/1 group.*imported/i);
+    await interrupted;
+    await settings.getByRole('button', { name: 'Close' }).click();
+    await pageB.locator('main').getByText('Interrupted Transfer', { exact: true }).click();
+    await expect(pageB.getByRole('heading', { name: 'No connection' })).toBeVisible();
+    await expect(pageB.getByRole('button', { name: 'Add expense' })).toHaveCount(0);
+
+    interrupt = false;
+    await pageB.getByRole('button', { name: 'Try again' }).click();
+    const identity = pageB.getByRole('dialog', { name: 'Who are you?' });
+    await identity.getByRole('button', { name: 'Alex' }).click();
+    await expect(identity).toBeHidden();
+    await expect(pageB.getByRole('heading', { name: 'Interrupted Transfer' })).toBeVisible();
+    await addExpense(pageB, { amount: '2.00', description: 'After retry' });
+    await waitForHeaderStatus(pageB, 'Synced');
+    errors.expectNoPageErrors();
+  } finally {
+    await contextB.close();
+  }
+});
+
 test('imported pending group becomes active after creator syncs', async ({
   browser,
   page: pageA,

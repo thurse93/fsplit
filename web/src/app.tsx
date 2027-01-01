@@ -60,15 +60,19 @@ function GroupRouteView({ secret, banner, limits, onBackToOverview }: GroupRoute
               setOpenState({ status: 'error', variant: { kind: 'not_found' } });
               return;
             }
-            // Imported links start at lastSyncedSeq === 0 until their first sync;
-            // an already-synced group without a valid group.init is corrupted.
             if (result.group.lastSyncedSeq > 0 && !loaded.state.initialized) {
               setOpenState({ status: 'error', variant: { kind: 'corrupted' } });
               return;
             }
             setOpenState({
               status: 'ready',
-              loaded,
+              loaded: {
+                ...loaded,
+                skippedCorruptCount: Math.max(
+                  loaded.skippedCorruptCount,
+                  result.skippedCorruptCount ?? 0,
+                ),
+              },
               initialSyncNeeded: result.group.status !== 'expired',
             });
             break;
@@ -89,7 +93,10 @@ function GroupRouteView({ secret, banner, limits, onBackToOverview }: GroupRoute
             setOpenState({ status: 'error', variant: { kind: 'not_found' } });
             break;
           case 'offline_or_error':
-            setOpenState({ status: 'error', variant: { kind: 'offline_or_error' } });
+            setOpenState({
+              status: 'error',
+              variant: { kind: result.error.isNotFound ? 'not_found' : 'offline_or_error' },
+            });
             break;
           case 'corrupted':
             setOpenState({ status: 'error', variant: { kind: 'corrupted' } });
