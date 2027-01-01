@@ -27,7 +27,12 @@ import {
   type SettlementEntry,
 } from '../domain';
 import { useI18n } from '../i18n';
-import type { InstanceLimits, LoadedGroup, SyncOutcome } from '../sync/engine';
+import type {
+  HistoryBuildProgress,
+  InstanceLimits,
+  LoadedGroup,
+  SyncOutcome,
+} from '../sync/engine';
 import { needsIdentitySelection, resolveGroupHeaderStatus } from './groupViewModel';
 import { resolveLifecycleWarning } from './lifecycleWarnings';
 import { BalancesPanel } from './group/BalancesPanel';
@@ -73,6 +78,7 @@ export function GroupScreen({
   const [activeTab, setActiveTab] = useState<GroupTab>('expenses');
   const [visibleEntryCount, setVisibleEntryCount] = useState(FEED_WINDOW_SIZE);
   const [syncing, setSyncing] = useState(false);
+  const [historyProgress, setHistoryProgress] = useState<HistoryBuildProgress | null>(null);
   const [lastOutcome, setLastOutcome] = useState<SyncOutcome | null>(null);
   const [operationFailed, setOperationFailed] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -230,6 +236,16 @@ export function GroupScreen({
         }
       }),
     [engine, groupId, reloadFromStorage],
+  );
+
+  useEffect(
+    () =>
+      engine.subscribeHistoryProgress((changedGroupId, progress) => {
+        if (changedGroupId === groupId) {
+          setHistoryProgress(progress);
+        }
+      }),
+    [engine, groupId],
   );
 
   const mutateWithEvent = useCallback(
@@ -547,6 +563,18 @@ export function GroupScreen({
         <p class="text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">
           {t('group.historyRebuildBody')}
         </p>
+        {historyProgress ? (
+          <p role="status" aria-live="polite" class="text-sm text-zinc-600 dark:text-zinc-400">
+            {historyProgress.totalEvents !== undefined
+              ? t('group.historyRebuildProgress', {
+                  processed: historyProgress.processedEvents,
+                  total: historyProgress.totalEvents,
+                })
+              : t('group.historyRebuildProgressUnknown', {
+                  processed: historyProgress.processedEvents,
+                })}
+          </p>
+        ) : null}
         {!syncing && (operationFailed || lastOutcome?.status === 'offline_or_error') ? (
           <p role="status" class="text-sm text-amber-800 dark:text-amber-300">
             {t('group.historyRebuildRetryHint')}

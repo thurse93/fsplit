@@ -1,4 +1,4 @@
-import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import { openDB, type DBSchema, type IDBPDatabase, type IDBPObjectStore } from 'idb';
 import type { EncryptedEventEnvelope } from '../crypto';
 import {
   DB_NAME,
@@ -14,6 +14,7 @@ import {
   type StoredGroupProjection,
   type StoredGroupStatus,
   type StoredOutboxEvent,
+  type StoredStagedEvent,
 } from './types';
 
 interface FsplitDBSchema extends DBSchema {
@@ -24,6 +25,10 @@ interface FsplitDBSchema extends DBSchema {
   events: {
     key: [string, number];
     value: StoredConfirmedEvent;
+  };
+  stagedEvents: {
+    key: [string, number];
+    value: StoredStagedEvent;
   };
   outbox: {
     key: [string, number];
@@ -48,6 +53,39 @@ function groupSeqAfterRange(groupId: string, afterSeq: number): IDBKeyRange {
     return groupSeqRange(groupId);
   }
   return IDBKeyRange.bound([groupId, afterSeq], [groupId, Number.MAX_SAFE_INTEGER], true, false);
+}
+
+function stagedSeqRange(stageId: string): IDBKeyRange {
+  return IDBKeyRange.bound([stageId, 0], [stageId, Number.MAX_SAFE_INTEGER]);
+}
+
+type FsplitStoreName = 'groups' | 'events' | 'stagedEvents' | 'outbox' | 'projections' | 'appState';
+
+async function transferStagedEvents<StoreNames extends FsplitStoreName[]>(
+  stagedEvents: IDBPObjectStore<FsplitDBSchema, StoreNames, 'stagedEvents', 'readwrite'>,
+  events: IDBPObjectStore<FsplitDBSchema, StoreNames, 'events', 'readwrite'>,
+  stageId: string,
+  groupId: string,
+): Promise<void> {
+  let cursor = await stagedEvents.openCursor(stagedSeqRange(stageId));
+  while (cursor) {
+    const staged = cursor.value;
+    if (staged.groupId !== groupId) {
+      throw new Error('Staged event belongs to a different group.');
+    }
+    const event: StoredConfirmedEvent = {
+      groupId: staged.groupId,
+      seq: staged.seq,
+      seqMark: staged.seqMark,
+      eventId: staged.eventId,
+      v: staged.v,
+      iv: staged.iv,
+      payload: staged.payload,
+    };
+    await events.put(event);
+    await cursor.delete();
+    cursor = await cursor.continue();
+  }
 }
 
 /**
@@ -145,8 +183,9 @@ export interface HistoryRebuildState {
 }
 
 export interface HistoryRebuildInput {
-  readonly events: readonly StoredConfirmedEvent[];
+  readonly stageId: string;
   readonly lastSyncedSeq: number;
+  readonly lastSeqMark?: string;
   readonly lastActivityAt: number;
   readonly serverLimitReached: boolean;
   readonly cachedName: string;
@@ -345,13 +384,17 @@ export class FsplitStorage {
    */
   async saveOpenedRemoteGroup(
     group: GroupRecord,
-    confirmedEvents: readonly StoredConfirmedEvent[],
+    stageId: string,
     initialProjection?: StoredGroupProjection,
   ): Promise<GroupRecord> {
-    const tx = this.db.transaction(['groups', 'events', 'outbox', 'projections'], 'readwrite');
+    const tx = this.db.transaction(
+      ['groups', 'events', 'outbox', 'projections', 'stagedEvents'],
+      'readwrite',
+    );
     const groupStore = tx.objectStore('groups');
     const eventsStore = tx.objectStore('events');
     const projectionsStore = tx.objectStore('projections');
+    const stagedEventsStore = tx.objectStore('stagedEvents');
 
     const existing = await groupStore.get(group.groupId);
     if (existing) {
@@ -369,13 +412,16 @@ export class FsplitStorage {
           ...existing,
           lastOpenedAt: Math.max(existing.lastOpenedAt, group.lastOpenedAt),
         };
-        await groupStore.put(updated);
+        await Promise.all([
+          groupStore.put(updated),
+          stagedEventsStore.delete(stagedSeqRange(stageId)),
+        ]);
         await tx.done;
         return updated;
       }
     }
 
-    const merged: GroupRecord = existing
+    let merged: GroupRecord = existing
       ? {
           ...group,
           lastOpenedAt: Math.max(existing.lastOpenedAt, group.lastOpenedAt),
@@ -388,10 +434,26 @@ export class FsplitStorage {
         }
       : group;
 
-    const writes: Promise<unknown>[] = [groupStore.put(merged)];
-    for (const ev of confirmedEvents) {
-      writes.push(eventsStore.put(ev));
+    if (merged.lastSyncedSeq > 0) {
+      const finalStagedEvent = await stagedEventsStore.get([stageId, merged.lastSyncedSeq]);
+      if (
+        !finalStagedEvent ||
+        finalStagedEvent.groupId !== merged.groupId ||
+        (merged.knownSeqMark !== undefined && finalStagedEvent.seqMark !== merged.knownSeqMark)
+      ) {
+        await tx.done;
+        throw new Error('Cannot save opened group without its final staged event.');
+      }
+      if (merged.knownSeq === undefined || merged.knownSeqMark === undefined) {
+        merged = {
+          ...merged,
+          knownSeq: merged.knownSeq ?? merged.lastSyncedSeq,
+          knownSeqMark: finalStagedEvent.seqMark,
+        };
+      }
     }
+
+    const writes: Promise<unknown>[] = [groupStore.put(merged)];
 
     const shouldPutProjection =
       initialProjection !== undefined &&
@@ -403,9 +465,36 @@ export class FsplitStorage {
     }
 
     await Promise.all(writes);
+    await transferStagedEvents(stagedEventsStore, eventsStore, stageId, group.groupId);
     await tx.done;
 
     return merged;
+  }
+
+  async stageConfirmedEvents(
+    stageId: string,
+    groupId: string,
+    events: readonly StoredConfirmedEvent[],
+  ): Promise<void> {
+    if (events.length === 0) {
+      return;
+    }
+    if (events.some((event) => event.groupId !== groupId)) {
+      throw new Error('Cannot stage an event for a different group.');
+    }
+
+    const tx = this.db.transaction('stagedEvents', 'readwrite');
+    const store = tx.objectStore('stagedEvents');
+    const writes: Promise<unknown>[] = [];
+    for (const event of events) {
+      writes.push(store.put({ ...event, stageId }));
+    }
+    await Promise.all(writes);
+    await tx.done;
+  }
+
+  async discardStagedEvents(stageId: string): Promise<void> {
+    await this.db.delete('stagedEvents', stagedSeqRange(stageId));
   }
 
   /**
@@ -883,10 +972,14 @@ export class FsplitStorage {
     generation: number,
     input: HistoryRebuildInput,
   ): Promise<GroupRecord | undefined> {
-    const tx = this.db.transaction(['groups', 'events', 'projections'], 'readwrite');
+    const tx = this.db.transaction(
+      ['groups', 'events', 'projections', 'stagedEvents'],
+      'readwrite',
+    );
     const groupStore = tx.objectStore('groups');
     const eventsStore = tx.objectStore('events');
     const projectionsStore = tx.objectStore('projections');
+    const stagedEventsStore = tx.objectStore('stagedEvents');
     const group = await groupStore.get(groupId);
     if (
       !group ||
@@ -898,12 +991,15 @@ export class FsplitStorage {
       return undefined;
     }
 
-    let knownSeqMark: string | undefined;
     if (input.lastSyncedSeq > 0) {
-      knownSeqMark = input.events.find((event) => event.seq === input.lastSyncedSeq)?.seqMark;
-      if (!knownSeqMark) {
+      const finalStagedEvent = await stagedEventsStore.get([input.stageId, input.lastSyncedSeq]);
+      if (
+        !finalStagedEvent ||
+        finalStagedEvent.groupId !== groupId ||
+        finalStagedEvent.seqMark !== input.lastSeqMark
+      ) {
         await tx.done;
-        throw new Error('Cannot complete history rebuild without the final sequence mark.');
+        throw new Error('Cannot complete history rebuild without its final staged event.');
       }
     }
 
@@ -912,7 +1008,7 @@ export class FsplitStorage {
       status: 'active',
       lastSyncedSeq: input.lastSyncedSeq,
       knownSeq: input.lastSyncedSeq,
-      ...(knownSeqMark !== undefined ? { knownSeqMark } : {}),
+      ...(input.lastSeqMark !== undefined ? { knownSeqMark: input.lastSeqMark } : {}),
       lastActivityAt: input.lastActivityAt,
       cachedName: input.cachedName,
       cachedCurrency: input.cachedCurrency,
@@ -923,14 +1019,8 @@ export class FsplitStorage {
       selfParticipantId: input.selfParticipantId ?? undefined,
     };
 
-    const writes: Promise<unknown>[] = [
-      groupStore.put(updated),
-      projectionsStore.put(input.projection),
-    ];
-    for (const event of input.events) {
-      writes.push(eventsStore.put(event));
-    }
-    await Promise.all(writes);
+    await Promise.all([groupStore.put(updated), projectionsStore.put(input.projection)]);
+    await transferStagedEvents(stagedEventsStore, eventsStore, input.stageId, groupId);
     await tx.done;
     return updated;
   }
@@ -947,7 +1037,7 @@ export class FsplitStorage {
 }
 
 /**
- * Opens (or initializes) the fsplit_db IndexedDB database (version 1).
+ * Opens (or initializes) the fsplit_db IndexedDB database.
  */
 export async function openFsplitStorage(dbName: string = DB_NAME): Promise<FsplitStorage> {
   const db = await openDB<FsplitDBSchema>(dbName, DB_VERSION, {
@@ -957,6 +1047,9 @@ export async function openFsplitStorage(dbName: string = DB_NAME): Promise<Fspli
       }
       if (!database.objectStoreNames.contains('events')) {
         database.createObjectStore('events', { keyPath: ['groupId', 'seq'] });
+      }
+      if (!database.objectStoreNames.contains('stagedEvents')) {
+        database.createObjectStore('stagedEvents', { keyPath: ['stageId', 'seq'] });
       }
       if (!database.objectStoreNames.contains('outbox')) {
         database.createObjectStore('outbox', { keyPath: ['groupId', 'localOrder'] });

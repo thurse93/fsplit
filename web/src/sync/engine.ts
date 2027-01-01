@@ -72,6 +72,11 @@ export interface LoadedGroup {
   readonly skippedCorruptCount: number;
 }
 
+export interface HistoryBuildProgress {
+  readonly processedEvents: number;
+  readonly totalEvents?: number;
+}
+
 export interface CreatedLocalGroup extends LoadedGroup {
   readonly keys: GroupKeys;
 }
@@ -199,6 +204,17 @@ interface HistoryRebuildResult {
   readonly discardedOutboxCount: number;
 }
 
+interface DownloadedHistory {
+  readonly snapshot: GroupProjectionSnapshot;
+  readonly lastSyncedSeq: number;
+  readonly lastSeqMark?: string;
+  readonly lastActivityAt: number;
+  readonly limitReached: boolean;
+  readonly processedEvents: number;
+  readonly skippedCorruptCount: number;
+  readonly firstCorruptError: unknown | null;
+}
+
 interface CreatePhaseResult {
   readonly emptyOutbox: boolean;
   readonly lastSyncedSeq: number;
@@ -284,6 +300,21 @@ function assertPositionedEvent(event: { readonly seq: number; readonly seqMark: 
   }
 }
 
+function validateOrderedPage(
+  events: readonly { readonly seq: number; readonly seqMark: string }[],
+  afterSeq: number,
+): number {
+  let pageMaxSeq = afterSeq;
+  for (const event of events) {
+    assertPositionedEvent(event);
+    if (event.seq !== pageMaxSeq + 1) {
+      throw new Error('The server returned events outside the requested history page order.');
+    }
+    pageMaxSeq = event.seq;
+  }
+  return pageMaxSeq;
+}
+
 /**
  * Coordinates client cryptography, domain projection, local IndexedDB persistence,
  * and synchronization with the zero-knowledge server across all four group lifecycle states.
@@ -302,6 +333,9 @@ export class SyncEngine {
   private readonly inFlightSyncs = new Map<string, Promise<SyncOutcome>>();
   private readonly pendingReruns = new Set<string>();
   private readonly groupChangeListeners = new Set<(groupId: string) => void>();
+  private readonly historyProgressListeners = new Set<
+    (groupId: string, progress: HistoryBuildProgress | null) => void
+  >();
   private readonly syncChannel: BroadcastChannel | null;
 
   constructor(options: SyncEngineOptions) {
@@ -335,6 +369,19 @@ export class SyncEngine {
   subscribeGroupChanges(listener: (groupId: string) => void): () => void {
     this.groupChangeListeners.add(listener);
     return () => this.groupChangeListeners.delete(listener);
+  }
+
+  subscribeHistoryProgress(
+    listener: (groupId: string, progress: HistoryBuildProgress | null) => void,
+  ): () => void {
+    this.historyProgressListeners.add(listener);
+    return () => this.historyProgressListeners.delete(listener);
+  }
+
+  private publishHistoryProgress(groupId: string, progress: HistoryBuildProgress | null): void {
+    for (const listener of this.historyProgressListeners) {
+      listener(groupId, progress);
+    }
   }
 
   private publishGroupChanged(groupId: string): void {
@@ -735,15 +782,123 @@ export class SyncEngine {
     };
   }
 
+  /** Downloads encrypted pages while incrementally projecting their decrypted events. */
+  private async downloadAndProjectHistory(
+    groupId: string,
+    keys: GroupKeys,
+    stageId: string,
+    onProgress?: (progress: HistoryBuildProgress) => void,
+  ): Promise<DownloadedHistory> {
+    let snapshot = createInitialProjectionSnapshot();
+    let afterSeq = 0;
+    let lastSyncedSeq: number;
+    let lastSeqMark: string | undefined;
+    let lastActivityAt: number;
+    let limitReached: boolean;
+    let processedEvents = 0;
+    let skippedCorruptCount = 0;
+    let firstCorruptError: unknown | null = null;
+    let knownPosition: KnownPosition = { seq: 0 };
+
+    while (true) {
+      const page = await this.api.listEvents(
+        groupId,
+        keys.accessToken,
+        afterSeq,
+        this.pullLimit,
+        knownPosition,
+      );
+      lastActivityAt = page.lastActivityAt;
+      limitReached = page.limitReached === true;
+      const pageMaxSeq = validateOrderedPage(page.events, afterSeq);
+      const candidates: StoredConfirmedEvent[] = page.events.map((event) => ({
+        groupId,
+        seq: event.seq,
+        seqMark: event.seqMark,
+        eventId: event.eventId,
+        v: event.v,
+        iv: event.iv,
+        payload: event.payload,
+      }));
+
+      if (
+        (page.events.length === 0 && (page.hasMore || page.lastSeq > afterSeq)) ||
+        (!page.hasMore && pageMaxSeq < page.lastSeq) ||
+        (page.hasMore && pageMaxSeq >= page.lastSeq)
+      ) {
+        throw new Error('The server returned an incomplete history page.');
+      }
+
+      await this.storage.stageConfirmedEvents(stageId, groupId, candidates);
+      const settled = await this.decryptBatchInChunks(keys, candidates);
+      const decryptedPage: ConfirmedDomainEvent[] = [];
+      for (const outcome of settled) {
+        if (outcome.status === 'valid') {
+          decryptedPage.push({
+            seq: outcome.item.seq,
+            eventId: outcome.item.eventId,
+            payload: outcome.payload,
+          });
+        } else if (outcome.status === 'corrupt') {
+          skippedCorruptCount += 1;
+          if (firstCorruptError === null) {
+            firstCorruptError = outcome.error;
+          }
+        }
+      }
+
+      snapshot = applyConfirmedEventsToProjection(snapshot, decryptedPage, pageMaxSeq);
+      lastSyncedSeq = Math.max(page.lastSeq, pageMaxSeq);
+      processedEvents += candidates.length;
+      if (candidates.length > 0) {
+        const lastPageEvent = candidates[candidates.length - 1];
+        lastSeqMark = lastPageEvent?.seqMark;
+      }
+      const progress: HistoryBuildProgress = {
+        processedEvents,
+        ...(page.lastSeq > 0 ? { totalEvents: page.lastSeq } : {}),
+      };
+      this.publishHistoryProgress(groupId, progress);
+      onProgress?.(progress);
+
+      if (!page.hasMore) {
+        break;
+      }
+      if (pageMaxSeq <= afterSeq) {
+        throw new Error('The server returned a non-progressing history page.');
+      }
+      afterSeq = pageMaxSeq;
+      const latestEvent = candidates[candidates.length - 1];
+      if (!latestEvent) {
+        throw new Error('The server returned an empty page while more events remain.');
+      }
+      knownPosition = { seq: latestEvent.seq, seqMark: latestEvent.seqMark };
+    }
+
+    if (lastSyncedSeq > 0 && (snapshot.projectedSeq !== lastSyncedSeq || !lastSeqMark)) {
+      throw new Error('The server history is missing its final event position.');
+    }
+
+    return {
+      snapshot,
+      lastSyncedSeq,
+      ...(lastSeqMark !== undefined ? { lastSeqMark } : {}),
+      lastActivityAt,
+      limitReached,
+      processedEvents,
+      skippedCorruptCount,
+      firstCorruptError,
+    };
+  }
+
   /**
-   * Resolves a shared group link secret:
-   * - If already stored locally, updates lastOpenedAt and returns immediately.
-   * - Otherwise pulls from the server, validates and decrypts events in chunks before
-   *   persistence, skips individual corrupt follow-up events while advancing lastSyncedSeq,
-   *   and rejects with `corrupted` (without persisting) if no valid group.init can be decrypted.
-   * - A group at its event limit remains active and readable, but is marked read-only locally.
+   * Opens a shared group link and persists the new group only after its full history is valid.
+   * Existing groups are returned without downloading their history again.
    */
-  async openGroupFromSecret(secret: string): Promise<OpenGroupFromSecretResult> {
+  async openGroupFromSecret(
+    secret: string,
+    onProgress?: (progress: HistoryBuildProgress) => void,
+  ): Promise<OpenGroupFromSecretResult> {
     const keys = await this.getKeysForSecret(secret);
     const existing = await this.storage.getGroup(keys.groupId);
 
@@ -757,82 +912,82 @@ export class SyncEngine {
       };
     }
 
-    const validToStore: StoredConfirmedEvent[] = [];
-    const decrypted: ConfirmedDomainEvent[] = [];
-    let skippedCorruptCount = 0;
-    let firstCorruptError: unknown = null;
-    let afterSeq = 0;
-    let lastSeq = 0;
-    let highestPulledSeq = 0;
-    let knownPosition: KnownPosition = { seq: 0 };
-    let lastActivityAt: number;
-    let limitReached = false;
-
+    const stageId = this.generateId();
+    let stagingCommitted = false;
     try {
-      while (true) {
-        const page = await this.api.listEvents(
-          keys.groupId,
-          keys.accessToken,
-          afterSeq,
-          this.pullLimit,
-          knownPosition,
-        );
-        lastSeq = Math.max(lastSeq, page.lastSeq);
-        lastActivityAt = page.lastActivityAt;
+      const history = await this.downloadAndProjectHistory(keys.groupId, keys, stageId, onProgress);
+      const { snapshot, lastSeqMark, lastActivityAt, limitReached, skippedCorruptCount } = history;
+      const finalLastSeq = history.lastSyncedSeq;
 
-        let pageMaxSeq = afterSeq;
-        const pageCandidates: StoredConfirmedEvent[] = [];
-
-        for (const ev of page.events) {
-          assertPositionedEvent(ev);
-          if (ev.seq > pageMaxSeq) {
-            pageMaxSeq = ev.seq;
-          }
-          if (ev.seq > highestPulledSeq) {
-            highestPulledSeq = ev.seq;
-          }
-          pageCandidates.push({
-            groupId: keys.groupId,
-            seq: ev.seq,
-            seqMark: ev.seqMark,
-            eventId: ev.eventId,
-            v: ev.v,
-            iv: ev.iv,
-            payload: ev.payload,
-          });
-        }
-
-        const settled = await this.decryptBatchInChunks(keys, pageCandidates);
-        for (const outcome of settled) {
-          validToStore.push(outcome.item);
-          if (outcome.status === 'valid') {
-            decrypted.push({
-              seq: outcome.item.seq,
-              eventId: outcome.item.eventId,
-              payload: outcome.payload,
-            });
-          } else if (outcome.status === 'unsupported_version') {
-            // Forward compatibility: persist newer-version envelopes, skip during projection.
-          } else {
-            skippedCorruptCount += 1;
-            if (firstCorruptError === null) {
-              firstCorruptError = outcome.error;
-            }
-          }
-        }
-
-        if (!page.hasMore || page.events.length === 0 || pageMaxSeq <= afterSeq) {
-          if (page.limitReached === true) {
-            limitReached = true;
-          }
-          break;
-        }
-        afterSeq = pageMaxSeq;
-        const latestEvent = pageCandidates.at(-1);
-        if (latestEvent) {
-          knownPosition = { seq: latestEvent.seq, seqMark: latestEvent.seqMark };
-        }
+      let state: GroupState;
+      try {
+        state = finalizeGroupProjection(snapshot, []);
+      } catch (error) {
+        return {
+          status: 'corrupted',
+          groupId: keys.groupId,
+          error: history.firstCorruptError ?? error,
+        };
       }
+
+      if (!state.initialized) {
+        return {
+          status: 'corrupted',
+          groupId: keys.groupId,
+          error:
+            history.firstCorruptError ??
+            new Error('Group initialization event could not be decrypted.'),
+        };
+      }
+
+      const record: GroupRecord = {
+        groupId: keys.groupId,
+        secret,
+        status: 'active',
+        lastSyncedSeq: finalLastSeq,
+        knownSeq: finalLastSeq,
+        ...(lastSeqMark !== undefined ? { knownSeqMark: lastSeqMark } : {}),
+        serverLimitReached: limitReached,
+        lastActivityAt,
+        cachedName: state.name,
+        cachedCurrency: state.currencyCode,
+        lastOpenedAt: this.now(),
+      };
+
+      const initialProjection: StoredGroupProjection | undefined =
+        finalLastSeq > 0
+          ? {
+              groupId: keys.groupId,
+              ...snapshot,
+            }
+          : undefined;
+
+      const savedGroup = await this.storage.saveOpenedRemoteGroup(
+        record,
+        stageId,
+        initialProjection,
+      );
+      stagingCommitted = true;
+
+      if (savedGroup !== record) {
+        return { status: 'existing', group: savedGroup, keys };
+      }
+
+      if (finalLastSeq > 0 && snapshot.projectedSeq <= savedGroup.lastSyncedSeq) {
+        this.projectionCache.set(keys.groupId, {
+          secret,
+          historyGeneration: savedGroup.historyGeneration ?? 0,
+          snapshot,
+        });
+      }
+
+      return {
+        status: 'opened',
+        group: savedGroup,
+        state,
+        keys,
+        skippedCorruptCount,
+      };
     } catch (error) {
       if (error instanceof ApiError) {
         if (error.isNotFound) {
@@ -841,90 +996,11 @@ export class SyncEngine {
         return { status: 'offline_or_error', groupId: keys.groupId, error };
       }
       throw error;
+    } finally {
+      if (!stagingCommitted) {
+        await this.storage.discardStagedEvents(stageId);
+      }
     }
-
-    const finalLastSeq = Math.max(highestPulledSeq, lastSeq);
-    const finalSeqMark = validToStore.find((event) => event.seq === finalLastSeq)?.seqMark;
-    if (finalLastSeq > 0 && !finalSeqMark) {
-      return {
-        status: 'corrupted',
-        groupId: keys.groupId,
-        error: new Error('The server omitted the mark for its final event position.'),
-      };
-    }
-
-    let baseSnapshot: GroupProjectionSnapshot;
-    let state: GroupState;
-    try {
-      baseSnapshot = applyConfirmedEventsToProjection(
-        createInitialProjectionSnapshot(),
-        decrypted,
-        finalLastSeq,
-      );
-      state = finalizeGroupProjection(baseSnapshot, []);
-    } catch (error) {
-      return {
-        status: 'corrupted',
-        groupId: keys.groupId,
-        error: firstCorruptError ?? error,
-      };
-    }
-
-    if (!state.initialized) {
-      return {
-        status: 'corrupted',
-        groupId: keys.groupId,
-        error: firstCorruptError ?? new Error('Group initialization event could not be decrypted.'),
-      };
-    }
-
-    const record: GroupRecord = {
-      groupId: keys.groupId,
-      secret,
-      status: 'active',
-      lastSyncedSeq: finalLastSeq,
-      knownSeq: finalLastSeq,
-      ...(finalSeqMark !== undefined ? { knownSeqMark: finalSeqMark } : {}),
-      serverLimitReached: limitReached,
-      lastActivityAt,
-      cachedName: state.name,
-      cachedCurrency: state.currencyCode,
-      lastOpenedAt: this.now(),
-    };
-
-    const initialProjection: StoredGroupProjection | undefined =
-      finalLastSeq > 0
-        ? {
-            groupId: keys.groupId,
-            ...baseSnapshot,
-          }
-        : undefined;
-
-    const savedGroup = await this.storage.saveOpenedRemoteGroup(
-      record,
-      validToStore,
-      initialProjection,
-    );
-
-    if (savedGroup !== record) {
-      return { status: 'existing', group: savedGroup, keys };
-    }
-
-    if (finalLastSeq > 0 && baseSnapshot.projectedSeq <= savedGroup.lastSyncedSeq) {
-      this.projectionCache.set(keys.groupId, {
-        secret,
-        historyGeneration: savedGroup.historyGeneration ?? 0,
-        snapshot: baseSnapshot,
-      });
-    }
-
-    return {
-      status: 'opened',
-      group: savedGroup,
-      state,
-      keys,
-      skippedCorruptCount,
-    };
   }
 
   /**
@@ -1417,61 +1493,65 @@ export class SyncEngine {
     keys: GroupKeys,
     generation: number,
   ): Promise<SyncOutcome> {
-    const groupBeforeRebuild = await this.storage.getGroup(groupId);
-    const previousLastSyncedSeq =
-      groupBeforeRebuild?.rebuildPreviousLastSyncedSeq ?? groupBeforeRebuild?.lastSyncedSeq ?? 0;
-    let lastError: ApiError | null = null;
+    try {
+      const groupBeforeRebuild = await this.storage.getGroup(groupId);
+      const previousLastSyncedSeq =
+        groupBeforeRebuild?.rebuildPreviousLastSyncedSeq ?? groupBeforeRebuild?.lastSyncedSeq ?? 0;
+      let lastError: ApiError | null = null;
 
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      try {
-        const result = await this.rebuildGroupHistory(groupId, keys, generation);
-        return {
-          status: 'synced',
-          groupStatus: 'active',
-          pulledCount: result.pulledCount,
-          pushedCount: 0,
-          lastSyncedSeq: result.lastSyncedSeq,
-          historyRebuilt: true,
-          discardedOutboxCount: result.discardedOutboxCount,
-          ...(result.skippedCorruptCount > 0
-            ? { skippedCorruptCount: result.skippedCorruptCount }
-            : {}),
-        };
-      } catch (error) {
-        if (!(error instanceof ApiError)) {
-          throw error;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          const result = await this.rebuildGroupHistory(groupId, keys, generation);
+          return {
+            status: 'synced',
+            groupStatus: 'active',
+            pulledCount: result.pulledCount,
+            pushedCount: 0,
+            lastSyncedSeq: result.lastSyncedSeq,
+            historyRebuilt: true,
+            discardedOutboxCount: result.discardedOutboxCount,
+            ...(result.skippedCorruptCount > 0
+              ? { skippedCorruptCount: result.skippedCorruptCount }
+              : {}),
+          };
+        } catch (error) {
+          if (!(error instanceof ApiError)) {
+            throw error;
+          }
+          if (error.isHistoryConflict) {
+            lastError = error;
+            continue;
+          }
+          if (error.isNotFound && previousLastSyncedSeq > 0) {
+            await this.finalizeExpiredGroup(groupId, generation);
+            return { status: 'expired', groupStatus: 'expired' };
+          }
+          return {
+            status: 'offline_or_error',
+            groupStatus: 'active',
+            pendingCount: await this.storage.countOutboxEvents(groupId),
+            error,
+          };
         }
-        if (error.isHistoryConflict) {
-          lastError = error;
-          continue;
-        }
-        if (error.isNotFound && previousLastSyncedSeq > 0) {
-          await this.finalizeExpiredGroup(groupId, generation);
-          return { status: 'expired', groupStatus: 'expired' };
-        }
-        return {
-          status: 'offline_or_error',
-          groupStatus: 'active',
-          pendingCount: await this.storage.countOutboxEvents(groupId),
-          error,
-        };
       }
-    }
 
-    const error =
-      lastError ??
-      new ApiError(
-        'http',
-        409,
-        'history_conflict',
-        'The server history changed repeatedly while it was being rebuilt.',
-      );
-    return {
-      status: 'offline_or_error',
-      groupStatus: 'active',
-      pendingCount: await this.storage.countOutboxEvents(groupId),
-      error,
-    };
+      const error =
+        lastError ??
+        new ApiError(
+          'http',
+          409,
+          'history_conflict',
+          'The server history changed repeatedly while it was being rebuilt.',
+        );
+      return {
+        status: 'offline_or_error',
+        groupStatus: 'active',
+        pendingCount: await this.storage.countOutboxEvents(groupId),
+        error,
+      };
+    } finally {
+      this.publishHistoryProgress(groupId, null);
+    }
   }
 
   private async rebuildGroupHistory(
@@ -1479,165 +1559,100 @@ export class SyncEngine {
     keys: GroupKeys,
     generation: number,
   ): Promise<HistoryRebuildResult> {
-    const rebuildState = await this.storage.getGroup(groupId);
-    if (
-      !rebuildState ||
-      !rebuildState.rebuildRequired ||
-      (rebuildState.historyGeneration ?? 0) !== generation
-    ) {
-      throw new StaleSyncError();
-    }
-
-    const validToStore: StoredConfirmedEvent[] = [];
-    const decryptedEvents: ConfirmedDomainEvent[] = [];
-    let afterSeq = 0;
-    let lastSeq = 0;
-    let lastActivityAt: number;
-    let limitReached: boolean;
-    let skippedCorruptCount = 0;
-
-    while (true) {
-      const knownPosition: KnownPosition =
-        afterSeq === 0
-          ? { seq: 0 }
-          : {
-              seq: afterSeq,
-              seqMark: validToStore.find((event) => event.seq === afterSeq)?.seqMark,
-            };
-      if (knownPosition.seq > 0 && !isValidSeqMark(knownPosition.seqMark)) {
-        throw new Error('The server omitted a mark during history rebuild.');
+    const stageId = this.generateId();
+    let stagingCommitted = false;
+    try {
+      const rebuildState = await this.storage.getGroup(groupId);
+      if (
+        !rebuildState ||
+        !rebuildState.rebuildRequired ||
+        (rebuildState.historyGeneration ?? 0) !== generation
+      ) {
+        throw new StaleSyncError();
       }
 
-      const page = await this.api.listEvents(
-        groupId,
-        keys.accessToken,
-        afterSeq,
-        this.pullLimit,
-        knownPosition,
-      );
-      const orderedEvents = [...page.events].sort((a, b) => a.seq - b.seq);
-      let pageMaxSeq = afterSeq;
-      const candidates: StoredConfirmedEvent[] = [];
-      for (const event of orderedEvents) {
-        assertPositionedEvent(event);
-        if (event.seq <= afterSeq) {
-          throw new Error('The server returned an event outside the requested history page.');
+      const history = await this.downloadAndProjectHistory(groupId, keys, stageId);
+      const {
+        snapshot,
+        lastSeqMark,
+        lastActivityAt,
+        limitReached,
+        skippedCorruptCount,
+        processedEvents,
+      } = history;
+      const lastSeq = history.lastSyncedSeq;
+
+      const state = finalizeGroupProjection(snapshot, []);
+      if (!state.initialized) {
+        throw new Error('The group initialization event could not be rebuilt.');
+      }
+
+      const currentGroup = await this.storage.getGroup(groupId);
+      if (
+        !currentGroup ||
+        (currentGroup.historyGeneration ?? 0) !== generation ||
+        !currentGroup.rebuildRequired
+      ) {
+        throw new StaleSyncError();
+      }
+      const selfParticipantId =
+        currentGroup.selfParticipantId &&
+        state.activeParticipants.some(
+          (participant) => participant.participantId === currentGroup.selfParticipantId,
+        )
+          ? currentGroup.selfParticipantId
+          : null;
+
+      const input: HistoryRebuildInput = {
+        stageId,
+        lastSyncedSeq: lastSeq,
+        ...(lastSeqMark !== undefined ? { lastSeqMark } : {}),
+        lastActivityAt,
+        serverLimitReached: limitReached,
+        cachedName: state.name,
+        cachedCurrency: state.currencyCode,
+        projection: { groupId, ...snapshot },
+        selfParticipantId,
+      };
+      const completed = await this.storage.completeHistoryRebuild(groupId, generation, input);
+      if (!completed) {
+        const latest = await this.storage.getGroup(groupId);
+        if (!latest || (latest.historyGeneration ?? 0) !== generation) {
+          throw new StaleSyncError();
         }
-        pageMaxSeq = event.seq;
-        candidates.push({
-          groupId,
-          seq: event.seq,
-          seqMark: event.seqMark,
-          eventId: event.eventId,
-          v: event.v,
-          iv: event.iv,
-          payload: event.payload,
+        if (latest.rebuildRequired) {
+          throw new StaleSyncError();
+        }
+        this.projectionCache.set(groupId, {
+          secret: latest.secret,
+          historyGeneration: generation,
+          snapshot,
         });
+        return {
+          pulledCount: processedEvents,
+          lastSyncedSeq: latest.lastSyncedSeq,
+          skippedCorruptCount,
+          discardedOutboxCount: latest.historyResetDiscardedCount ?? 0,
+        };
       }
 
-      const settled = await this.decryptBatchInChunks(keys, candidates);
-      for (const outcome of settled) {
-        validToStore.push(outcome.item);
-        if (outcome.status === 'valid') {
-          decryptedEvents.push({
-            seq: outcome.item.seq,
-            eventId: outcome.item.eventId,
-            payload: outcome.payload,
-          });
-        } else if (outcome.status === 'corrupt') {
-          skippedCorruptCount += 1;
-        }
-      }
-
-      lastSeq = Math.max(page.lastSeq, pageMaxSeq);
-
-      if (orderedEvents.length === 0) {
-        if (page.hasMore || page.lastSeq > afterSeq) {
-          throw new Error('The server returned an incomplete history page.');
-        }
-        lastActivityAt = page.lastActivityAt;
-        limitReached = page.limitReached === true;
-        break;
-      }
-      if (pageMaxSeq <= afterSeq || (!page.hasMore && pageMaxSeq < page.lastSeq)) {
-        throw new Error('The server returned a non-progressing history page.');
-      }
-      afterSeq = pageMaxSeq;
-    }
-
-    if (lastSeq > 0 && !validToStore.some((event) => event.seq === lastSeq)) {
-      throw new Error('The server history is missing its final event position.');
-    }
-
-    const snapshot = applyConfirmedEventsToProjection(
-      createInitialProjectionSnapshot(),
-      decryptedEvents,
-      lastSeq,
-    );
-    const state = finalizeGroupProjection(snapshot, []);
-    if (!state.initialized) {
-      throw new Error('The group initialization event could not be rebuilt.');
-    }
-
-    const currentGroup = await this.storage.getGroup(groupId);
-    if (
-      !currentGroup ||
-      (currentGroup.historyGeneration ?? 0) !== generation ||
-      !currentGroup.rebuildRequired
-    ) {
-      throw new StaleSyncError();
-    }
-    const selfParticipantId =
-      currentGroup.selfParticipantId &&
-      state.activeParticipants.some(
-        (participant) => participant.participantId === currentGroup.selfParticipantId,
-      )
-        ? currentGroup.selfParticipantId
-        : null;
-
-    const input: HistoryRebuildInput = {
-      events: validToStore,
-      lastSyncedSeq: lastSeq,
-      lastActivityAt,
-      serverLimitReached: limitReached,
-      cachedName: state.name,
-      cachedCurrency: state.currencyCode,
-      projection: { groupId, ...snapshot },
-      selfParticipantId,
-    };
-    const completed = await this.storage.completeHistoryRebuild(groupId, generation, input);
-    if (!completed) {
-      const latest = await this.storage.getGroup(groupId);
-      if (!latest || (latest.historyGeneration ?? 0) !== generation) {
-        throw new StaleSyncError();
-      }
-      if (latest.rebuildRequired) {
-        throw new StaleSyncError();
-      }
       this.projectionCache.set(groupId, {
-        secret: latest.secret,
+        secret: completed.secret,
         historyGeneration: generation,
         snapshot,
       });
+      stagingCommitted = true;
       return {
-        pulledCount: validToStore.length,
-        lastSyncedSeq: latest.lastSyncedSeq,
+        pulledCount: processedEvents,
+        lastSyncedSeq: completed.lastSyncedSeq,
         skippedCorruptCount,
-        discardedOutboxCount: latest.historyResetDiscardedCount ?? 0,
+        discardedOutboxCount: completed.historyResetDiscardedCount ?? 0,
       };
+    } finally {
+      if (!stagingCommitted) {
+        await this.storage.discardStagedEvents(stageId);
+      }
     }
-
-    this.projectionCache.set(groupId, {
-      secret: completed.secret,
-      historyGeneration: generation,
-      snapshot,
-    });
-    return {
-      pulledCount: validToStore.length,
-      lastSyncedSeq: completed.lastSyncedSeq,
-      skippedCorruptCount,
-      discardedOutboxCount: completed.historyResetDiscardedCount ?? 0,
-    };
   }
 
   private async handleSyncApiError(

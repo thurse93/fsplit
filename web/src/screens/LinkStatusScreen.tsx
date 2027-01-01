@@ -1,6 +1,7 @@
 import { AppShell } from '../components/AppShell';
 import { AlertCircleIcon, ArrowBackIcon, WifiOffIcon } from '../components/Icons';
 import { useI18n } from '../i18n';
+import type { HistoryBuildProgress } from '../sync/engine';
 
 export type LinkStatusVariant =
   | { readonly kind: 'loading' }
@@ -12,6 +13,7 @@ export type LinkStatusVariant =
 
 export interface LinkStatusScreenProps {
   readonly status: LinkStatusVariant;
+  readonly progress?: HistoryBuildProgress;
   readonly onRetry?: () => void;
   readonly onBackToOverview: () => void;
 }
@@ -20,7 +22,12 @@ export interface LinkStatusScreenProps {
  * Dedicated screen for initial group link loading and error edge cases
  * (not_found, offline on first open, invalid/unsupported link, decryption failure).
  */
-export function LinkStatusScreen({ status, onRetry, onBackToOverview }: LinkStatusScreenProps) {
+export function LinkStatusScreen({
+  status,
+  progress,
+  onRetry,
+  onBackToOverview,
+}: LinkStatusScreenProps) {
   const { t } = useI18n();
 
   const isLoading = status.kind === 'loading';
@@ -89,6 +96,16 @@ export function LinkStatusScreen({ status, onRetry, onBackToOverview }: LinkStat
 
         <h1 class="text-lg font-semibold text-zinc-900 dark:text-zinc-50">{title}</h1>
         <p class="mt-2 text-sm text-zinc-600 dark:text-zinc-400">{body}</p>
+        {isLoading && progress ? (
+          <p role="status" aria-live="polite" class="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
+            {progress.totalEvents !== undefined
+              ? t('linkStatus.loadingProgress', {
+                  processed: progress.processedEvents,
+                  total: progress.totalEvents,
+                })
+              : t('linkStatus.loadingProgressUnknown', { processed: progress.processedEvents })}
+          </p>
+        ) : null}
 
         {status.kind === 'not_found' ? (
           <ul class="mt-4 w-full list-disc space-y-1.5 ps-5 text-start text-sm text-zinc-600 dark:text-zinc-400">

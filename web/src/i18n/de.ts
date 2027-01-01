@@ -115,6 +115,8 @@ export const de: Messages = {
   'group.historyRebuildTitle': 'Gruppenhistorie wird neu aufgebaut',
   'group.historyRebuildBody':
     'Die Server-Historie hat sich geändert. Sie wird erneut geladen und die Gruppe neu aufgebaut. Bis zum Abschluss sind Änderungen pausiert.',
+  'group.historyRebuildProgress': '{{processed}} von {{total}} Events verarbeitet.',
+  'group.historyRebuildProgressUnknown': '{{processed}} Events verarbeitet.',
   'group.historyRebuildRetryHint':
     'Die Historie konnte noch nicht neu aufgebaut werden. Die bestätigte lokale Historie bleibt bis zu einem erfolgreichen erneuten Versuch verborgen.',
   'group.historyRebuildRetry': 'Historie erneut aufbauen',
@@ -293,6 +295,8 @@ export const de: Messages = {
 
   'linkStatus.loadingTitle': 'Gruppe wird geöffnet…',
   'linkStatus.loadingBody': 'Verschlüsselte Gruppendaten werden vom Server abgerufen.',
+  'linkStatus.loadingProgress': '{{processed}} von {{total}} Events geladen.',
+  'linkStatus.loadingProgressUnknown': '{{processed}} Events geladen.',
   'linkStatus.notFoundTitle': 'Gruppe nicht gefunden',
   'linkStatus.notFoundBody': 'Diese Gruppe existiert nicht auf dem Server. Mögliche Ursachen:',
   'linkStatus.notFoundReasonInvalid': 'Der Link ist unvollständig oder fehlerhaft.',

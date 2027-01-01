@@ -31,6 +31,7 @@ export {
   type ActiveAnnouncement,
   type CreatedLocalGroup,
   type CreateLocalGroupInput,
+  type HistoryBuildProgress,
   type InstanceLegalLinks,
   type InstanceLimits,
   type InstanceMetaResult,

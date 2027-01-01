@@ -305,17 +305,7 @@ describe('FsplitStorage', () => {
         cachedCurrency: 'EUR',
         lastOpenedAt: 1_500,
       },
-      [
-        {
-          groupId,
-          seq: 1,
-          seqMark: 'AAAAAAAAAAAAAAAAAAAAAA',
-          eventId: 'evt-1',
-          v: 1,
-          iv: 'iv-1',
-          payload: 'payload-1',
-        },
-      ],
+      'stage-existing-group',
     );
 
     expect(saved.selfParticipantId).toBe('participant-alice');
@@ -332,6 +322,15 @@ describe('FsplitStorage', () => {
     const groupA = 'group-alpha-0000000001';
     const groupB = 'group-beta-00000000002';
 
+    const stagedGroupA = 'stage-group-alpha';
+    const groupAEvents = [
+      { groupId: groupA, seq: 1, ...makeEnvelope('00000000-0000-4000-8000-000000000001') },
+      { groupId: groupA, seq: 2, ...makeEnvelope('00000000-0000-4000-8000-000000000002') },
+      // Intentional gap at seq 3
+      { groupId: groupA, seq: 4, ...makeEnvelope('00000000-0000-4000-8000-000000000004') },
+      { groupId: groupA, seq: 5, ...makeEnvelope('00000000-0000-4000-8000-000000000005') },
+    ];
+    await storage.stageConfirmedEvents(stagedGroupA, groupA, groupAEvents);
     await storage.saveOpenedRemoteGroup(
       {
         groupId: groupA,
@@ -343,14 +342,14 @@ describe('FsplitStorage', () => {
         cachedCurrency: 'EUR',
         lastOpenedAt: 1000,
       },
-      [
-        { groupId: groupA, seq: 1, ...makeEnvelope('00000000-0000-4000-8000-000000000001') },
-        { groupId: groupA, seq: 2, ...makeEnvelope('00000000-0000-4000-8000-000000000002') },
-        // Intentional gap at seq 3
-        { groupId: groupA, seq: 4, ...makeEnvelope('00000000-0000-4000-8000-000000000004') },
-        { groupId: groupA, seq: 5, ...makeEnvelope('00000000-0000-4000-8000-000000000005') },
-      ],
+      stagedGroupA,
     );
+    const stagedGroupB = 'stage-group-beta';
+    const groupBEvents = [
+      { groupId: groupB, seq: 1, ...makeEnvelope('00000000-0000-4000-8000-000000000101') },
+      { groupId: groupB, seq: 2, ...makeEnvelope('00000000-0000-4000-8000-000000000102') },
+    ];
+    await storage.stageConfirmedEvents(stagedGroupB, groupB, groupBEvents);
     await storage.saveOpenedRemoteGroup(
       {
         groupId: groupB,
@@ -362,10 +361,7 @@ describe('FsplitStorage', () => {
         cachedCurrency: 'USD',
         lastOpenedAt: 1000,
       },
-      [
-        { groupId: groupB, seq: 1, ...makeEnvelope('00000000-0000-4000-8000-000000000101') },
-        { groupId: groupB, seq: 2, ...makeEnvelope('00000000-0000-4000-8000-000000000102') },
-      ],
+      stagedGroupB,
     );
 
     expect((await storage.listConfirmedEventsAfter(groupA, 0)).map((e) => e.seq)).toEqual([
@@ -393,6 +389,12 @@ describe('FsplitStorage', () => {
       entries: [],
     });
 
+    const firstStageId = 'stage-projection-first';
+    const firstEvents = [
+      { groupId, seq: 1, ...makeEnvelope('00000000-0000-4000-8000-000000000001') },
+      { groupId, seq: 4, ...makeEnvelope('00000000-0000-4000-8000-000000000004') },
+    ];
+    await storage.stageConfirmedEvents(firstStageId, groupId, firstEvents);
     await storage.saveOpenedRemoteGroup(
       {
         groupId,
@@ -404,10 +406,7 @@ describe('FsplitStorage', () => {
         cachedCurrency: 'EUR',
         lastOpenedAt: 2000,
       },
-      [
-        { groupId, seq: 1, ...makeEnvelope('00000000-0000-4000-8000-000000000001') },
-        { groupId, seq: 4, ...makeEnvelope('00000000-0000-4000-8000-000000000004') },
-      ],
+      firstStageId,
       makeProjection(4),
     );
 
@@ -427,7 +426,7 @@ describe('FsplitStorage', () => {
         cachedCurrency: 'EUR',
         lastOpenedAt: 1500,
       },
-      [{ groupId, seq: 1, ...makeEnvelope('00000000-0000-4000-8000-000000000001') }],
+      'stage-projection-stale',
       makeProjection(2),
     );
     expect((await storage.getProjection(groupId))?.projectedSeq).toBe(4);
@@ -552,9 +551,12 @@ describe('FsplitStorage', () => {
       participants: [],
       entries: [],
     };
+    const rebuildStageId = 'stage-rebuild-test';
+    await storage.stageConfirmedEvents(rebuildStageId, keys.groupId, [rebuiltEvent]);
     await storage.completeHistoryRebuild(keys.groupId, rebuild!.generation, {
-      events: [rebuiltEvent],
+      stageId: rebuildStageId,
       lastSyncedSeq: 1,
+      lastSeqMark: rebuiltEvent.seqMark,
       lastActivityAt: 500,
       serverLimitReached: false,
       cachedName: 'After rebuild',

@@ -10,10 +10,10 @@ import { useHashRoute } from './router/hashRouter';
 import { GroupScreen } from './screens/GroupScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { LinkStatusScreen, type LinkStatusVariant } from './screens/LinkStatusScreen';
-import type { InstanceLimits, LoadedGroup } from './sync/engine';
+import type { HistoryBuildProgress, InstanceLimits, LoadedGroup } from './sync/engine';
 
 type GroupOpenState =
-  | { readonly status: 'loading' }
+  | { readonly status: 'loading'; readonly progress?: HistoryBuildProgress }
   | {
       readonly status: 'ready';
       readonly loaded: LoadedGroup;
@@ -43,7 +43,13 @@ function GroupRouteView({ secret, banner, limits, onBackToOverview }: GroupRoute
 
     async function openGroup() {
       try {
-        const result = await engine.openGroupFromSecret(secret);
+        const result = await engine.openGroupFromSecret(secret, (progress) => {
+          if (!cancelled) {
+            setOpenState((current) =>
+              current.status === 'loading' ? { status: 'loading', progress } : current,
+            );
+          }
+        });
         if (cancelled) return;
 
         switch (result.status) {
@@ -104,7 +110,13 @@ function GroupRouteView({ secret, banner, limits, onBackToOverview }: GroupRoute
   }, [engine, secret, attempt]);
 
   if (openState.status === 'loading') {
-    return <LinkStatusScreen status={{ kind: 'loading' }} onBackToOverview={onBackToOverview} />;
+    return (
+      <LinkStatusScreen
+        status={{ kind: 'loading' }}
+        progress={openState.progress}
+        onBackToOverview={onBackToOverview}
+      />
+    );
   }
 
   if (openState.status === 'error') {

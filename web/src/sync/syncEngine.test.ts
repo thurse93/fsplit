@@ -616,6 +616,65 @@ describe('SyncEngine lifecycle & synchronization', () => {
     expect(coldLoadedB?.state.name).toBe('Final Rename 157');
   });
 
+  it('opens and rebuilds a 5,000-event history pagewise with equivalent projections', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Large paged history',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    await engineA.enqueueGroupEvents(
+      created.group.groupId,
+      Array.from({ length: 4_997 }, (_, index) => ({
+        type: 'group.meta.update' as const,
+        data: { name: `Rename ${index + 1}` },
+      })),
+    );
+    const pushed = await engineA.syncGroup(created.group.groupId);
+    expect(pushed).toMatchObject({ status: 'synced', lastSyncedSeq: 5_000 });
+
+    const openProgress: { processedEvents: number; totalEvents?: number }[] = [];
+    const opened = await engineB.openGroupFromSecret(created.keys.secret, (progress) => {
+      openProgress.push(progress);
+    });
+    expect(opened.status).toBe('opened');
+    expect(openProgress.at(-1)).toEqual({ processedEvents: 5_000, totalEvents: 5_000 });
+    if (opened.status !== 'opened') return;
+
+    const originalProjection = await engineA.loadGroupState(created.group.groupId);
+    expect(opened.state).toEqual(originalProjection?.state);
+
+    const serverGroup = server.groups.get(created.group.groupId);
+    const lastEvent = serverGroup?.events.at(-1);
+    expect(lastEvent).toBeDefined();
+    if (!serverGroup || !lastEvent) return;
+    serverGroup.events[serverGroup.events.length - 1] = {
+      ...lastEvent,
+      seqMark: mockSeqMark(lastEvent.seq, 100_000),
+    };
+
+    const rebuildProgress: number[] = [];
+    const unsubscribe = engineB.subscribeHistoryProgress((groupId, progress) => {
+      if (groupId === created.group.groupId && progress) {
+        rebuildProgress.push(progress.processedEvents);
+      }
+    });
+    const rebuilt = await engineB.syncGroup(created.group.groupId);
+    unsubscribe();
+
+    expect(rebuilt).toMatchObject({
+      status: 'synced',
+      historyRebuilt: true,
+      pulledCount: 5_000,
+      lastSyncedSeq: 5_000,
+    });
+    expect(rebuildProgress.at(-1)).toBe(5_000);
+    expect((await engineB.loadGroupState(created.group.groupId))?.state).toEqual(
+      originalProjection?.state,
+    );
+  }, 30_000);
+
   it('splits push batches below the 128 KiB body limit', async () => {
     const participantNames = Array.from({ length: 32 }, (_, idx) => `Participant ${idx + 1}`);
     const created = await engineA.createLocalGroup({

@@ -111,6 +111,8 @@ export const en = {
   'group.historyRebuildTitle': 'Rebuilding group history',
   'group.historyRebuildBody':
     'The server history changed. We are downloading it again and rebuilding the group. Editing is paused until this finishes.',
+  'group.historyRebuildProgress': 'Processed {{processed}} of {{total}} events.',
+  'group.historyRebuildProgressUnknown': 'Processed {{processed}} events.',
   'group.historyRebuildRetryHint':
     'The history could not be rebuilt yet. Your confirmed local history stays hidden until a retry completes.',
   'group.historyRebuildRetry': 'Retry history rebuild',
@@ -283,6 +285,8 @@ export const en = {
 
   'linkStatus.loadingTitle': 'Opening group…',
   'linkStatus.loadingBody': 'Checking encrypted group data from the server.',
+  'linkStatus.loadingProgress': 'Loaded {{processed}} of {{total}} events.',
+  'linkStatus.loadingProgressUnknown': 'Loaded {{processed}} events.',
   'linkStatus.notFoundTitle': 'Group not found',
   'linkStatus.notFoundBody': 'This group could not be found on the server. Possible reasons:',
   'linkStatus.notFoundReasonInvalid': 'The link is incomplete or was typed incorrectly.',

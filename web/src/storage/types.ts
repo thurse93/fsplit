@@ -2,7 +2,7 @@ import type { EncryptedEventEnvelope } from '../crypto';
 import type { GroupProjectionSnapshot } from '../domain';
 
 export const DB_NAME = 'fsplit_db';
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 
 export type StoredGroupStatus = 'local_pending' | 'active' | 'expired';
 
@@ -45,6 +45,10 @@ export interface StoredConfirmedEvent extends EncryptedEventEnvelope {
   readonly groupId: string;
   readonly seq: number;
   readonly seqMark: string;
+}
+
+export interface StoredStagedEvent extends StoredConfirmedEvent {
+  readonly stageId: string;
 }
 
 export interface StoredOutboxEvent extends EncryptedEventEnvelope {
