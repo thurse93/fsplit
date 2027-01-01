@@ -1468,14 +1468,7 @@ export class SyncEngine {
     keys: GroupKeys,
     expectedGeneration: number,
   ): Promise<SyncOutcome> {
-    const current = await this.storage.getGroup(groupId);
-    if (!current) {
-      throw new StorageError('group_not_found', `Group ${groupId} does not exist`);
-    }
-    if ((current.historyGeneration ?? 0) !== expectedGeneration) {
-      throw new StaleSyncError();
-    }
-    const rebuild = await this.storage.beginHistoryRebuild(groupId);
+    const rebuild = await this.storage.beginHistoryRebuild(groupId, expectedGeneration);
     if (!rebuild) {
       const group = await this.storage.getGroup(groupId);
       if (group?.status === 'expired') {

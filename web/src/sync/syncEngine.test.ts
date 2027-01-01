@@ -460,7 +460,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
       const restoredSeqMark = mockSeqMark(lastEvent.seq, 2_001);
       serverGroup.events[3] = { ...lastEvent, seqMark: restoredSeqMark };
 
-      const rebuildState = await sharedTabStorage.beginHistoryRebuild(created.group.groupId);
+      const rebuildState = await sharedTabStorage.beginHistoryRebuild(created.group.groupId, 0);
       expect(rebuildState).toBeDefined();
       const rebuildOutcome = await rebuildingEngine.syncGroup(created.group.groupId);
       expect(rebuildOutcome).toMatchObject({ status: 'synced', historyRebuilt: true });
@@ -473,6 +473,74 @@ describe('SyncEngine lifecycle & synchronization', () => {
       );
       expect((await delayedEngine.loadGroupState(created.group.groupId))?.state.name).toBe(
         'Remote tab edit',
+      );
+    } finally {
+      sharedTabStorage.close();
+    }
+  });
+
+  it('does not discard a new edit when a stale rebuild starts after another tab completed one', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Delayed rebuild',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    await engineA.syncGroup(created.group.groupId);
+    await engineA.enqueueGroupEvent(created.group.groupId, {
+      type: 'group.meta.update',
+      data: { name: 'Old pending edit' },
+    });
+    const serverGroup = server.groups.get(created.group.groupId);
+    const lastEvent = serverGroup?.events[2];
+    if (!serverGroup || !lastEvent) throw new Error('Expected the server history.');
+    serverGroup.events[2] = { ...lastEvent, seqMark: mockSeqMark(3, 4_000) };
+
+    const sharedTabStorage = await openFsplitStorage(storageNameA);
+    try {
+      const baseApi = new FetchApiClient({
+        fetchFn: server.fetchFn,
+        baseUrl: 'https://fsplit.test',
+      });
+      const otherTab = new SyncEngine({ storage: sharedTabStorage, api: baseApi });
+      let releaseStart: (() => void) | undefined;
+      let signalStart: (() => void) | undefined;
+      const waiting = new Promise<void>((resolve) => {
+        signalStart = resolve;
+      });
+      const gate = new Promise<void>((resolve) => {
+        releaseStart = resolve;
+      });
+      const begin = storageA.beginHistoryRebuild.bind(storageA);
+      vi.spyOn(storageA, 'beginHistoryRebuild').mockImplementation(async (...args) => {
+        signalStart?.();
+        await gate;
+        return begin(...args);
+      });
+
+      const delayedSync = engineA.syncGroup(created.group.groupId);
+      await waiting;
+      expect(await otherTab.syncGroup(created.group.groupId)).toMatchObject({
+        status: 'synced',
+        historyRebuilt: true,
+        discardedOutboxCount: 1,
+      });
+      await otherTab.enqueueGroupEvent(created.group.groupId, {
+        type: 'group.meta.update',
+        data: { name: 'New pending edit' },
+      });
+      const pending = await sharedTabStorage.listOutboxEvents(created.group.groupId);
+      server.offline = true;
+      releaseStart?.();
+      expect((await delayedSync).status).toBe('offline_or_error');
+      expect(await storageA.listOutboxEvents(created.group.groupId)).toEqual(pending);
+      expect((await storageA.getGroup(created.group.groupId))?.historyGeneration).toBe(1);
+
+      server.offline = false;
+      expect((await engineA.syncGroup(created.group.groupId)).status).toBe('synced');
+      expect((await engineA.loadGroupState(created.group.groupId))?.state.name).toBe(
+        'New pending edit',
       );
     } finally {
       sharedTabStorage.close();

@@ -946,13 +946,20 @@ export class FsplitStorage {
     return updated;
   }
 
-  async beginHistoryRebuild(groupId: string): Promise<HistoryRebuildState | undefined> {
+  async beginHistoryRebuild(
+    groupId: string,
+    expectedGeneration: number,
+  ): Promise<HistoryRebuildState | undefined> {
     const tx = this.db.transaction(['groups', 'events', 'outbox', 'projections'], 'readwrite');
     const groupStore = tx.objectStore('groups');
     const group = await groupStore.get(groupId);
     if (!group) {
       await tx.done;
       return undefined;
+    }
+    if ((group.historyGeneration ?? 0) !== expectedGeneration) {
+      await tx.done;
+      throw new StaleSyncError();
     }
     if (group.status === 'expired') {
       await tx.done;

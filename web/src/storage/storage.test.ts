@@ -562,7 +562,7 @@ describe('FsplitStorage', () => {
     };
     const oldOutbox = await storage.createLocalGroup(group, [makeEnvelope('old-event')]);
 
-    const rebuild = await storage.beginHistoryRebuild(keys.groupId);
+    const rebuild = await storage.beginHistoryRebuild(keys.groupId, 0);
     expect(rebuild).toEqual({ generation: 1, discardedOutboxCount: 1 });
     expect(await storage.listConfirmedEvents(keys.groupId)).toEqual([]);
     expect(await storage.listOutboxEvents(keys.groupId)).toEqual([]);
