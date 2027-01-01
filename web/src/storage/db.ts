@@ -125,6 +125,7 @@ function applyMetadataPatch(existing: GroupRecord, patch: GroupMetadataPatch): G
     rebuildRequired?: boolean;
     rebuildPreviousLastSyncedSeq?: number;
     serverLimitReached?: boolean;
+    blockedBatchEventIds?: readonly string[];
     historyResetDiscardedCount?: number;
     lastActivityAt: number | null;
     cachedName: string;
@@ -154,6 +155,9 @@ function applyMetadataPatch(existing: GroupRecord, patch: GroupMetadataPatch): G
         : {}),
     ...(existing.historyResetDiscardedCount !== undefined
       ? { historyResetDiscardedCount: existing.historyResetDiscardedCount }
+      : {}),
+    ...(existing.blockedBatchEventIds !== undefined
+      ? { blockedBatchEventIds: existing.blockedBatchEventIds }
       : {}),
     lastActivityAt: latestActivity(existing.lastActivityAt, patch.lastActivityAt ?? null),
     cachedName: patch.cachedName ?? existing.cachedName,
@@ -537,6 +541,53 @@ export class FsplitStorage {
     return this.db.getAll('outbox', groupSeqRange(groupId));
   }
 
+  async getOutboxForHistory(
+    groupId: string,
+    generation: number,
+  ): Promise<{
+    readonly events: StoredOutboxEvent[];
+    readonly blockedBatchEventIds: readonly string[];
+  }> {
+    const tx = this.db.transaction(['groups', 'outbox'], 'readonly');
+    const group = await tx.objectStore('groups').get(groupId);
+    if (!group || group.rebuildRequired || (group.historyGeneration ?? 0) !== generation) {
+      await tx.done;
+      throw new StaleSyncError();
+    }
+    const events = await tx.objectStore('outbox').getAll(groupSeqRange(groupId));
+    await tx.done;
+    return { events, blockedBatchEventIds: group.blockedBatchEventIds ?? [] };
+  }
+
+  async markBatchBlocked(
+    groupId: string,
+    generation: number,
+    batch: readonly StoredOutboxEvent[],
+  ): Promise<void> {
+    const tx = this.db.transaction(['groups', 'outbox'], 'readwrite');
+    const groups = tx.objectStore('groups');
+    const group = await groups.get(groupId);
+    if (!group || group.rebuildRequired || (group.historyGeneration ?? 0) !== generation) {
+      await tx.done;
+      throw new StaleSyncError();
+    }
+    const outbox = tx.objectStore('outbox');
+    const current = await Promise.all(batch.map((item) => outbox.get([groupId, item.localOrder])));
+    const ids = batch.map((item) => item.eventId);
+    if (
+      batch.length === 0 ||
+      current.some((item, index) => item?.eventId !== ids[index]) ||
+      (group.blockedBatchEventIds?.length &&
+        (group.blockedBatchEventIds.length !== ids.length ||
+          group.blockedBatchEventIds.some((id, index) => id !== ids[index])))
+    ) {
+      await tx.done;
+      throw new StaleSyncError();
+    }
+    await groups.put({ ...group, blockedBatchEventIds: ids });
+    await tx.done;
+  }
+
   async countOutboxEvents(groupId: string): Promise<number> {
     return this.db.count('outbox', groupSeqRange(groupId));
   }
@@ -786,13 +837,17 @@ export class FsplitStorage {
       ...updated,
       knownSeq,
       ...(knownSeqMark !== undefined ? { knownSeqMark } : {}),
+      ...(group.blockedBatchEventIds?.length
+        ? { blockedBatchEventIds: group.blockedBatchEventIds.filter((id) => !confirmedIds.has(id)) }
+        : {}),
     };
     if (
       resolvedLastSeq !== group.lastSyncedSeq ||
       lastActivityAt !== group.lastActivityAt ||
       serverLimitReached !== undefined ||
       knownSeq !== (group.knownSeq ?? 0) ||
-      knownSeqMark !== group.knownSeqMark
+      knownSeqMark !== group.knownSeqMark ||
+      (group.blockedBatchEventIds?.some((id) => confirmedIds.has(id)) ?? false)
     ) {
       writes.push(groupStore.put(updatedWithKnownPosition));
     }
@@ -842,6 +897,7 @@ export class FsplitStorage {
     const confirmedSeqs: number[] = [];
     const writes: Promise<unknown>[] = [];
     let committedCount = 0;
+    const committedIds = new Set<string>();
     let knownSeq = Math.max(group.lastSyncedSeq, group.knownSeq ?? 0);
     let knownSeqMark = group.knownSeq === knownSeq ? group.knownSeqMark : undefined;
 
@@ -864,6 +920,7 @@ export class FsplitStorage {
       writes.push(outboxStore.delete([groupId, outboxItem.localOrder]));
       confirmedSeqs.push(entry.seq);
       committedCount += 1;
+      committedIds.add(entry.eventId);
       if (entry.seq > knownSeq) {
         knownSeq = entry.seq;
         knownSeqMark = entry.seqMark;
@@ -881,6 +938,9 @@ export class FsplitStorage {
       ...applyMetadataPatch(group, patch),
       knownSeq,
       ...(knownSeqMark !== undefined ? { knownSeqMark } : {}),
+      ...(group.blockedBatchEventIds?.length
+        ? { blockedBatchEventIds: group.blockedBatchEventIds.filter((id) => !committedIds.has(id)) }
+        : {}),
     };
     writes.push(groupStore.put(updated));
 
@@ -930,6 +990,7 @@ export class FsplitStorage {
       historyGeneration: (group.historyGeneration ?? 0) + 1,
       rebuildRequired: false,
       rebuildPreviousLastSyncedSeq: undefined,
+      blockedBatchEventIds: [],
     };
     await Promise.all([groupStore.put(updated), outboxStore.delete(groupSeqRange(groupId))]);
     await tx.done;
@@ -1003,6 +1064,7 @@ export class FsplitStorage {
       rebuildPreviousLastSyncedSeq: group.lastSyncedSeq,
       serverLimitReached: false,
       historyResetDiscardedCount: discardedOutboxCount,
+      blockedBatchEventIds: [],
     };
     await Promise.all([
       groupStore.put(updated),

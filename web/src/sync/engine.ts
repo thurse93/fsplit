@@ -127,6 +127,12 @@ export type SyncOutcome =
       readonly groupStatus: 'expired';
     }
   | {
+      readonly status: 'blocked';
+      readonly groupStatus: 'active';
+      readonly pendingCount: number;
+      readonly reason: 'event_limit';
+    }
+  | {
       readonly status: 'offline_or_error';
       readonly groupStatus: 'local_pending' | 'active';
       readonly pendingCount: number;
@@ -196,6 +202,15 @@ interface PullAllResult {
   readonly metadataPatchSeq: number;
   readonly hasSeenInit: boolean;
   readonly limitReached: boolean;
+}
+
+class BatchLimitError extends ApiError {
+  constructor(
+    error: ApiError,
+    readonly batch: readonly StoredOutboxEvent[],
+  ) {
+    super(error.kind, error.status, error.code, error.message);
+  }
 }
 
 interface HistoryRebuildResult {
@@ -1232,6 +1247,15 @@ export class SyncEngine {
             highestPushedSeq,
             historyGeneration,
           );
+          const pendingCount = await this.storage.countOutboxEvents(groupId);
+          if (pendingCount > 0) {
+            return {
+              status: 'blocked',
+              groupStatus: 'active',
+              pendingCount,
+              reason: 'event_limit',
+            };
+          }
           return {
             status: 'synced',
             groupStatus: 'active',
@@ -1286,6 +1310,15 @@ export class SyncEngine {
             highestPushedSeq,
             historyGeneration,
           );
+          const pendingCount = await this.storage.countOutboxEvents(groupId);
+          if (pendingCount > 0) {
+            return {
+              status: 'blocked',
+              groupStatus: 'active',
+              pendingCount,
+              reason: 'event_limit',
+            };
+          }
           return {
             status: 'synced',
             groupStatus: 'active',
@@ -1429,25 +1462,36 @@ export class SyncEngine {
     };
 
     while (true) {
-      const outbox = await this.storage.listOutboxEvents(groupId);
+      const { events: outbox, blockedBatchEventIds } = await this.storage.getOutboxForHistory(
+        groupId,
+        historyGeneration,
+      );
       if (outbox.length === 0) {
         break;
       }
 
       const knownPosition = await this.getValidatedKnownPosition(groupId);
-      const initialBatch = selectPushEventBatch(
-        outbox,
-        this.pushBatchSize,
-        effectiveMaxBodyBytes,
-        undefined,
-        knownPosition,
-      );
+      const blockedEvents = new Map(outbox.map((event) => [event.eventId, event]));
+      const initialBatch = blockedBatchEventIds.length
+        ? blockedBatchEventIds.map((id) => {
+            const event = blockedEvents.get(id);
+            if (!event) throw new StaleSyncError();
+            return event;
+          })
+        : selectPushEventBatch(
+            outbox,
+            this.pushBatchSize,
+            effectiveMaxBodyBytes,
+            undefined,
+            knownPosition,
+          );
       const { batch: sentBatch, response: appendRes } = await this.pushWith413Split(
         initialBatch,
         (envelopes) => this.api.appendEvents(groupId, keys.accessToken, envelopes, knownPosition),
         tightenBodyBudget,
         undefined,
         knownPosition,
+        blockedBatchEventIds.length === 0,
       );
 
       for (const accepted of appendRes.accepted) {
@@ -1774,6 +1818,9 @@ export class SyncEngine {
     }
 
     if (transition.action === 'mark_event_limit') {
+      if (error instanceof BatchLimitError) {
+        await this.storage.markBatchBlocked(groupId, historyGeneration, error.batch);
+      }
       await this.storage.setServerLimitReached(groupId, true, historyGeneration);
       let finalPull: PullAllResult | undefined;
       if (transition.runFinalPull) {
@@ -1799,6 +1846,10 @@ export class SyncEngine {
         }
       }
       const latestGroup = await this.storage.getGroup(groupId);
+      const pendingCount = await this.storage.countOutboxEvents(groupId);
+      if (pendingCount > 0) {
+        return { status: 'blocked', groupStatus: 'active', pendingCount, reason: 'event_limit' };
+      }
       return {
         status: 'synced',
         groupStatus: 'active',
@@ -1948,6 +1999,7 @@ export class SyncEngine {
     onPayloadTooLarge: (failedBytes: number) => void,
     groupIdForMeasurement?: string,
     knownPosition: KnownPosition = { seq: 0 },
+    allowSplit = true,
   ): Promise<{ readonly batch: readonly StoredOutboxEvent[]; readonly response: T }> {
     let batch = initialBatch;
 
@@ -1957,10 +2009,18 @@ export class SyncEngine {
         const response = await send(envelopes);
         return { batch, response };
       } catch (error) {
-        if (error instanceof ApiError && error.isPayloadTooLarge && batch.length > 1) {
+        if (
+          error instanceof ApiError &&
+          error.isPayloadTooLarge &&
+          batch.length > 1 &&
+          allowSplit
+        ) {
           onPayloadTooLarge(measurePushBodyBytes(envelopes, groupIdForMeasurement, knownPosition));
           batch = batch.slice(0, Math.floor(batch.length / 2));
           continue;
+        }
+        if (error instanceof ApiError && error.isEventLimitReached) {
+          throw new BatchLimitError(error, batch);
         }
         throw error;
       }

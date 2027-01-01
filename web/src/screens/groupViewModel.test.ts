@@ -64,6 +64,19 @@ describe('needsIdentitySelection', () => {
 });
 
 describe('resolveGroupHeaderStatus', () => {
+  it('shows a retained batch as blocked rather than synced', () => {
+    expect(
+      resolveGroupHeaderStatus({
+        groupStatus: 'active',
+        pendingCount: 2,
+        blockedBatchEventIds: ['a', 'b'],
+        syncing: false,
+        lastOutcome: { status: 'blocked' },
+        operationFailed: false,
+      }),
+    ).toEqual({ kind: 'batch_blocked', pendingCount: 2, tappable: true });
+  });
+
   it('returns expired and non-tappable for expired groups', () => {
     expect(
       resolveGroupHeaderStatus({

@@ -34,6 +34,7 @@ export const de: Messages = {
   'home.statusPendingCount': '{{count}} ausstehend',
   'home.statusExpired': 'Abgelaufen · Nur Lesen',
   'home.statusEventLimit': 'Event-Limit · Nur Lesen',
+  'home.statusBatchBlocked': 'Sync blockiert · {{count}} ausstehend',
   'home.statusRebuilding': 'Historie wird neu aufgebaut…',
   'home.lifecycleWarningLabel': 'Benötigt deine Aufmerksamkeit',
 
@@ -106,6 +107,10 @@ export const de: Messages = {
   'group.statusConflict': 'Sync-Konflikt · Nur lokal',
   'group.statusExpired': 'Nur Lesen',
   'group.statusEventLimit': 'Event-Limit · Nur Lesen',
+  'group.statusBatchBlocked': 'Sync blockiert · {{count}} ausstehend',
+  'group.batchBlockedTitle': 'Ausstehende Änderungen können nicht synchronisiert werden',
+  'group.batchBlockedBody':
+    'Die verbleibende Event-Kapazität reicht für diesen Batch nicht aus. Die Änderungen bleiben auf diesem Gerät und werden gemeinsam gesendet, sobald genügend Platz verfügbar ist.',
   'group.expiredBannerTitle': 'Gruppe im Nur-Lesen-Modus',
   'group.expiredBannerBody':
     'Diese Gruppe ist auf dem Server nicht mehr vorhanden. Lokale Einträge bleiben lesbar.',

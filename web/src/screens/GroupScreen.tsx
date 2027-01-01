@@ -562,6 +562,7 @@ export function GroupScreen({
   const headerStatus = resolveGroupHeaderStatus({
     groupStatus: group.status,
     serverLimitReached: group.serverLimitReached,
+    blockedBatchEventIds: group.blockedBatchEventIds,
     pendingCount,
     syncing,
     lastOutcome,
@@ -576,6 +577,8 @@ export function GroupScreen({
         return t('group.statusExpired');
       case 'event_limit':
         return t('group.statusEventLimit');
+      case 'batch_blocked':
+        return t('group.statusBatchBlocked', { count: headerStatus.pendingCount });
       case 'failed':
         return headerStatus.pendingCount > 0
           ? t('group.statusFailedPendingCount', { count: headerStatus.pendingCount })
@@ -604,6 +607,7 @@ export function GroupScreen({
       case 'expired':
       case 'conflict':
       case 'event_limit':
+      case 'batch_blocked':
         return 'text-amber-700 dark:text-amber-400';
       case 'failed':
         return 'text-red-700 dark:text-red-400';
@@ -812,6 +816,19 @@ export function GroupScreen({
               <div>
                 <p class="font-semibold">{t('group.eventLimitBannerTitle')}</p>
                 <p class="mt-0.5 leading-relaxed">{t('group.eventLimitBannerBody')}</p>
+              </div>
+            </div>
+          ) : null}
+
+          {!group.serverLimitReached && group.blockedBatchEventIds?.length && pendingCount > 0 ? (
+            <div
+              role="status"
+              class="flex items-start gap-2.5 rounded-2xl border border-amber-300/80 bg-amber-50 px-4 py-3 text-start text-xs text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/35 dark:text-amber-200"
+            >
+              <AlertTriangleIcon class="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" />
+              <div>
+                <p class="font-semibold">{t('group.batchBlockedTitle')}</p>
+                <p class="mt-0.5 leading-relaxed">{t('group.batchBlockedBody')}</p>
               </div>
             </div>
           ) : null}

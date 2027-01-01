@@ -241,13 +241,15 @@ export function HomeScreen({
                       ? t('home.statusExpired')
                       : status.kind === 'event_limit'
                         ? t('home.statusEventLimit')
-                        : status.kind === 'rebuilding'
-                          ? t('home.statusRebuilding')
-                          : status.kind === 'local_only'
-                            ? t('home.statusLocalOnly')
-                            : status.kind === 'local_pending_count'
-                              ? t('home.statusLocalPendingCount', { count: status.count })
-                              : t('home.statusPendingCount', { count: status.count });
+                        : status.kind === 'batch_blocked'
+                          ? t('home.statusBatchBlocked', { count: status.count })
+                          : status.kind === 'rebuilding'
+                            ? t('home.statusRebuilding')
+                            : status.kind === 'local_only'
+                              ? t('home.statusLocalOnly')
+                              : status.kind === 'local_pending_count'
+                                ? t('home.statusLocalPendingCount', { count: status.count })
+                                : t('home.statusPendingCount', { count: status.count });
 
                 return (
                   <li key={group.groupId}>

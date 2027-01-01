@@ -17,6 +17,7 @@ export interface GroupRecord {
   readonly rebuildRequired?: boolean;
   readonly rebuildPreviousLastSyncedSeq?: number;
   readonly serverLimitReached?: boolean;
+  readonly blockedBatchEventIds?: readonly string[];
   readonly historyResetDiscardedCount?: number;
   /** Server-reported last write in Unix seconds; `null` until first seen from the server. */
   readonly lastActivityAt: number | null;

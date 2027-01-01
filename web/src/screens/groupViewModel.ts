@@ -11,6 +11,7 @@ export type GroupHeaderStatus =
   | { readonly kind: 'syncing'; readonly tappable: false }
   | { readonly kind: 'expired'; readonly tappable: false }
   | { readonly kind: 'event_limit'; readonly tappable: true }
+  | { readonly kind: 'batch_blocked'; readonly pendingCount: number; readonly tappable: true }
   | { readonly kind: 'failed'; readonly pendingCount: number; readonly tappable: true }
   | { readonly kind: 'conflict'; readonly tappable: true }
   | {
@@ -31,6 +32,7 @@ export type ExpenseSplitHint =
 export interface ResolveHeaderStatusInput {
   readonly groupStatus: GroupRecord['status'];
   readonly serverLimitReached?: boolean;
+  readonly blockedBatchEventIds?: readonly string[];
   readonly pendingCount: number;
   readonly syncing: boolean;
   readonly lastOutcome: Pick<SyncOutcome, 'status'> | null;
@@ -73,6 +75,10 @@ export function resolveGroupHeaderStatus(input: ResolveHeaderStatusInput): Group
 
   if (input.serverLimitReached) {
     return { kind: 'event_limit', tappable: true };
+  }
+
+  if (input.blockedBatchEventIds?.length && input.pendingCount > 0) {
+    return { kind: 'batch_blocked', pendingCount: input.pendingCount, tappable: true };
   }
 
   if (input.operationFailed) {

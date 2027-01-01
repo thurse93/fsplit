@@ -6,6 +6,7 @@ export type HomeGroupStatusDescriptor =
   | { readonly kind: 'pending_count'; readonly count: number }
   | { readonly kind: 'expired' }
   | { readonly kind: 'event_limit' }
+  | { readonly kind: 'batch_blocked'; readonly count: number }
   | { readonly kind: 'rebuilding' };
 
 /**
@@ -13,13 +14,19 @@ export type HomeGroupStatusDescriptor =
  * Synchronized active groups intentionally return null (status is only shown on deviation).
  */
 export function resolveHomeGroupStatus(
-  group: Pick<GroupSummary, 'status' | 'pendingCount' | 'serverLimitReached' | 'rebuildRequired'>,
+  group: Pick<
+    GroupSummary,
+    'status' | 'pendingCount' | 'serverLimitReached' | 'rebuildRequired' | 'blockedBatchEventIds'
+  >,
 ): HomeGroupStatusDescriptor | null {
   if (group.rebuildRequired) {
     return { kind: 'rebuilding' };
   }
   if (group.serverLimitReached) {
     return { kind: 'event_limit' };
+  }
+  if (group.blockedBatchEventIds?.length && group.pendingCount > 0) {
+    return { kind: 'batch_blocked', count: group.pendingCount };
   }
   switch (group.status) {
     case 'expired':

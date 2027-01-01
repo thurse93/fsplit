@@ -32,6 +32,7 @@ export const en = {
   'home.statusPendingCount': '{{count}} pending',
   'home.statusExpired': 'Expired · Read-only',
   'home.statusEventLimit': 'Event limit · Read-only',
+  'home.statusBatchBlocked': 'Sync blocked · {{count}} pending',
   'home.statusRebuilding': 'Rebuilding history…',
   'home.lifecycleWarningLabel': 'Needs your attention',
 
@@ -102,6 +103,10 @@ export const en = {
   'group.statusConflict': 'Sync conflict · Local only',
   'group.statusExpired': 'Read-only',
   'group.statusEventLimit': 'Event limit · Read-only',
+  'group.statusBatchBlocked': 'Sync blocked · {{count}} pending',
+  'group.batchBlockedTitle': 'Pending changes cannot be synchronized',
+  'group.batchBlockedBody':
+    'The remaining event capacity is too small for this batch. The changes stay on this device and will be sent together when enough capacity is available.',
   'group.expiredBannerTitle': 'Group is read-only',
   'group.expiredBannerBody':
     'This group no longer exists on the server. Local entries remain available to view.',

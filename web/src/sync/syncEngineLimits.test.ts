@@ -3,8 +3,14 @@ import { describe, expect, it } from 'vitest';
 import { encryptEvent } from '../crypto';
 import type { DomainEventPayload } from '../domain';
 import { openFsplitStorage } from '../storage';
-import { ApiError, FsplitApiClient, SyncEngine, type ServerEventEnvelope } from './index';
-import { mockSeqMark } from './syncTestFixtures';
+import {
+  ApiError,
+  FetchApiClient,
+  FsplitApiClient,
+  SyncEngine,
+  type ServerEventEnvelope,
+} from './index';
+import { MockServer, mockSeqMark } from './syncTestFixtures';
 
 describe('Event limit & expired group lifecycle', () => {
   it('runs a best-effort final pull and preserves outbox when a push reaches the event limit', async () => {
@@ -125,11 +131,10 @@ describe('Event limit & expired group lifecycle', () => {
 
       const outcome = await engine.syncGroup(created.group.groupId);
       expect(outcome).toEqual({
-        status: 'synced',
+        status: 'blocked',
         groupStatus: 'active',
-        pulledCount: 1,
-        pushedCount: 0,
-        lastSyncedSeq: 4,
+        pendingCount: 2,
+        reason: 'event_limit',
       });
       expect(listCalls).toBe(2); // initial pull + best-effort final pull
 
@@ -225,11 +230,10 @@ describe('Event limit & expired group lifecycle', () => {
 
       const outcome = await engine.syncGroup(created.group.groupId);
       expect(outcome).toEqual({
-        status: 'synced',
+        status: 'blocked',
         groupStatus: 'active',
-        pulledCount: 0,
-        pushedCount: 0,
-        lastSyncedSeq: 3,
+        pendingCount: 1,
+        reason: 'event_limit',
       });
       expect(appendCalled).toBe(0);
 
@@ -251,6 +255,83 @@ describe('Event limit & expired group lifecycle', () => {
           data: { name: 'Editable Again' },
         },
         0,
+      );
+    } finally {
+      storage.close();
+    }
+  });
+
+  it('keeps an oversized batch together until enough event capacity is available', async () => {
+    const storage = await openFsplitStorage(`test-blocked-batch-${crypto.randomUUID()}`);
+    try {
+      const server = new MockServer();
+      const base = new FetchApiClient({ fetchFn: server.fetchFn, baseUrl: 'https://fsplit.test' });
+      const attempts: string[][] = [];
+      const api: FsplitApiClient = {
+        createGroup: (groupId, token, events) => base.createGroup(groupId, token, events),
+        listEvents: (groupId, token, after, limit, known) =>
+          base.listEvents(groupId, token, after, limit, known),
+        appendEvents: (groupId, token, events, known) => {
+          attempts.push(events.map((event) => event.eventId));
+          return base.appendEvents(groupId, token, events, known);
+        },
+        fetchMeta: () => base.fetchMeta(),
+      };
+      const engine = new SyncEngine({ storage, api });
+      const created = await engine.createLocalGroup({
+        name: 'Blocked batch',
+        currencyCode: 'EUR',
+        minorUnitDigits: 2,
+        participantNames: ['Alex', 'Sam'],
+        selfParticipantIndex: 0,
+      });
+      await engine.syncGroup(created.group.groupId);
+      server.groupMaxEvents = 4;
+      const pending = await engine.enqueueGroupEvents(
+        created.group.groupId,
+        [
+          { type: 'group.meta.update', data: { name: 'First change' } },
+          { type: 'group.meta.update', data: { name: 'Second change' } },
+        ],
+        0,
+      );
+
+      expect(await engine.syncGroup(created.group.groupId)).toEqual({
+        status: 'blocked',
+        groupStatus: 'active',
+        pendingCount: 2,
+        reason: 'event_limit',
+      });
+      const ids = pending.map((item) => item.eventId);
+      expect(attempts).toEqual([ids]);
+      expect((await storage.getGroup(created.group.groupId))?.serverLimitReached).toBe(false);
+      expect((await storage.getGroup(created.group.groupId))?.blockedBatchEventIds).toEqual(ids);
+      expect(await storage.listOutboxEvents(created.group.groupId)).toEqual(pending);
+      expect(server.groups.get(created.group.groupId)?.events).toHaveLength(3);
+
+      await engine.enqueueGroupEvent(
+        created.group.groupId,
+        {
+          type: 'group.meta.update',
+          data: { name: 'Later change' },
+        },
+        0,
+      );
+      const otherTab = new SyncEngine({ storage, api, pushBatchSize: 1 });
+      server.maxBodyBytes = 1;
+      expect((await otherTab.syncGroup(created.group.groupId)).status).toBe('offline_or_error');
+      expect(attempts.at(-1)).toEqual(ids);
+      expect(await storage.countOutboxEvents(created.group.groupId)).toBe(3);
+
+      server.maxBodyBytes = 128 * 1024;
+      server.groupMaxEvents = 6;
+      expect((await otherTab.syncGroup(created.group.groupId)).status).toBe('synced');
+      expect(attempts.slice(-2).map((batch) => batch.length)).toEqual([2, 1]);
+      expect(attempts.at(-2)).toEqual(ids);
+      expect((await storage.getGroup(created.group.groupId))?.blockedBatchEventIds).toEqual([]);
+      expect(await storage.countOutboxEvents(created.group.groupId)).toBe(0);
+      expect((await otherTab.loadGroupState(created.group.groupId))?.state.name).toBe(
+        'Later change',
       );
     } finally {
       storage.close();
