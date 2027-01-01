@@ -10,10 +10,11 @@ import { useHashRoute } from './router/hashRouter';
 import { GroupScreen } from './screens/GroupScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { LinkStatusScreen, type LinkStatusVariant } from './screens/LinkStatusScreen';
-import type { InstanceLimits, LoadedGroup } from './sync/engine';
+import { StorageError } from './storage';
+import type { HistoryBuildProgress, InstanceLimits, LoadedGroup } from './sync/engine';
 
 type GroupOpenState =
-  | { readonly status: 'loading' }
+  | { readonly status: 'loading'; readonly progress?: HistoryBuildProgress }
   | {
       readonly status: 'ready';
       readonly loaded: LoadedGroup;
@@ -43,7 +44,13 @@ function GroupRouteView({ secret, banner, limits, onBackToOverview }: GroupRoute
 
     async function openGroup() {
       try {
-        const result = await engine.openGroupFromSecret(secret);
+        const result = await engine.openGroupFromSecret(secret, (progress) => {
+          if (!cancelled) {
+            setOpenState((current) =>
+              current.status === 'loading' ? { status: 'loading', progress } : current,
+            );
+          }
+        });
         if (cancelled) return;
 
         switch (result.status) {
@@ -54,15 +61,19 @@ function GroupRouteView({ secret, banner, limits, onBackToOverview }: GroupRoute
               setOpenState({ status: 'error', variant: { kind: 'not_found' } });
               return;
             }
-            // Imported links start at lastSyncedSeq === 0 until their first sync;
-            // an already-synced group without a valid group.init is corrupted.
             if (result.group.lastSyncedSeq > 0 && !loaded.state.initialized) {
               setOpenState({ status: 'error', variant: { kind: 'corrupted' } });
               return;
             }
             setOpenState({
               status: 'ready',
-              loaded,
+              loaded: {
+                ...loaded,
+                skippedCorruptCount: Math.max(
+                  loaded.skippedCorruptCount,
+                  result.skippedCorruptCount ?? 0,
+                ),
+              },
               initialSyncNeeded: result.group.status !== 'expired',
             });
             break;
@@ -83,15 +94,26 @@ function GroupRouteView({ secret, banner, limits, onBackToOverview }: GroupRoute
             setOpenState({ status: 'error', variant: { kind: 'not_found' } });
             break;
           case 'offline_or_error':
-            setOpenState({ status: 'error', variant: { kind: 'offline_or_error' } });
+            setOpenState({
+              status: 'error',
+              variant: { kind: result.error.isNotFound ? 'not_found' : 'offline_or_error' },
+            });
             break;
           case 'corrupted':
             setOpenState({ status: 'error', variant: { kind: 'corrupted' } });
             break;
         }
-      } catch {
+      } catch (error) {
         if (!cancelled) {
-          setOpenState({ status: 'error', variant: { kind: 'corrupted' } });
+          setOpenState({
+            status: 'error',
+            variant: {
+              kind:
+                error instanceof StorageError && error.code === 'locks_unsupported'
+                  ? 'unsupported_browser'
+                  : 'corrupted',
+            },
+          });
         }
       }
     }
@@ -104,7 +126,13 @@ function GroupRouteView({ secret, banner, limits, onBackToOverview }: GroupRoute
   }, [engine, secret, attempt]);
 
   if (openState.status === 'loading') {
-    return <LinkStatusScreen status={{ kind: 'loading' }} onBackToOverview={onBackToOverview} />;
+    return (
+      <LinkStatusScreen
+        status={{ kind: 'loading' }}
+        progress={openState.progress}
+        onBackToOverview={onBackToOverview}
+      />
+    );
   }
 
   if (openState.status === 'error') {

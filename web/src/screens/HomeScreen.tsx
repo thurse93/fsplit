@@ -239,11 +239,19 @@ export function HomeScreen({
                     ? null
                     : status.kind === 'expired'
                       ? t('home.statusExpired')
-                      : status.kind === 'local_only'
-                        ? t('home.statusLocalOnly')
-                        : status.kind === 'local_pending_count'
-                          ? t('home.statusLocalPendingCount', { count: status.count })
-                          : t('home.statusPendingCount', { count: status.count });
+                      : status.kind === 'event_limit'
+                        ? status.count > 0
+                          ? t('home.statusEventLimitPending', { count: status.count })
+                          : t('home.statusEventLimit')
+                        : status.kind === 'batch_blocked'
+                          ? t('home.statusBatchBlocked', { count: status.count })
+                          : status.kind === 'rebuilding'
+                            ? t('home.statusRebuilding')
+                            : status.kind === 'local_only'
+                              ? t('home.statusLocalOnly')
+                              : status.kind === 'local_pending_count'
+                                ? t('home.statusLocalPendingCount', { count: status.count })
+                                : t('home.statusPendingCount', { count: status.count });
 
                 return (
                   <li key={group.groupId}>
@@ -260,18 +268,24 @@ export function HomeScreen({
                         {status && statusLabel ? (
                           <div
                             class={`mt-0.5 flex items-center gap-1.5 text-xs ${
-                              status.kind === 'expired'
+                              status.kind === 'expired' || status.kind === 'event_limit'
                                 ? 'text-zinc-500 dark:text-zinc-400'
                                 : 'text-amber-700 dark:text-amber-400'
                             }`}
                           >
-                            {status.kind === 'expired' ? (
+                            {status.kind === 'expired' || status.kind === 'event_limit' ? (
                               <AlertCircleIcon class="size-3.5 shrink-0" />
                             ) : (
                               <ClockIcon class="size-3.5 shrink-0" />
                             )}
                             <span class="truncate tabular-nums">{statusLabel}</span>
                           </div>
+                        ) : null}
+                        {(status?.kind === 'event_limit' && status.count > 0) ||
+                        status?.kind === 'batch_blocked' ? (
+                          <p class="mt-0.5 text-xs text-amber-700 dark:text-amber-300">
+                            {t('home.eventLimitPendingNotice')}
+                          </p>
                         ) : null}
                       </div>
 

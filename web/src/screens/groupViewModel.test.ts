@@ -64,6 +64,59 @@ describe('needsIdentitySelection', () => {
 });
 
 describe('resolveGroupHeaderStatus', () => {
+  it('shows a failed final pull instead of hiding it behind the limit status', () => {
+    expect(
+      resolveGroupHeaderStatus({
+        groupStatus: 'active',
+        serverLimitReached: true,
+        blockedBatchEventIds: ['a'],
+        pendingCount: 1,
+        syncing: false,
+        lastOutcome: { status: 'offline_or_error' },
+        operationFailed: false,
+      }),
+    ).toEqual({ kind: 'offline', pendingCount: 1, tappable: true });
+  });
+
+  it('retains the pending count alongside the event limit', () => {
+    const base = {
+      groupStatus: 'active' as const,
+      serverLimitReached: true,
+      syncing: false,
+      lastOutcome: null,
+      operationFailed: false,
+    };
+    expect(resolveGroupHeaderStatus({ ...base, pendingCount: 2 })).toEqual({
+      kind: 'event_limit',
+      pendingCount: 2,
+      tappable: true,
+    });
+    expect(resolveGroupHeaderStatus({ ...base, pendingCount: 0 })).toEqual({
+      kind: 'event_limit',
+      pendingCount: 0,
+      tappable: true,
+    });
+    expect(
+      resolveGroupHeaderStatus({ ...base, serverLimitReached: false, pendingCount: 0 }),
+    ).toEqual({
+      kind: 'synced',
+      tappable: true,
+    });
+  });
+
+  it('shows a retained batch as blocked rather than synced', () => {
+    expect(
+      resolveGroupHeaderStatus({
+        groupStatus: 'active',
+        pendingCount: 2,
+        blockedBatchEventIds: ['a', 'b'],
+        syncing: false,
+        lastOutcome: { status: 'blocked' },
+        operationFailed: false,
+      }),
+    ).toEqual({ kind: 'batch_blocked', pendingCount: 2, tappable: true });
+  });
+
   it('returns expired and non-tappable for expired groups', () => {
     expect(
       resolveGroupHeaderStatus({

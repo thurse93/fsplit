@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { openDB } from 'idb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deriveGroupKeys, generateGroupSecret } from '../crypto';
 import {
@@ -8,6 +9,7 @@ import {
   openFsplitStorage,
   parseAndValidateLinksImport,
   StorageError,
+  StaleSyncError,
   type GroupRecord,
   StoredGroupProjection,
 } from './index';
@@ -26,18 +28,217 @@ function makeEnvelope(eventId: string) {
     v: 1,
     iv: 'AAAAAAAAAAAAAAAA',
     payload: 'BBBBBBBBBBBBBBBBBBBBBBBB',
+    seqMark: 'AAAAAAAAAAAAAAAAAAAAAA',
   };
 }
 
 describe('FsplitStorage', () => {
   let storage: FsplitStorage;
+  let storageName: string;
 
   beforeEach(async () => {
-    storage = await openFsplitStorage(nextDbName());
+    storageName = nextDbName();
+    storage = await openFsplitStorage(storageName);
   });
 
   afterEach(() => {
     storage.close();
+    vi.unstubAllGlobals();
+  });
+
+  it('cleans abandoned and legacy stages on restart without touching concurrent builds', async () => {
+    let releaseFirst!: () => void;
+    let signalFirst!: () => void;
+    const firstStarted = new Promise<void>((resolve) => {
+      signalFirst = resolve;
+    });
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const first = storage.withHistoryStage('active-first', 'group-a', async () => {
+      await storage.stageConfirmedEvents('active-first', 'group-a', [
+        { groupId: 'group-a', seq: 1, ...makeEnvelope('active-event') },
+      ]);
+      signalFirst();
+      await firstGate;
+      await storage.stageConfirmedEvents('active-first', 'group-a', [
+        { groupId: 'group-a', seq: 2, ...makeEnvelope('second-event') },
+      ]);
+    });
+    await firstStarted;
+
+    const raw = await openDB(storageName);
+    try {
+      await storage.beginStaging('orphan', 'group-a');
+      await storage.stageConfirmedEvents('orphan', 'group-a', [
+        { groupId: 'group-a', seq: 1, ...makeEnvelope('orphan-event') },
+      ]);
+      await raw.add('stagedEvents', {
+        stageId: 'legacy-orphan',
+        groupId: 'group-b',
+        seq: 1,
+        ...makeEnvelope('legacy-event'),
+      });
+
+      const restarted = await openFsplitStorage(storageName);
+      try {
+        expect((await raw.getAll('stagedEvents')).map((record) => record.stageId)).toEqual([
+          'active-first',
+          'active-first',
+        ]);
+        let releaseSecond!: () => void;
+        let signalSecond!: () => void;
+        const secondStarted = new Promise<void>((resolve) => {
+          signalSecond = resolve;
+        });
+        const secondGate = new Promise<void>((resolve) => {
+          releaseSecond = resolve;
+        });
+        const second = restarted.withHistoryStage('active-second', 'group-b', async () => {
+          await restarted.stageConfirmedEvents('active-second', 'group-b', [
+            { groupId: 'group-b', seq: 1, ...makeEnvelope('other-active-event') },
+          ]);
+          signalSecond();
+          await secondGate;
+        });
+        try {
+          await secondStarted;
+          releaseFirst();
+          await first;
+          expect((await raw.getAll('stagedEvents')).map((record) => record.stageId)).toEqual([
+            'active-second',
+            'active-second',
+          ]);
+        } finally {
+          releaseSecond();
+          await second;
+        }
+        expect(await raw.getAll('stagedEvents')).toEqual([]);
+      } finally {
+        restarted.close();
+      }
+    } finally {
+      releaseFirst();
+      await first;
+      raw.close();
+    }
+  });
+
+  it('cleans every failed attempt and refuses unsafe staging without Web Locks', async () => {
+    const raw = await openDB(storageName);
+    try {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        await expect(
+          storage.withHistoryStage(`failure-${attempt}`, 'group-a', async () => {
+            await storage.stageConfirmedEvents(`failure-${attempt}`, 'group-a', [
+              { groupId: 'group-a', seq: 1, ...makeEnvelope('event') },
+            ]);
+            throw new Error('Interrupted download');
+          }),
+        ).rejects.toThrow('Interrupted download');
+      }
+      expect(await raw.getAll('stagedEvents')).toEqual([]);
+      await storage.beginStaging('orphan', 'group-a');
+      vi.stubGlobal('navigator', {});
+      await expect(
+        storage.withHistoryStage('unsupported', 'group-a', async () => {}),
+      ).rejects.toMatchObject({
+        code: 'locks_unsupported',
+      });
+      await expect(storage.discardAbandonedStages()).rejects.toMatchObject({
+        code: 'locks_unsupported',
+      });
+      expect((await raw.getAll('stagedEvents')).map((record) => record.stageId)).toEqual([
+        'orphan',
+      ]);
+    } finally {
+      raw.close();
+    }
+  });
+
+  it('cleans a stage once a closing tab releases its lock after startup', async () => {
+    let release!: () => void;
+    let signalHeld!: () => void;
+    const held = new Promise<void>((resolve) => {
+      signalHeld = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const owner = navigator.locks.request(
+      `fsplit:stage:${JSON.stringify([storageName, 'closing-tab'])}`,
+      async () => {
+        await storage.beginStaging('closing-tab', 'group-a');
+        await storage.stageConfirmedEvents('closing-tab', 'group-a', [
+          { groupId: 'group-a', seq: 1, ...makeEnvelope('event') },
+        ]);
+        signalHeld();
+        await gate;
+      },
+    );
+    await held;
+    const raw = await openDB(storageName);
+    const restarted = await openFsplitStorage(storageName);
+    try {
+      expect(await raw.getAll('stagedEvents')).toHaveLength(2);
+      release();
+      await owner;
+      await vi.waitFor(async () => {
+        expect(await raw.getAll('stagedEvents')).toEqual([]);
+      });
+    } finally {
+      release();
+      await owner;
+      restarted.close();
+      raw.close();
+    }
+  });
+
+  it('invalidates an active stage on deletion even if the group is reimported', async () => {
+    const group: GroupRecord = {
+      groupId: 'group-a',
+      secret: 'A'.repeat(43),
+      status: 'active',
+      lastSyncedSeq: 0,
+      lastActivityAt: null,
+      cachedName: 'Imported',
+      cachedCurrency: 'EUR',
+      lastOpenedAt: 1,
+    };
+    const raw = await openDB(storageName);
+    try {
+      await storage.putGroup(group);
+      await storage.withHistoryStage('active-stage', group.groupId, async () => {
+        await storage.stageConfirmedEvents('active-stage', group.groupId, [
+          { groupId: group.groupId, seq: 1, ...makeEnvelope('event') },
+        ]);
+        await storage.beginStaging('abandoned-stage', group.groupId);
+        await storage.deleteGroup(group.groupId);
+        expect((await raw.getAll('stagedEvents')).map((record) => record.stageId)).toEqual([
+          'active-stage',
+          'active-stage',
+        ]);
+        await storage.putGroup(group);
+        await expect(
+          storage.saveOpenedRemoteGroup(
+            { ...group, lastSyncedSeq: 1 },
+            'active-stage',
+            undefined,
+            0,
+          ),
+        ).rejects.toBeInstanceOf(StaleSyncError);
+        await expect(
+          storage.stageConfirmedEvents('active-stage', group.groupId, [
+            { groupId: group.groupId, seq: 2, ...makeEnvelope('late-event') },
+          ]),
+        ).rejects.toBeInstanceOf(StaleSyncError);
+      });
+      expect(await storage.getGroup(group.groupId)).toEqual(group);
+      expect(await storage.listConfirmedEvents(group.groupId)).toEqual([]);
+      expect(await raw.getAll('stagedEvents')).toEqual([]);
+    } finally {
+      raw.close();
+    }
   });
 
   it('creates local_pending group atomically with outbox events and lists summaries sorted by lastOpenedAt', async () => {
@@ -135,6 +336,7 @@ describe('FsplitStorage', () => {
         makeEnvelope('00000000-0000-4000-8000-000000000002'),
         makeEnvelope('00000000-0000-4000-8000-000000000003'),
       ],
+      0,
       { cachedName: 'Weekend Renamed' },
     );
     expect(added.map((e) => e.localOrder)).toEqual([2, 3]);
@@ -142,9 +344,11 @@ describe('FsplitStorage', () => {
 
     await storage.updateGroup(keys.groupId, { status: 'expired' });
     await expect(
-      storage.enqueueOutboxEvents(keys.groupId, [
-        makeEnvelope('00000000-0000-4000-8000-000000000004'),
-      ]),
+      storage.enqueueOutboxEvents(
+        keys.groupId,
+        [makeEnvelope('00000000-0000-4000-8000-000000000004')],
+        0,
+      ),
     ).rejects.toMatchObject<Partial<StorageError>>({ code: 'group_expired' });
   });
 
@@ -163,15 +367,23 @@ describe('FsplitStorage', () => {
       lastOpenedAt: 1000,
     });
 
-    const outbox = await storage.enqueueOutboxEvents(keys.groupId, [
-      makeEnvelope('00000000-0000-4000-8000-000000000010'),
-    ]);
+    const outbox = await storage.enqueueOutboxEvents(
+      keys.groupId,
+      [makeEnvelope('00000000-0000-4000-8000-000000000010')],
+      0,
+    );
 
     // Simulate concurrent remote writes occupying seq 3 and 4, so our event receives seq 5.
     const commitRes = await storage.commitPushedEvents(
       keys.groupId,
       outbox,
-      [{ eventId: '00000000-0000-4000-8000-000000000010', seq: 5 }],
+      [
+        {
+          eventId: '00000000-0000-4000-8000-000000000010',
+          seq: 5,
+          seqMark: 'AAAAAAAAAAAAAAAAAAAAAA',
+        },
+      ],
       2_000,
     );
     expect((await storage.getGroup(keys.groupId))?.lastActivityAt).toBe(2_000);
@@ -270,6 +482,41 @@ describe('FsplitStorage', () => {
     expect((await storage.listConfirmedEvents(keys.groupId)).map((ev) => ev.seq)).toEqual([5]);
   });
 
+  it('rejects a conflicting overlapping event even when the highest known position is unchanged', async () => {
+    const groupId = 'overlapping-history';
+    const original = { groupId, seq: 4, ...makeEnvelope('original') };
+    await storage.putGroup({
+      groupId,
+      secret: 'secret',
+      status: 'active',
+      lastSyncedSeq: 3,
+      knownSeq: 5,
+      knownSeqMark: 'highest-marker',
+      lastActivityAt: null,
+      cachedName: 'Trip',
+      cachedCurrency: 'EUR',
+      lastOpenedAt: 1_000,
+    });
+    await storage.applyPulledEvents(groupId, [original], 3, 1_000);
+    await storage.enqueueOutboxEvents(groupId, [makeEnvelope('pending')], 0);
+    const groupBefore = await storage.getGroup(groupId);
+
+    await expect(
+      storage.applyPulledEvents(
+        groupId,
+        [{ ...original, eventId: 'old-history', seqMark: 'different-marker' }],
+        4,
+        2_000,
+        0,
+        false,
+        { seq: 5, seqMark: 'highest-marker' },
+      ),
+    ).rejects.toBeInstanceOf(StaleSyncError);
+    expect(await storage.getGroup(groupId)).toEqual(groupBefore);
+    expect(await storage.listConfirmedEvents(groupId)).toEqual([original]);
+    expect(await storage.countOutboxEvents(groupId)).toBe(1);
+  });
+
   it('saveOpenedRemoteGroup preserves existing selfParticipantId', async () => {
     const groupId = 'group-multi-tab-1';
     const secret = 'A'.repeat(43);
@@ -286,6 +533,7 @@ describe('FsplitStorage', () => {
       selfParticipantId: 'participant-alice',
     });
 
+    await storage.beginStaging('stage-existing-group', groupId);
     const saved = await storage.saveOpenedRemoteGroup(
       {
         groupId,
@@ -297,16 +545,7 @@ describe('FsplitStorage', () => {
         cachedCurrency: 'EUR',
         lastOpenedAt: 1_500,
       },
-      [
-        {
-          groupId,
-          seq: 1,
-          eventId: 'evt-1',
-          v: 1,
-          iv: 'iv-1',
-          payload: 'payload-1',
-        },
-      ],
+      'stage-existing-group',
     );
 
     expect(saved.selfParticipantId).toBe('participant-alice');
@@ -323,6 +562,16 @@ describe('FsplitStorage', () => {
     const groupA = 'group-alpha-0000000001';
     const groupB = 'group-beta-00000000002';
 
+    const stagedGroupA = 'stage-group-alpha';
+    const groupAEvents = [
+      { groupId: groupA, seq: 1, ...makeEnvelope('00000000-0000-4000-8000-000000000001') },
+      { groupId: groupA, seq: 2, ...makeEnvelope('00000000-0000-4000-8000-000000000002') },
+      // Intentional gap at seq 3
+      { groupId: groupA, seq: 4, ...makeEnvelope('00000000-0000-4000-8000-000000000004') },
+      { groupId: groupA, seq: 5, ...makeEnvelope('00000000-0000-4000-8000-000000000005') },
+    ];
+    await storage.beginStaging(stagedGroupA, groupA);
+    await storage.stageConfirmedEvents(stagedGroupA, groupA, groupAEvents);
     await storage.saveOpenedRemoteGroup(
       {
         groupId: groupA,
@@ -334,14 +583,15 @@ describe('FsplitStorage', () => {
         cachedCurrency: 'EUR',
         lastOpenedAt: 1000,
       },
-      [
-        { groupId: groupA, seq: 1, ...makeEnvelope('00000000-0000-4000-8000-000000000001') },
-        { groupId: groupA, seq: 2, ...makeEnvelope('00000000-0000-4000-8000-000000000002') },
-        // Intentional gap at seq 3
-        { groupId: groupA, seq: 4, ...makeEnvelope('00000000-0000-4000-8000-000000000004') },
-        { groupId: groupA, seq: 5, ...makeEnvelope('00000000-0000-4000-8000-000000000005') },
-      ],
+      stagedGroupA,
     );
+    const stagedGroupB = 'stage-group-beta';
+    const groupBEvents = [
+      { groupId: groupB, seq: 1, ...makeEnvelope('00000000-0000-4000-8000-000000000101') },
+      { groupId: groupB, seq: 2, ...makeEnvelope('00000000-0000-4000-8000-000000000102') },
+    ];
+    await storage.beginStaging(stagedGroupB, groupB);
+    await storage.stageConfirmedEvents(stagedGroupB, groupB, groupBEvents);
     await storage.saveOpenedRemoteGroup(
       {
         groupId: groupB,
@@ -353,10 +603,7 @@ describe('FsplitStorage', () => {
         cachedCurrency: 'USD',
         lastOpenedAt: 1000,
       },
-      [
-        { groupId: groupB, seq: 1, ...makeEnvelope('00000000-0000-4000-8000-000000000101') },
-        { groupId: groupB, seq: 2, ...makeEnvelope('00000000-0000-4000-8000-000000000102') },
-      ],
+      stagedGroupB,
     );
 
     expect((await storage.listConfirmedEventsAfter(groupA, 0)).map((e) => e.seq)).toEqual([
@@ -384,6 +631,13 @@ describe('FsplitStorage', () => {
       entries: [],
     });
 
+    const firstStageId = 'stage-projection-first';
+    const firstEvents = [
+      { groupId, seq: 1, ...makeEnvelope('00000000-0000-4000-8000-000000000001') },
+      { groupId, seq: 4, ...makeEnvelope('00000000-0000-4000-8000-000000000004') },
+    ];
+    await storage.beginStaging(firstStageId, groupId);
+    await storage.stageConfirmedEvents(firstStageId, groupId, firstEvents);
     await storage.saveOpenedRemoteGroup(
       {
         groupId,
@@ -395,10 +649,7 @@ describe('FsplitStorage', () => {
         cachedCurrency: 'EUR',
         lastOpenedAt: 2000,
       },
-      [
-        { groupId, seq: 1, ...makeEnvelope('00000000-0000-4000-8000-000000000001') },
-        { groupId, seq: 4, ...makeEnvelope('00000000-0000-4000-8000-000000000004') },
-      ],
+      firstStageId,
       makeProjection(4),
     );
 
@@ -407,6 +658,7 @@ describe('FsplitStorage', () => {
     expect(saved?.name).toBe('Trip @4');
 
     // A stale concurrent saveOpenedRemoteGroup must not overwrite a newer projection.
+    await storage.beginStaging('stage-projection-stale', groupId);
     await storage.saveOpenedRemoteGroup(
       {
         groupId,
@@ -418,15 +670,17 @@ describe('FsplitStorage', () => {
         cachedCurrency: 'EUR',
         lastOpenedAt: 1500,
       },
-      [{ groupId, seq: 1, ...makeEnvelope('00000000-0000-4000-8000-000000000001') }],
+      'stage-projection-stale',
       makeProjection(2),
     );
     expect((await storage.getProjection(groupId))?.projectedSeq).toBe(4);
 
     // Enqueueing local outbox events must never modify the confirmed projection snapshot.
-    await storage.enqueueOutboxEvents(groupId, [
-      makeEnvelope('00000000-0000-4000-8000-000000000099'),
-    ]);
+    await storage.enqueueOutboxEvents(
+      groupId,
+      [makeEnvelope('00000000-0000-4000-8000-000000000099')],
+      0,
+    );
     expect(await storage.getProjection(groupId)).toEqual(saved);
   });
 
@@ -451,7 +705,17 @@ describe('FsplitStorage', () => {
       );
       await storage.applyPulledEvents(
         'group-a',
-        [{ groupId: 'group-a', seq: 1, eventId: 'ev-a-1', v: 1, iv: 'iv0', payload: 'p0' }],
+        [
+          {
+            groupId: 'group-a',
+            seq: 1,
+            seqMark: 'AAAAAAAAAAAAAAAAAAAAAA',
+            eventId: 'ev-a-1',
+            v: 1,
+            iv: 'iv0',
+            payload: 'p0',
+          },
+        ],
         1,
         1_000,
       );
@@ -485,13 +749,93 @@ describe('FsplitStorage', () => {
 
       // Subsequent local writes are rejected because the group is expired.
       await expect(
-        storage.enqueueOutboxEvents('group-a', [
-          { eventId: 'ev-a-out-3', v: 1, iv: 'iv3', payload: 'p3' },
-        ]),
+        storage.enqueueOutboxEvents(
+          'group-a',
+          [{ eventId: 'ev-a-out-3', v: 1, iv: 'iv3', payload: 'p3' }],
+          1,
+        ),
       ).rejects.toMatchObject({ code: 'group_expired' });
     } finally {
       storage.close();
     }
+  });
+
+  it('invalidates stale sync commits during rebuild even when localOrder is reused', async () => {
+    const secret = generateGroupSecret();
+    const keys = await deriveGroupKeys(secret);
+    const group: GroupRecord = {
+      groupId: keys.groupId,
+      secret,
+      status: 'active',
+      lastSyncedSeq: 0,
+      lastActivityAt: null,
+      cachedName: 'Before rebuild',
+      cachedCurrency: 'EUR',
+      lastOpenedAt: 1_000,
+    };
+    const oldOutbox = await storage.createLocalGroup(group, [makeEnvelope('old-event')]);
+
+    const rebuild = await storage.beginHistoryRebuild(keys.groupId, 0);
+    expect(rebuild).toEqual({ generation: 1, discardedOutboxCount: 1 });
+    expect(await storage.listConfirmedEvents(keys.groupId)).toEqual([]);
+    expect(await storage.listOutboxEvents(keys.groupId)).toEqual([]);
+
+    const rebuiltEvent = {
+      groupId: keys.groupId,
+      seq: 1,
+      ...makeEnvelope('server-event'),
+      seqMark: 'AAAAAAAAAAAAAAAAAAAAAA',
+    };
+    const projection: StoredGroupProjection = {
+      groupId: keys.groupId,
+      projectionVersion: PROJECTION_VERSION,
+      projectedSeq: 1,
+      nextOrderIndex: 0,
+      initialized: true,
+      name: 'After rebuild',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      createdAt: '2026-08-01T00:00:00Z',
+      participants: [],
+      entries: [],
+    };
+    const rebuildStageId = 'stage-rebuild-test';
+    await storage.beginStaging(rebuildStageId, keys.groupId);
+    await storage.stageConfirmedEvents(rebuildStageId, keys.groupId, [rebuiltEvent]);
+    await storage.completeHistoryRebuild(keys.groupId, rebuild!.generation, {
+      stageId: rebuildStageId,
+      lastSyncedSeq: 1,
+      lastSeqMark: rebuiltEvent.seqMark,
+      lastActivityAt: 500,
+      serverLimitReached: false,
+      cachedName: 'After rebuild',
+      cachedCurrency: 'EUR',
+      projection,
+      selfParticipantId: null,
+    });
+
+    const newOutbox = await storage.enqueueOutboxEvents(
+      keys.groupId,
+      [makeEnvelope('new-event')],
+      1,
+    );
+    expect(newOutbox[0]?.localOrder).toBe(oldOutbox[0]?.localOrder);
+    await expect(
+      storage.commitPushedEvents(
+        keys.groupId,
+        oldOutbox,
+        [{ eventId: 'old-event', seq: 2, seqMark: 'AAAAAAAAAAAAAAAAAAAAAA' }],
+        600,
+        undefined,
+        0,
+      ),
+    ).rejects.toBeInstanceOf(StaleSyncError);
+
+    expect(await storage.listOutboxEvents(keys.groupId)).toEqual(newOutbox);
+    expect((await storage.listConfirmedEvents(keys.groupId)).map((event) => event.seq)).toEqual([
+      1,
+    ]);
+    expect((await storage.getGroup(keys.groupId))?.lastActivityAt).toBe(500);
   });
 
   it('returns undefined when the group does not exist', async () => {

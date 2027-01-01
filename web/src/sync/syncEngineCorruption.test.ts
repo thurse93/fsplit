@@ -9,7 +9,7 @@ import {
 } from '../domain';
 import { FsplitStorage, openFsplitStorage } from '../storage';
 import { FetchApiClient, SyncEngine } from './index';
-import { MockServer, nextDbName } from './syncTestFixtures';
+import { MockServer, mockSeqMark, nextDbName } from './syncTestFixtures';
 describe('SyncEngine lifecycle & synchronization', () => {
   let server: MockServer;
   let storageA: FsplitStorage;
@@ -35,7 +35,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
     storageB.close();
   });
 
-  it('skips corrupt confirmed events during pull without persisting them and still advances lastSyncedSeq', async () => {
+  it('persists marks for corrupt confirmed events while skipping them during projection', async () => {
     const created = await engineA.createLocalGroup({
       name: 'Corrupt Pull Group',
       currencyCode: 'EUR',
@@ -51,46 +51,51 @@ describe('SyncEngine lifecycle & synchronization', () => {
     expect(serverGroup).toBeDefined();
     serverGroup?.events.push({
       seq: 4,
+      seqMark: mockSeqMark(4),
       eventId: crypto.randomUUID(),
       v: 1,
       iv: 'AAAAAAAAAAAAAAAA',
       payload: 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB',
     });
 
-    // Device B pushes a valid rename (seq 5); its pull skips seq 4 and advances lastSyncedSeq.
-    await engineB.enqueueGroupEvent(created.group.groupId, {
-      type: 'group.meta.update',
-      data: { name: 'After Corrupt Event' },
-    });
+    // Device B pushes a valid rename (seq 5) after storing seq 4's mark.
+    await engineB.enqueueGroupEvent(
+      created.group.groupId,
+      {
+        type: 'group.meta.update',
+        data: { name: 'After Corrupt Event' },
+      },
+      0,
+    );
     const syncB = await engineB.syncGroup(created.group.groupId);
     expect(syncB).toEqual({
       status: 'synced',
       groupStatus: 'active',
-      pulledCount: 0,
+      pulledCount: 1,
       pushedCount: 1,
       lastSyncedSeq: 5,
       skippedCorruptCount: 1,
     });
 
-    // Device A pulls seq 4 (corrupt, skipped) and seq 5 (valid, persisted).
+    // Device A pulls seq 4 (corrupt, skipped in projection) and seq 5 (valid).
     const syncA = await engineA.syncGroup(created.group.groupId);
     expect(syncA).toEqual({
       status: 'synced',
       groupStatus: 'active',
-      pulledCount: 1,
+      pulledCount: 2,
       pushedCount: 0,
       lastSyncedSeq: 5,
       skippedCorruptCount: 1,
     });
 
-    // Corrupt seq 4 must NOT be persisted in IndexedDB, while lastSyncedSeq advanced to 5.
+    // Corrupt seq 4 is persisted with its mark while lastSyncedSeq advances to 5.
     const confirmedA = await storageA.listConfirmedEvents(created.group.groupId);
-    expect(confirmedA.map((ev) => ev.seq)).toEqual([1, 2, 3, 5]);
+    expect(confirmedA.map((ev) => ev.seq)).toEqual([1, 2, 3, 4, 5]);
     expect((await storageA.getGroup(created.group.groupId))?.lastSyncedSeq).toBe(5);
 
     const loadedA = await engineA.loadGroupState(created.group.groupId);
     expect(loadedA?.state.name).toBe('After Corrupt Event');
-    expect(loadedA?.skippedCorruptCount).toBe(0);
+    expect(loadedA?.skippedCorruptCount).toBe(1);
 
     // Follow-up sync must not re-fetch or loop on the skipped event.
     const followUp = await engineA.syncGroup(created.group.groupId);
@@ -123,6 +128,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
     serverGroup?.events.push(
       {
         seq: 4,
+        seqMark: mockSeqMark(4),
         eventId: crypto.randomUUID(),
         v: 1,
         iv: 'AAAAAAAAAAAAAAAA',
@@ -130,6 +136,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
       },
       {
         seq: 5,
+        seqMark: mockSeqMark(5),
         eventId: crypto.randomUUID(),
         v: 1,
         iv: 'AAAAAAAAAAAAAAAA',
@@ -137,24 +144,28 @@ describe('SyncEngine lifecycle & synchronization', () => {
       },
     );
 
-    await paginatedEngineB.enqueueGroupEvent(created.group.groupId, {
-      type: 'group.meta.update',
-      data: { name: 'Page 2 Survived' },
-    });
+    await paginatedEngineB.enqueueGroupEvent(
+      created.group.groupId,
+      {
+        type: 'group.meta.update',
+        data: { name: 'Page 2 Survived' },
+      },
+      0,
+    );
     await paginatedEngineB.syncGroup(created.group.groupId);
 
     const syncA = await paginatedEngineA.syncGroup(created.group.groupId);
     expect(syncA).toEqual({
       status: 'synced',
       groupStatus: 'active',
-      pulledCount: 1,
+      pulledCount: 3,
       pushedCount: 0,
       lastSyncedSeq: 6,
       skippedCorruptCount: 2,
     });
 
     const confirmedA = await storageA.listConfirmedEvents(created.group.groupId);
-    expect(confirmedA.map((ev) => ev.seq)).toEqual([1, 2, 3, 6]);
+    expect(confirmedA.map((ev) => ev.seq)).toEqual([1, 2, 3, 4, 5, 6]);
     expect((await paginatedEngineA.loadGroupState(created.group.groupId))?.state.name).toBe(
       'Page 2 Survived',
     );
@@ -173,13 +184,14 @@ describe('SyncEngine lifecycle & synchronization', () => {
     const serverGroup = server.groups.get(created.group.groupId);
     serverGroup?.events.push({
       seq: 4,
+      seqMark: mockSeqMark(4),
       eventId: crypto.randomUUID(),
       v: 1,
       iv: 'AAAAAAAAAAAAAAAA',
       payload: 'DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD',
     });
 
-    // Opening with valid group.init + corrupt seq 4 succeeds and does not persist seq 4.
+    // Opening with valid group.init + corrupt seq 4 succeeds and keeps its history mark.
     const openedB = await engineB.openGroupFromSecret(created.keys.secret);
     expect(openedB.status).toBe('opened');
     if (openedB.status === 'opened') {
@@ -188,7 +200,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
       expect(openedB.skippedCorruptCount).toBe(1);
     }
     expect((await storageB.listConfirmedEvents(created.group.groupId)).map((ev) => ev.seq)).toEqual(
-      [1, 2, 3],
+      [1, 2, 3, 4],
     );
 
     // Corrupting group.init (seq 1) must reject first open as corrupted without persisting.
@@ -230,6 +242,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
         {
           groupId: created.group.groupId,
           seq: 4,
+          seqMark: mockSeqMark(4),
           eventId: crypto.randomUUID(),
           v: 1,
           iv: 'AAAAAAAAAAAAAAAA',
@@ -291,8 +304,8 @@ describe('SyncEngine lifecycle & synchronization', () => {
     });
 
     const result = await raceEngineB.openGroupFromSecret(created.keys.secret);
-    expect(result.status).toBe('opened');
-    if (result.status !== 'opened') return;
+    expect(result.status).toBe('existing');
+    if (result.status !== 'existing') return;
 
     expect(result.group.selfParticipantId).toBe(samId);
     expect(result.group.lastOpenedAt).toBe(2_000);
@@ -335,7 +348,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
         updatedAt: '2026-08-10T12:00:00Z',
       },
     }));
-    await engineA.enqueueGroupEvents(groupId, expensePayloads);
+    await engineA.enqueueGroupEvents(groupId, expensePayloads, 0);
     expect((await engineA.syncGroup(groupId)).status).toBe('synced');
 
     // Warm confirmed projection snapshot on Device A up to seq 8.
@@ -345,28 +358,32 @@ describe('SyncEngine lifecycle & synchronization', () => {
 
     // Device B opens the group and pushes 2 remote events (seq 9: rename, seq 10: expense).
     expect((await engineB.openGroupFromSecret(created.keys.secret)).status).toBe('opened');
-    await engineB.enqueueGroupEvents(groupId, [
-      { type: 'group.meta.update', data: { name: 'Remote Renamed Trip' } },
-      {
-        type: 'entry.upsert',
-        data: {
-          entryId: crypto.randomUUID(),
-          kind: 'expense',
-          description: 'Remote Taxi',
-          date: '2026-08-11',
-          amount: 2400,
-          payers: [{ participantId: sam.participantId, amount: 2400 }],
-          split: {
-            mode: 'equal',
-            participants: [
-              { participantId: alex.participantId },
-              { participantId: sam.participantId },
-            ],
+    await engineB.enqueueGroupEvents(
+      groupId,
+      [
+        { type: 'group.meta.update', data: { name: 'Remote Renamed Trip' } },
+        {
+          type: 'entry.upsert',
+          data: {
+            entryId: crypto.randomUUID(),
+            kind: 'expense',
+            description: 'Remote Taxi',
+            date: '2026-08-11',
+            amount: 2400,
+            payers: [{ participantId: sam.participantId, amount: 2400 }],
+            split: {
+              mode: 'equal',
+              participants: [
+                { participantId: alex.participantId },
+                { participantId: sam.participantId },
+              ],
+            },
+            updatedAt: '2026-08-11T09:00:00Z',
           },
-          updatedAt: '2026-08-11T09:00:00Z',
         },
-      },
-    ]);
+      ],
+      0,
+    );
     expect((await engineB.syncGroup(groupId)).status).toBe('synced');
 
     const decryptSpy = vi.spyOn(crypto.subtle, 'decrypt');
@@ -437,25 +454,29 @@ describe('SyncEngine lifecycle & synchronization', () => {
     expect(snapshotBeforeOutbox?.projectedSeq).toBe(3);
 
     // Local outbox write must show up in state but never be persisted into projections.
-    await engineA.enqueueGroupEvent(groupId, {
-      type: 'entry.upsert',
-      data: {
-        entryId: crypto.randomUUID(),
-        kind: 'expense',
-        description: 'Offline Lunch',
-        date: '2026-08-12',
-        amount: 1800,
-        payers: [{ participantId: alex.participantId, amount: 1800 }],
-        split: {
-          mode: 'equal',
-          participants: [
-            { participantId: alex.participantId },
-            { participantId: sam.participantId },
-          ],
+    await engineA.enqueueGroupEvent(
+      groupId,
+      {
+        type: 'entry.upsert',
+        data: {
+          entryId: crypto.randomUUID(),
+          kind: 'expense',
+          description: 'Offline Lunch',
+          date: '2026-08-12',
+          amount: 1800,
+          payers: [{ participantId: alex.participantId, amount: 1800 }],
+          split: {
+            mode: 'equal',
+            participants: [
+              { participantId: alex.participantId },
+              { participantId: sam.participantId },
+            ],
+          },
+          updatedAt: '2026-08-12T12:00:00Z',
         },
-        updatedAt: '2026-08-12T12:00:00Z',
       },
-    });
+      0,
+    );
     const loadedWithOutbox = await engineA.loadGroupState(groupId);
     expect(loadedWithOutbox?.pendingCount).toBe(1);
     expect(loadedWithOutbox?.state.entries).toHaveLength(1);
@@ -464,6 +485,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
     // A future protocol version envelope (v=2) advances projectedSeq silently without warning.
     server.groups.get(groupId)?.events.push({
       seq: 4,
+      seqMark: mockSeqMark(4),
       eventId: crypto.randomUUID(),
       v: 2,
       iv: 'AAAAAAAAAAAAAAAA',

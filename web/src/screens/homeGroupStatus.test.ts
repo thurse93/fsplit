@@ -2,6 +2,28 @@ import { describe, expect, it } from 'vitest';
 import { resolveHomeGroupStatus } from './homeGroupStatus';
 
 describe('resolveHomeGroupStatus', () => {
+  it('shows the event limit with and without pending changes', () => {
+    expect(
+      resolveHomeGroupStatus({ status: 'active', serverLimitReached: true, pendingCount: 2 }),
+    ).toEqual({ kind: 'event_limit', count: 2 });
+    expect(
+      resolveHomeGroupStatus({ status: 'active', serverLimitReached: true, pendingCount: 0 }),
+    ).toEqual({ kind: 'event_limit', count: 0 });
+    expect(
+      resolveHomeGroupStatus({ status: 'active', serverLimitReached: false, pendingCount: 0 }),
+    ).toBeNull();
+  });
+
+  it('shows a blocked batch with its pending count on the overview', () => {
+    expect(
+      resolveHomeGroupStatus({
+        status: 'active',
+        pendingCount: 2,
+        blockedBatchEventIds: ['a', 'b'],
+      }),
+    ).toEqual({ kind: 'batch_blocked', count: 2 });
+  });
+
   it('returns null for synchronized active groups with no pending changes', () => {
     expect(resolveHomeGroupStatus({ status: 'active', pendingCount: 0 })).toBeNull();
   });

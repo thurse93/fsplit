@@ -51,12 +51,19 @@ type createGroupRequest struct {
 }
 
 type appendEventsRequest struct {
-	Events []incomingEventRequest `json:"events"`
+	Events        []incomingEventRequest `json:"events"`
+	KnownPosition *knownPositionRequest  `json:"knownPosition,omitempty"`
+}
+
+type knownPositionRequest struct {
+	Seq     int64  `json:"seq"`
+	SeqMark string `json:"seqMark,omitempty"`
 }
 
 type acceptedEventResponse struct {
 	EventID string `json:"eventId"`
 	Seq     int64  `json:"seq"`
+	SeqMark string `json:"seqMark"`
 }
 
 type createGroupResponse struct {
@@ -64,17 +71,20 @@ type createGroupResponse struct {
 	Accepted       []acceptedEventResponse `json:"accepted"`
 	LastSeq        int64                   `json:"lastSeq"`
 	LastActivityAt int64                   `json:"lastActivityAt"`
+	LimitReached   bool                    `json:"limitReached"`
 }
 
 type appendEventsResponse struct {
 	Accepted       []acceptedEventResponse `json:"accepted"`
 	LastSeq        int64                   `json:"lastSeq"`
 	LastActivityAt int64                   `json:"lastActivityAt"`
+	LimitReached   bool                    `json:"limitReached"`
 }
 
 type eventResponse struct {
 	Seq     int64  `json:"seq"`
 	EventID string `json:"eventId"`
+	SeqMark string `json:"seqMark"`
 	V       int    `json:"v"`
 	IV      string `json:"iv"`
 	Payload string `json:"payload"`
@@ -197,6 +207,7 @@ func handleCreateGroup(st store.Store, logger *slog.Logger, tagger *groupTagger)
 			Accepted:       toAcceptedResponses(res.Accepted),
 			LastSeq:        res.LastSeq,
 			LastActivityAt: res.LastActivityAt,
+			LimitReached:   res.LimitReached,
 		})
 	}
 }
@@ -228,18 +239,23 @@ func handleListEvents(st store.Store, logger *slog.Logger, tagger *groupTagger) 
 			setRequestGroupTag(r, groupTag)
 		}
 
-		afterSeq, limit, err := parseListEventsQuery(r)
+		afterSeq, limit, knownPosition, err := parseListEventsQuery(r)
 		if err != nil {
 			setRequestRejectReason(r, rejectReasonFromError(err, "invalid_query"))
 			writeErrorWithLogger(logger, w, http.StatusBadRequest, "invalid_request", err.Error())
 			return
 		}
 
-		res, err := st.ListEvents(r.Context(), groupID, tokenHash, afterSeq, limit)
+		res, err := st.ListEvents(r.Context(), groupID, tokenHash, afterSeq, limit, knownPosition)
 		if err != nil {
 			if errors.Is(err, store.ErrGroupNotFound) {
 				setRequestRejectReason(r, "group_not_found")
 				writeErrorWithLogger(logger, w, http.StatusNotFound, "group_not_found", "Group does not exist or has expired.")
+				return
+			}
+			if errors.Is(err, store.ErrHistoryConflict) {
+				setRequestRejectReason(r, "history_conflict")
+				writeErrorWithLogger(logger, w, http.StatusConflict, "history_conflict", "The known event position does not match the current group history.")
 				return
 			}
 			logger.Error("failed to list events", "error", err)
@@ -313,7 +329,14 @@ func handleAppendEvents(st store.Store, logger *slog.Logger, tagger *groupTagger
 			return
 		}
 
-		res, err := st.AppendEvents(r.Context(), groupID, tokenHash, events)
+		knownPosition, err := parseKnownPositionRequest(req.KnownPosition)
+		if err != nil {
+			setRequestRejectReason(r, rejectReasonFromError(err, "invalid_known_position"))
+			writeErrorWithLogger(logger, w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+
+		res, err := st.AppendEvents(r.Context(), groupID, tokenHash, events, knownPosition)
 		if err != nil {
 			if errors.Is(err, store.ErrGroupNotFound) {
 				setRequestRejectReason(r, "group_not_found")
@@ -323,6 +346,11 @@ func handleAppendEvents(st store.Store, logger *slog.Logger, tagger *groupTagger
 			if errors.Is(err, store.ErrGroupEventLimitReached) {
 				setRequestRejectReason(r, "group_event_limit_reached")
 				writeErrorWithLogger(logger, w, http.StatusConflict, "group_event_limit_reached", "Group has reached the maximum number of events.")
+				return
+			}
+			if errors.Is(err, store.ErrHistoryConflict) {
+				setRequestRejectReason(r, "history_conflict")
+				writeErrorWithLogger(logger, w, http.StatusConflict, "history_conflict", "The known event position does not match the current group history.")
 				return
 			}
 			logger.Error("failed to append events", "error", err)
@@ -343,6 +371,7 @@ func handleAppendEvents(st store.Store, logger *slog.Logger, tagger *groupTagger
 			Accepted:       toAcceptedResponses(res.Accepted),
 			LastSeq:        res.LastSeq,
 			LastActivityAt: res.LastActivityAt,
+			LimitReached:   res.LimitReached,
 		})
 	}
 }
@@ -414,17 +443,17 @@ func writeDecodeErrorWithLogger(logger *slog.Logger, w http.ResponseWriter, r *h
 	writeErrorWithLogger(logger, w, http.StatusBadRequest, "invalid_request", "Malformed JSON request body.")
 }
 
-func parseListEventsQuery(r *http.Request) (int64, int, error) {
+func parseListEventsQuery(r *http.Request) (int64, int, store.KnownPosition, error) {
 	q := r.URL.Query()
 
 	var afterSeq int64
 	if vals, ok := q["after"]; ok {
 		if len(vals) != 1 {
-			return 0, 0, withRejectReason("invalid_query_after", errors.New("Query parameter 'after' must be specified at most once."))
+			return 0, 0, store.KnownPosition{}, withRejectReason("invalid_query_after", errors.New("Query parameter 'after' must be specified at most once."))
 		}
 		parsed, err := strconv.ParseInt(vals[0], 10, 64)
 		if err != nil || parsed < 0 {
-			return 0, 0, withRejectReason("invalid_query_after", errors.New("Query parameter 'after' must be an integer >= 0."))
+			return 0, 0, store.KnownPosition{}, withRejectReason("invalid_query_after", errors.New("Query parameter 'after' must be an integer >= 0."))
 		}
 		afterSeq = parsed
 	}
@@ -432,16 +461,67 @@ func parseListEventsQuery(r *http.Request) (int64, int, error) {
 	limit := defaultListEventsLimit
 	if vals, ok := q["limit"]; ok {
 		if len(vals) != 1 {
-			return 0, 0, withRejectReason("invalid_query_limit", errors.New("Query parameter 'limit' must be specified at most once."))
+			return 0, 0, store.KnownPosition{}, withRejectReason("invalid_query_limit", errors.New("Query parameter 'limit' must be specified at most once."))
 		}
 		parsed, err := strconv.Atoi(vals[0])
 		if err != nil || parsed < 1 || parsed > maxListEventsLimit {
-			return 0, 0, withRejectReason("invalid_query_limit", errors.New("Query parameter 'limit' must be an integer between 1 and 200."))
+			return 0, 0, store.KnownPosition{}, withRejectReason("invalid_query_limit", errors.New("Query parameter 'limit' must be an integer between 1 and 200."))
 		}
 		limit = parsed
 	}
 
-	return afterSeq, limit, nil
+	knownSeq := int64(0)
+	if vals, ok := q["knownSeq"]; ok {
+		if len(vals) != 1 {
+			return 0, 0, store.KnownPosition{}, withRejectReason("invalid_query_known_position", errors.New("Query parameter 'knownSeq' must be specified at most once."))
+		}
+		parsed, err := strconv.ParseInt(vals[0], 10, 64)
+		if err != nil || parsed < 0 {
+			return 0, 0, store.KnownPosition{}, withRejectReason("invalid_query_known_position", errors.New("Query parameter 'knownSeq' must be an integer >= 0."))
+		}
+		knownSeq = parsed
+	}
+
+	var knownSeqMark string
+	if vals, ok := q["knownSeqMark"]; ok {
+		if len(vals) != 1 {
+			return 0, 0, store.KnownPosition{}, withRejectReason("invalid_query_known_position", errors.New("Query parameter 'knownSeqMark' must be specified at most once."))
+		}
+		knownSeqMark = vals[0]
+	}
+	knownPosition, err := parseKnownPosition(knownSeq, knownSeqMark)
+	if err != nil {
+		return 0, 0, store.KnownPosition{}, err
+	}
+
+	return afterSeq, limit, knownPosition, nil
+}
+
+func parseKnownPositionRequest(request *knownPositionRequest) (store.KnownPosition, error) {
+	if request == nil {
+		return store.KnownPosition{}, nil
+	}
+	return parseKnownPosition(request.Seq, request.SeqMark)
+}
+
+func parseKnownPosition(seq int64, encodedSeqMark string) (store.KnownPosition, error) {
+	if seq < 0 {
+		return store.KnownPosition{}, withRejectReason("invalid_known_position", errors.New("Known position sequence must be an integer >= 0."))
+	}
+	if seq == 0 {
+		if encodedSeqMark != "" {
+			return store.KnownPosition{}, withRejectReason("invalid_known_position", errors.New("Position zero must not have a mark."))
+		}
+		return store.KnownPosition{}, nil
+	}
+	if len(encodedSeqMark) != base64.RawURLEncoding.EncodedLen(store.SeqMarkBytes) {
+		return store.KnownPosition{}, withRejectReason("invalid_known_position", errors.New("Known seqMark must encode exactly 16 bytes."))
+	}
+	seqMark, ok := decodeStrictBase64URL(encodedSeqMark)
+	if !ok || len(seqMark) != store.SeqMarkBytes {
+		return store.KnownPosition{}, withRejectReason("invalid_known_position", errors.New("Known seqMark must encode exactly 16 bytes."))
+	}
+	return store.KnownPosition{Seq: seq, SeqMark: seqMark}, nil
 }
 
 func validateIncomingEvents(in []incomingEventRequest) ([]store.NewEvent, error) {
@@ -583,6 +663,7 @@ func toAcceptedResponses(in []store.AcceptedEvent) []acceptedEventResponse {
 		out = append(out, acceptedEventResponse{
 			EventID: item.EventID,
 			Seq:     item.Seq,
+			SeqMark: base64.RawURLEncoding.EncodeToString(item.SeqMark),
 		})
 	}
 	return out
@@ -594,6 +675,7 @@ func toEventResponses(in []store.Event) []eventResponse {
 		out = append(out, eventResponse{
 			Seq:     ev.Seq,
 			EventID: ev.EventID,
+			SeqMark: base64.RawURLEncoding.EncodeToString(ev.SeqMark),
 			V:       ev.ProtocolVersion,
 			IV:      base64.RawURLEncoding.EncodeToString(ev.IV),
 			Payload: base64.RawURLEncoding.EncodeToString(ev.Payload),

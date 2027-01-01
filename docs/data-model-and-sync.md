@@ -159,6 +159,21 @@ Push operations:
 The first sync of a locally created group uses group creation rather than a
 regular append. Subsequent retries are idempotent.
 
+## Changed server history
+
+Each confirmed server position has an immutable `seqMark` in addition to its
+sequence. Before pulling or pushing, a client checks a known position against
+the current server history. If the position is missing or its mark differs,
+the client pauses edits, drops that group's outbox, and rebuilds its confirmed
+events and projection from the current server history. The UI reports how many
+unsynced changes were discarded; previously confirmed events can also be lost.
+
+A matching known position means the client pulls newer events and then pushes
+its outbox as usual. A client cannot detect a restore that preserves its known
+history prefix, so an older offline edit can still be accepted and win under
+the normal last-write-wins rule. A history mismatch indicates changed server
+history, not necessarily a restore.
+
 ## Local storage
 
 The browser stores:
@@ -178,6 +193,12 @@ for the confirmed projection.
 
 An IndexedDB export can transfer group links between devices. It is not a
 continuous account-based synchronization mechanism.
+
+History downloads use temporary IndexedDB stages protected by Web Locks.
+Abandoned stages are removed at startup and on later attempts; active stages
+in other tabs are left untouched. Removing a group invalidates its active
+stages. History building and pushing changes require a browser with Web Locks
+in a secure context.
 
 ## TTL and inactivity
 
@@ -204,6 +225,13 @@ The event limit is a configurable maximum for events in one group.
 - An idempotent retry of events already stored remains successful.
 - Reading remains possible after a group reaches the limit.
 - The client transitions the group to read-only after observing the limit.
+- If an unsent batch is too large for the remaining capacity, the client retains
+  the entire batch and reports synchronization as blocked rather than splitting
+  it. Pushes from different tabs are serialized so a concurrent attempt cannot
+  split the batch before it is marked blocked. A later retry sends the same
+  batch together.
+- Pending local changes remain visible but unconfirmed, so displayed balances
+  may differ from those on other devices until synchronization succeeds.
 - TTL cleanup can still expire the server copy.
 
 The default limit and API behavior are part of [HTTP API](api.md).

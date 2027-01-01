@@ -83,6 +83,24 @@ func TestSQLiteStoreContract(t *testing.T) {
 				}
 				return count
 			},
+			resetGroup: func(t *testing.T, groupID string) {
+				t.Helper()
+				tx, err := st.db.BeginTx(context.Background(), nil)
+				if err != nil {
+					t.Fatalf("begin group reset: %v", err)
+				}
+				if _, err := tx.Exec(`DELETE FROM events WHERE group_id = ?`, groupID); err != nil {
+					_ = tx.Rollback()
+					t.Fatalf("delete events for group reset: %v", err)
+				}
+				if _, err := tx.Exec(`UPDATE groups SET last_seq = 0 WHERE group_id = ?`, groupID); err != nil {
+					_ = tx.Rollback()
+					t.Fatalf("reset group sequence: %v", err)
+				}
+				if err := tx.Commit(); err != nil {
+					t.Fatalf("commit group reset: %v", err)
+				}
+			},
 		}
 	})
 }
@@ -191,6 +209,9 @@ func TestSQLiteEventBinaryStorageSchema(t *testing.T) {
 	if colTypes["payload"] != "BLOB" {
 		t.Fatalf("events.payload declared type = %q, want BLOB", colTypes["payload"])
 	}
+	if colTypes["seq_mark"] != "BLOB" {
+		t.Fatalf("events.seq_mark declared type = %q, want BLOB", colTypes["seq_mark"])
+	}
 
 	// Verify actual stored SQLite storage classes and exact byte lengths.
 	token := testTokenHash("blob-token")
@@ -206,15 +227,16 @@ func TestSQLiteEventBinaryStorageSchema(t *testing.T) {
 	var (
 		ivType      string
 		payloadType string
+		seqMarkLen  int
 		ivLen       int
 		payloadLen  int
 	)
 	if err := st.db.QueryRowContext(ctx,
-		`SELECT typeof(iv), typeof(payload), length(iv), length(payload)
+		`SELECT typeof(iv), typeof(payload), length(seq_mark), length(iv), length(payload)
 		 FROM events
 		 WHERE group_id = ? AND seq = 1`,
 		"grp-blob",
-	).Scan(&ivType, &payloadType, &ivLen, &payloadLen); err != nil {
+	).Scan(&ivType, &payloadType, &seqMarkLen, &ivLen, &payloadLen); err != nil {
 		t.Fatalf("query stored event storage class: %v", err)
 	}
 
@@ -230,8 +252,11 @@ func TestSQLiteEventBinaryStorageSchema(t *testing.T) {
 	if payloadLen != len(payload) {
 		t.Fatalf("length(payload) = %d, want %d", payloadLen, len(payload))
 	}
+	if seqMarkLen != SeqMarkBytes {
+		t.Fatalf("length(seq_mark) = %d, want %d", seqMarkLen, SeqMarkBytes)
+	}
 
-	listed, err := st.ListEvents(ctx, "grp-blob", token, 0, 10)
+	listed, err := st.ListEvents(ctx, "grp-blob", token, 0, 10, KnownPosition{})
 	if err != nil {
 		t.Fatalf("ListEvents() error = %v", err)
 	}

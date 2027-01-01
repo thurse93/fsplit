@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"database/sql"
@@ -32,6 +33,7 @@ CREATE TABLE IF NOT EXISTS events (
 	seq              INTEGER NOT NULL,
 	event_id         TEXT    NOT NULL,
 	protocol_version INTEGER NOT NULL,
+	seq_mark    BLOB    NOT NULL CHECK (length(seq_mark) = 16),
 	iv               BLOB    NOT NULL,
 	payload          BLOB    NOT NULL,
 	PRIMARY KEY (group_id, seq),
@@ -50,6 +52,28 @@ type SQLiteOptions struct {
 	MaxEvents int
 	// Now optionally overrides the clock used for timestamps and TTL checks.
 	Now func() time.Time
+}
+
+func verifyPositionSQLite(ctx context.Context, tx *sql.Tx, groupID string, known KnownPosition) error {
+	if known.Seq == 0 {
+		return nil
+	}
+
+	var storedSeqMark []byte
+	err := tx.QueryRowContext(ctx,
+		`SELECT seq_mark FROM events WHERE group_id = ? AND seq = ?`,
+		groupID, known.Seq,
+	).Scan(&storedSeqMark)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrHistoryConflict
+	}
+	if err != nil {
+		return fmt.Errorf("query known event position: %w", err)
+	}
+	if len(storedSeqMark) != SeqMarkBytes || !bytes.Equal(storedSeqMark, known.SeqMark) {
+		return ErrHistoryConflict
+	}
+	return nil
 }
 
 // SQLiteStore implements Store backed by a local SQLite database file.
@@ -262,6 +286,7 @@ func (s *SQLiteStore) CreateGroup(ctx context.Context, groupID string, accessTok
 				Accepted:       accepted,
 				LastSeq:        newLastSeq,
 				LastActivityAt: lastActivityAt,
+				LimitReached:   s.isLimitReached(newLastSeq),
 			}, nil
 		}
 	}
@@ -294,16 +319,20 @@ func (s *SQLiteStore) CreateGroup(ctx context.Context, groupID string, accessTok
 		Accepted:       accepted,
 		LastSeq:        newLastSeq,
 		LastActivityAt: nowUnix,
+		LimitReached:   s.isLimitReached(newLastSeq),
 	}, nil
 }
 
 // ListEvents returns up to limit persisted events with seq > afterSeq without modifying last_activity_at.
-func (s *SQLiteStore) ListEvents(ctx context.Context, groupID string, accessTokenHash []byte, afterSeq int64, limit int) (ListEventsResult, error) {
+func (s *SQLiteStore) ListEvents(ctx context.Context, groupID string, accessTokenHash []byte, afterSeq int64, limit int, knownPosition KnownPosition) (ListEventsResult, error) {
 	if afterSeq < 0 {
 		return ListEventsResult{}, errors.New("afterSeq must be >= 0")
 	}
 	if limit <= 0 {
 		return ListEventsResult{}, errors.New("limit must be > 0")
+	}
+	if err := validateKnownPosition(knownPosition); err != nil {
+		return ListEventsResult{}, err
 	}
 
 	nowUnix := s.now().UTC().Unix()
@@ -334,8 +363,12 @@ func (s *SQLiteStore) ListEvents(ctx context.Context, groupID string, accessToke
 		return ListEventsResult{}, ErrGroupNotFound
 	}
 
+	if err := verifyPositionSQLite(ctx, tx, groupID, knownPosition); err != nil {
+		return ListEventsResult{}, err
+	}
+
 	rows, err := tx.QueryContext(ctx,
-		`SELECT seq, event_id, protocol_version, iv, payload
+		`SELECT seq, event_id, protocol_version, seq_mark, iv, payload
 		 FROM events
 		 WHERE group_id = ? AND seq > ?
 		 ORDER BY seq ASC
@@ -355,8 +388,11 @@ func (s *SQLiteStore) ListEvents(ctx context.Context, groupID string, accessToke
 			break
 		}
 		var ev Event
-		if err := rows.Scan(&ev.Seq, &ev.EventID, &ev.ProtocolVersion, &ev.IV, &ev.Payload); err != nil {
+		if err := rows.Scan(&ev.Seq, &ev.EventID, &ev.ProtocolVersion, &ev.SeqMark, &ev.IV, &ev.Payload); err != nil {
 			return ListEventsResult{}, fmt.Errorf("scan event: %w", err)
+		}
+		if len(ev.SeqMark) != SeqMarkBytes {
+			return ListEventsResult{}, fmt.Errorf("event %d has invalid seqMark", ev.Seq)
 		}
 		events = append(events, ev)
 	}
@@ -374,9 +410,12 @@ func (s *SQLiteStore) ListEvents(ctx context.Context, groupID string, accessToke
 }
 
 // AppendEvents atomically appends new events to an existing, non-expired group.
-func (s *SQLiteStore) AppendEvents(ctx context.Context, groupID string, accessTokenHash []byte, events []NewEvent) (AppendEventsResult, error) {
+func (s *SQLiteStore) AppendEvents(ctx context.Context, groupID string, accessTokenHash []byte, events []NewEvent, knownPosition KnownPosition) (AppendEventsResult, error) {
 	if len(events) == 0 {
 		return AppendEventsResult{}, errors.New("events must not be empty")
+	}
+	if err := validateKnownPosition(knownPosition); err != nil {
+		return AppendEventsResult{}, err
 	}
 
 	nowUnix := s.now().UTC().Unix()
@@ -407,6 +446,10 @@ func (s *SQLiteStore) AppendEvents(ctx context.Context, groupID string, accessTo
 		return AppendEventsResult{}, ErrGroupNotFound
 	}
 
+	if err := verifyPositionSQLite(ctx, tx, groupID, knownPosition); err != nil {
+		return AppendEventsResult{}, err
+	}
+
 	accepted, newLastSeq, insertedAny, err := insertEventsIdempotent(ctx, tx, groupID, lastSeq, s.maxEvents, events)
 	if err != nil {
 		return AppendEventsResult{}, err
@@ -430,6 +473,7 @@ func (s *SQLiteStore) AppendEvents(ctx context.Context, groupID string, accessTo
 		Accepted:       accepted,
 		LastSeq:        newLastSeq,
 		LastActivityAt: lastActivityAt,
+		LimitReached:   s.isLimitReached(newLastSeq),
 	}, nil
 }
 
@@ -469,6 +513,7 @@ func (s *SQLiteStore) Close() error {
 func insertEventsIdempotent(ctx context.Context, tx *sql.Tx, groupID string, lastSeq int64, maxEvents int64, events []NewEvent) ([]AcceptedEvent, int64, bool, error) {
 	startLastSeq := lastSeq
 	seqByEventID := make(map[string]int64, len(events))
+	seqMarkByEventID := make(map[string][]byte, len(events))
 
 	if startLastSeq > 0 {
 		seenInput := make(map[string]struct{}, len(events))
@@ -478,14 +523,22 @@ func insertEventsIdempotent(ctx context.Context, tx *sql.Tx, groupID string, las
 			}
 			seenInput[ev.EventID] = struct{}{}
 
-			var existingSeq int64
+			var (
+				existingSeq     int64
+				existingSeqMark []byte
+			)
 			err := tx.QueryRowContext(ctx,
-				`SELECT seq FROM events WHERE group_id = ? AND event_id = ?`,
+				`SELECT seq, seq_mark FROM events WHERE group_id = ? AND event_id = ?`,
 				groupID, ev.EventID,
-			).Scan(&existingSeq)
+			).Scan(&existingSeq, &existingSeqMark)
 			switch {
 			case err == nil:
+				if len(existingSeqMark) != SeqMarkBytes {
+					return nil, 0, false, fmt.Errorf("event %q has invalid seqMark", ev.EventID)
+				}
 				seqByEventID[ev.EventID] = existingSeq
+				// Copies keep the returned marker independent from driver-owned buffers.
+				seqMarkByEventID[ev.EventID] = append([]byte(nil), existingSeqMark...)
 			case !errors.Is(err, sql.ErrNoRows):
 				return nil, 0, false, fmt.Errorf("check existing event %q: %w", ev.EventID, err)
 			}
@@ -493,8 +546,9 @@ func insertEventsIdempotent(ctx context.Context, tx *sql.Tx, groupID string, las
 	}
 
 	type pendingInsert struct {
-		seq int64
-		ev  NewEvent
+		seq     int64
+		ev      NewEvent
+		seqMark []byte
 	}
 
 	accepted := make([]AcceptedEvent, 0, len(events))
@@ -505,19 +559,27 @@ func insertEventsIdempotent(ctx context.Context, tx *sql.Tx, groupID string, las
 			accepted = append(accepted, AcceptedEvent{
 				EventID: ev.EventID,
 				Seq:     existingSeq,
+				SeqMark: seqMarkByEventID[ev.EventID],
 			})
 			continue
 		}
 
 		lastSeq++
 		seqByEventID[ev.EventID] = lastSeq
+		seqMark, err := newSeqMark()
+		if err != nil {
+			return nil, 0, false, err
+		}
+		seqMarkByEventID[ev.EventID] = seqMark
 		toInsert = append(toInsert, pendingInsert{
-			seq: lastSeq,
-			ev:  ev,
+			seq:     lastSeq,
+			ev:      ev,
+			seqMark: seqMark,
 		})
 		accepted = append(accepted, AcceptedEvent{
 			EventID: ev.EventID,
 			Seq:     lastSeq,
+			SeqMark: seqMark,
 		})
 	}
 
@@ -527,8 +589,8 @@ func insertEventsIdempotent(ctx context.Context, tx *sql.Tx, groupID string, las
 
 	for _, item := range toInsert {
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO events (group_id, seq, event_id, protocol_version, iv, payload) VALUES (?, ?, ?, ?, ?, ?)`,
-			groupID, item.seq, item.ev.EventID, item.ev.ProtocolVersion, item.ev.IV, item.ev.Payload,
+			`INSERT INTO events (group_id, seq, event_id, protocol_version, seq_mark, iv, payload) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			groupID, item.seq, item.ev.EventID, item.ev.ProtocolVersion, item.seqMark, item.ev.IV, item.ev.Payload,
 		); err != nil {
 			return nil, 0, false, fmt.Errorf("insert event %q: %w", item.ev.EventID, err)
 		}

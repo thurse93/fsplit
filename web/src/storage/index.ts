@@ -1,4 +1,11 @@
-export { FsplitStorage, openFsplitStorage, type CommitPushedEventsResult } from './db';
+export {
+  FsplitStorage,
+  openFsplitStorage,
+  StaleSyncError,
+  type CommitPushedEventsResult,
+  type HistoryRebuildInput,
+  type HistoryRebuildState,
+} from './db';
 export {
   buildLinksExport,
   importLinksIntoStorage,

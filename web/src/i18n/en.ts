@@ -31,6 +31,11 @@ export const en = {
   'home.statusLocalPendingCount': 'Local only · {{count}} pending',
   'home.statusPendingCount': '{{count}} pending',
   'home.statusExpired': 'Expired · Read-only',
+  'home.statusEventLimit': 'Event limit · Read-only',
+  'home.statusEventLimitPending': 'Event limit · {{count}} unconfirmed',
+  'home.eventLimitPendingNotice': 'Local balances may differ from other devices.',
+  'home.statusBatchBlocked': 'Sync blocked · {{count}} unconfirmed',
+  'home.statusRebuilding': 'Rebuilding history…',
   'home.lifecycleWarningLabel': 'Needs your attention',
 
   'openLink.title': 'Open group via link',
@@ -99,9 +104,38 @@ export const en = {
   'group.statusOfflinePendingCount': 'Offline · {{count}} pending',
   'group.statusConflict': 'Sync conflict · Local only',
   'group.statusExpired': 'Read-only',
+  'group.statusEventLimit': 'Event limit · Read-only',
+  'group.statusEventLimitPending': 'Event limit · {{count}} unconfirmed',
+  'group.statusBatchBlocked': 'Sync blocked · {{count}} unconfirmed',
+  'group.batchBlockedTitle': 'Pending changes cannot be synchronized',
+  'group.batchBlockedBody':
+    'The remaining event capacity is too small for this batch. The unconfirmed changes stay on this device and will be sent together when enough capacity is available. Local balances may differ from other devices.',
   'group.expiredBannerTitle': 'Group is read-only',
   'group.expiredBannerBody':
-    'This group is read-only because it expired on the server or reached its event limit. Local entries remain available to view.',
+    'This group no longer exists on the server. Local entries remain available to view.',
+  'group.eventLimitBannerTitle': 'Group is temporarily read-only',
+  'group.eventLimitBannerBody':
+    'The server event limit is reached. This group remains available to synchronize; it will become editable again if a later sync reports that the limit no longer applies.',
+  'group.eventLimitPendingNotice':
+    'Unconfirmed local changes: {{count}}. The displayed balances may differ from those on other devices.',
+  'group.historyRebuildTitle': 'Rebuilding group history',
+  'group.historyRebuildBody':
+    'The server history changed. We are downloading it again and rebuilding the group. Editing is paused until this finishes.',
+  'group.historyRebuildProgress': 'Processed {{processed}} of {{total}} events.',
+  'group.historyRebuildProgressUnknown': 'Processed {{processed}} events.',
+  'group.historyRebuildRetryHint':
+    'The history could not be rebuilt yet. Your confirmed local history stays hidden until a retry completes.',
+  'group.historyRebuildRetry': 'Retry history rebuild',
+  'group.historyRebuildRetrying': 'Rebuilding…',
+  'group.historyResetNoticeTitle': 'Server history changed',
+  'group.historyResetNoticeBody':
+    '{{count}} unsynced local changes were discarded while rebuilding. Previously confirmed events may also be missing. This does not necessarily mean a restore occurred.',
+  'group.historyResetNoticeBodyNone':
+    'The group was rebuilt from the current server history. Previously confirmed events may be missing. This does not necessarily mean a restore occurred.',
+  'group.historyResetNoticeDismissAriaLabel': 'Dismiss history change notice',
+  'group.staleEditNotice':
+    'The group history changed. Your unsaved edit was not saved. Review the current group before trying again.',
+  'group.staleEditDismissAriaLabel': 'Dismiss unsaved edit notice',
   'group.lifecycleBannerTitle': 'Do you still need this group?',
   'group.lifecycleBannerInactivity':
     'It will soon be removed from the server due to inactivity. If you no longer need it, remove it from this device. If you do, make a synced change to keep it – just opening it is not enough.',
@@ -153,6 +187,8 @@ export const en = {
   'identity.addingSelfButton': 'Adding…',
   'identity.limitReached':
     'Maximum of {{max}} active participants reached. Choose an existing name above.',
+  'identity.readOnlyCreateDisabled':
+    'This group is read-only right now. Choose an existing participant instead.',
   'identity.nameErrorRequired': 'Please enter your name.',
   'identity.nameErrorTooLong': 'Name may be at most {{max}} characters long.',
   'identity.saveError': 'Could not save your selection. Please try again.',
@@ -262,6 +298,8 @@ export const en = {
 
   'linkStatus.loadingTitle': 'Opening group…',
   'linkStatus.loadingBody': 'Checking encrypted group data from the server.',
+  'linkStatus.loadingProgress': 'Loaded {{processed}} of {{total}} events.',
+  'linkStatus.loadingProgressUnknown': 'Loaded {{processed}} events.',
   'linkStatus.notFoundTitle': 'Group not found',
   'linkStatus.notFoundBody': 'This group could not be found on the server. Possible reasons:',
   'linkStatus.notFoundReasonInvalid': 'The link is incomplete or was typed incorrectly.',
@@ -279,6 +317,9 @@ export const en = {
     'This link uses protocol version v{{version}}, which is not supported by this version of fsplit. Please update the app.',
   'linkStatus.corruptedTitle': 'Unable to decrypt group',
   'linkStatus.corruptedBody': 'The encrypted group data could not be verified with this link key.',
+  'linkStatus.unsupportedBrowserTitle': 'Browser not supported',
+  'linkStatus.unsupportedBrowserBody':
+    'Synchronizing changes and building group history require Web Locks. Use an up-to-date browser over HTTPS or localhost.',
 
   'expense.createTitle': 'Add expense',
   'expense.editTitle': 'Edit expense',

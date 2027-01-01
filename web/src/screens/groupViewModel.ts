@@ -10,6 +10,8 @@ import type { SyncOutcome } from '../sync/engine';
 export type GroupHeaderStatus =
   | { readonly kind: 'syncing'; readonly tappable: false }
   | { readonly kind: 'expired'; readonly tappable: false }
+  | { readonly kind: 'event_limit'; readonly pendingCount: number; readonly tappable: true }
+  | { readonly kind: 'batch_blocked'; readonly pendingCount: number; readonly tappable: true }
   | { readonly kind: 'failed'; readonly pendingCount: number; readonly tappable: true }
   | { readonly kind: 'conflict'; readonly tappable: true }
   | {
@@ -29,6 +31,8 @@ export type ExpenseSplitHint =
 
 export interface ResolveHeaderStatusInput {
   readonly groupStatus: GroupRecord['status'];
+  readonly serverLimitReached?: boolean;
+  readonly blockedBatchEventIds?: readonly string[];
   readonly pendingCount: number;
   readonly syncing: boolean;
   readonly lastOutcome: Pick<SyncOutcome, 'status'> | null;
@@ -81,6 +85,18 @@ export function resolveGroupHeaderStatus(input: ResolveHeaderStatusInput): Group
     return { kind: 'conflict', tappable: true };
   }
 
+  if (input.lastOutcome?.status === 'offline_or_error' && input.groupStatus === 'active') {
+    return { kind: 'offline', pendingCount: input.pendingCount, tappable: true };
+  }
+
+  if (input.serverLimitReached) {
+    return { kind: 'event_limit', pendingCount: input.pendingCount, tappable: true };
+  }
+
+  if (input.blockedBatchEventIds?.length && input.pendingCount > 0) {
+    return { kind: 'batch_blocked', pendingCount: input.pendingCount, tappable: true };
+  }
+
   if (input.groupStatus === 'local_pending') {
     if (input.lastOutcome?.status === 'offline_or_error') {
       return {
@@ -91,14 +107,6 @@ export function resolveGroupHeaderStatus(input: ResolveHeaderStatusInput): Group
     }
     return {
       kind: 'local_pending',
-      pendingCount: input.pendingCount,
-      tappable: true,
-    };
-  }
-
-  if (input.lastOutcome?.status === 'offline_or_error') {
-    return {
-      kind: 'offline',
       pendingCount: input.pendingCount,
       tappable: true,
     };

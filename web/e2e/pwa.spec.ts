@@ -1,6 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import { attachErrorCollectors, waitForControllingServiceWorker } from './helpers';
 
+test.use({ serviceWorkers: 'allow' });
+
 interface WebAppManifestIcon {
   readonly src: string;
   readonly sizes?: string;
@@ -219,7 +221,11 @@ test('supports offline cold reload on hash links, local edits, and auto-sync on 
   });
 
   // 6. Verify from a fresh, empty browser context that the expense reached the server
-  const viewerContext = await browser.newContext({ baseURL, locale: 'en-US' });
+  const viewerContext = await browser.newContext({
+    baseURL,
+    locale: 'en-US',
+    serviceWorkers: 'block',
+  });
   try {
     const viewerPage = await viewerContext.newPage();
     await viewerPage.goto(groupUrl);

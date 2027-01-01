@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { generateGroupSecret } from '../crypto';
+import { encryptEvent, generateGroupSecret } from '../crypto';
 import { DomainEventPayload } from '../domain';
 import {
   FsplitStorage,
@@ -8,6 +8,7 @@ import {
   LINKS_EXPORT_FORMAT,
   LINKS_EXPORT_VERSION,
   openFsplitStorage,
+  StaleSyncError,
 } from '../storage';
 import {
   ApiError,
@@ -15,10 +16,12 @@ import {
   MAX_PUSH_BODY_BYTES,
   measurePushBodyBytes,
   SyncEngine,
+  type FsplitApiClient,
 } from './index';
-import { MockServer, nextDbName, SERVER_MAX_BODY_BYTES } from './syncTestFixtures';
+import { MockServer, mockSeqMark, nextDbName, SERVER_MAX_BODY_BYTES } from './syncTestFixtures';
 describe('SyncEngine lifecycle & synchronization', () => {
   let server: MockServer;
+  let storageNameA: string;
   let storageA: FsplitStorage;
   let storageB: FsplitStorage;
   let engineA: SyncEngine;
@@ -26,7 +29,8 @@ describe('SyncEngine lifecycle & synchronization', () => {
 
   beforeEach(async () => {
     server = new MockServer();
-    storageA = await openFsplitStorage(nextDbName());
+    storageNameA = nextDbName();
+    storageA = await openFsplitStorage(storageNameA);
     storageB = await openFsplitStorage(nextDbName());
 
     const apiA = new FetchApiClient({ fetchFn: server.fetchFn, baseUrl: 'https://fsplit.test' });
@@ -82,6 +86,74 @@ describe('SyncEngine lifecycle & synchronization', () => {
     expect(stored?.lastSyncedSeq).toBe(3);
     expect(stored?.selfParticipantId).toBe(created.group.selfParticipantId);
     expect(await storageA.countOutboxEvents(created.group.groupId)).toBe(0);
+  });
+
+  it('rechecks local group creation after another tab completes it', async () => {
+    const sharedStorage = await openFsplitStorage(storageNameA);
+    let releaseFirst!: () => void;
+    let signalFirst!: () => void;
+    let signalSecond!: () => void;
+    const firstStarted = new Promise<void>((resolve) => {
+      signalFirst = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const secondWaiting = new Promise<void>((resolve) => {
+      signalSecond = resolve;
+    });
+    const base = new FetchApiClient({ fetchFn: server.fetchFn, baseUrl: 'https://fsplit.test' });
+    let createCalls = 0;
+    const api: FsplitApiClient = {
+      async createGroup(groupId, token, events) {
+        createCalls += 1;
+        signalFirst();
+        await gate;
+        return base.createGroup(groupId, token, events);
+      },
+      listEvents: (groupId, token, after, limit, known) =>
+        base.listEvents(groupId, token, after, limit, known),
+      appendEvents: (groupId, token, events, known) =>
+        base.appendEvents(groupId, token, events, known),
+      fetchMeta: () => base.fetchMeta(),
+    };
+    const firstEngine = new SyncEngine({ storage: storageA, api });
+    const secondEngine = new SyncEngine({ storage: sharedStorage, api, pushBatchSize: 1 });
+    try {
+      const created = await firstEngine.createLocalGroup({
+        name: 'Concurrent create',
+        currencyCode: 'EUR',
+        minorUnitDigits: 2,
+        participantNames: ['Alex', 'Sam'],
+        selfParticipantIndex: 0,
+      });
+      const requestLock = sharedStorage.withGroupPushLock.bind(sharedStorage);
+      vi.spyOn(sharedStorage, 'withGroupPushLock').mockImplementation((groupId, operation) => {
+        signalSecond();
+        return requestLock(groupId, operation);
+      });
+      const firstSync = firstEngine.syncGroup(created.group.groupId);
+      let secondSync: ReturnType<typeof secondEngine.syncGroup> | undefined;
+      try {
+        await firstStarted;
+        secondSync = secondEngine.syncGroup(created.group.groupId);
+        await secondWaiting;
+        expect(createCalls).toBe(1);
+        releaseFirst();
+        expect((await firstSync).status).toBe('synced');
+        expect((await secondSync).status).toBe('synced');
+        expect(createCalls).toBe(1);
+        expect(server.groups.get(created.group.groupId)?.events).toHaveLength(3);
+        expect(await storageA.countOutboxEvents(created.group.groupId)).toBe(0);
+      } finally {
+        releaseFirst();
+        await firstSync;
+        await secondSync;
+      }
+    } finally {
+      releaseFirst();
+      sharedStorage.close();
+    }
   });
 
   it('enforces a valid selfParticipantIndex on createLocalGroup', async () => {
@@ -156,10 +228,14 @@ describe('SyncEngine lifecycle & synchronization', () => {
     const samId = openedB.state.activeParticipants[1]?.participantId ?? '';
 
     // Device A renames the group and syncs while Device B is about to push an expense concurrently.
-    await engineA.enqueueGroupEvent(created.group.groupId, {
-      type: 'group.meta.update',
-      data: { name: 'Dolomites 2026' },
-    });
+    await engineA.enqueueGroupEvent(
+      created.group.groupId,
+      {
+        type: 'group.meta.update',
+        data: { name: 'Dolomites 2026' },
+      },
+      0,
+    );
     await engineA.syncGroup(created.group.groupId);
 
     // Device B adds an expense offline and syncs: Pull gets seq 4, Push sends seq 5.
@@ -179,7 +255,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
         updatedAt: '2026-08-03T10:00:00Z',
       },
     };
-    await engineB.enqueueGroupEvent(created.group.groupId, expensePayload);
+    await engineB.enqueueGroupEvent(created.group.groupId, expensePayload, 0);
 
     const syncB = await engineB.syncGroup(created.group.groupId);
     expect(syncB).toEqual({
@@ -194,6 +270,559 @@ describe('SyncEngine lifecycle & synchronization', () => {
     expect(loadedB?.state.name).toBe('Dolomites 2026');
     expect(loadedB?.group.cachedName).toBe('Dolomites 2026');
     expect(loadedB?.state.totalExpenses).toBe(6000);
+  });
+
+  it('rebuilds the current server history after a restore rolls 100 events back to 80', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Restore rollback',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    await engineA.syncGroup(created.group.groupId);
+
+    await engineA.enqueueGroupEvents(
+      created.group.groupId,
+      Array.from({ length: 97 }, (_, index) => ({
+        type: 'group.meta.update' as const,
+        data: { name: `Remote version ${index + 1}` },
+      })),
+      0,
+    );
+    await engineA.syncGroup(created.group.groupId);
+    expect((await storageA.getGroup(created.group.groupId))?.lastSyncedSeq).toBe(100);
+
+    await engineA.enqueueGroupEvent(
+      created.group.groupId,
+      {
+        type: 'group.meta.update',
+        data: { name: 'Unsynced local edit' },
+      },
+      0,
+    );
+    const serverGroup = server.groups.get(created.group.groupId);
+    expect(serverGroup?.events).toHaveLength(100);
+    if (!serverGroup) throw new Error('Expected the server group to exist.');
+    serverGroup.events.splice(80);
+    server.lastActivityAt = 1_700_000_000;
+
+    const outcome = await engineA.syncGroup(created.group.groupId);
+    expect(outcome).toMatchObject({
+      status: 'synced',
+      historyRebuilt: true,
+      discardedOutboxCount: 1,
+      lastSyncedSeq: 80,
+    });
+
+    const loaded = await engineA.loadGroupState(created.group.groupId);
+    expect(loaded?.group.lastActivityAt).toBe(1_700_000_000);
+    expect(loaded?.group.cachedName).toBe('Remote version 77');
+    expect(loaded?.group.historyResetDiscardedCount).toBe(1);
+    expect(loaded?.state.name).toBe('Remote version 77');
+    expect(loaded?.pendingCount).toBe(0);
+    expect(await storageA.listConfirmedEvents(created.group.groupId)).toHaveLength(80);
+    expect(serverGroup.events).toHaveLength(80);
+  });
+
+  it('checks the highest marked event above lastSyncedSeq and detects a reissued position', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Reissued marker',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    await engineA.syncGroup(created.group.groupId);
+    await engineA.enqueueGroupEvent(
+      created.group.groupId,
+      {
+        type: 'group.meta.update',
+        data: { name: 'Server event above cursor' },
+      },
+      0,
+    );
+    await engineA.syncGroup(created.group.groupId);
+
+    const priorPosition = await storageA.getKnownPosition(created.group.groupId);
+    expect(priorPosition?.seq).toBe(4);
+    const groupRecord = await storageA.getGroup(created.group.groupId);
+    expect(groupRecord).toBeDefined();
+    if (!groupRecord) throw new Error('Expected the local group to exist.');
+    await storageA.updateGroup(created.group.groupId, { lastSyncedSeq: 3 });
+    await engineA.enqueueGroupEvent(
+      created.group.groupId,
+      {
+        type: 'group.meta.update',
+        data: { name: 'Discarded local edit' },
+      },
+      0,
+    );
+
+    const serverGroup = server.groups.get(created.group.groupId);
+    const reissued = serverGroup?.events[3];
+    expect(reissued).toBeDefined();
+    if (!serverGroup || !reissued) throw new Error('Expected sequence 4 to exist on the server.');
+    const reissuedSeqMark = mockSeqMark(4, 999);
+    serverGroup.events[3] = { ...reissued, seqMark: reissuedSeqMark };
+
+    const outcome = await engineA.syncGroup(created.group.groupId);
+    expect(outcome).toMatchObject({
+      status: 'synced',
+      historyRebuilt: true,
+      discardedOutboxCount: 1,
+      lastSyncedSeq: 4,
+    });
+    expect((await storageA.getKnownPosition(created.group.groupId))?.seqMark).toBe(reissuedSeqMark);
+    expect((await engineA.loadGroupState(created.group.groupId))?.state.name).toBe(
+      'Server event above cursor',
+    );
+    expect(await storageA.countOutboxEvents(created.group.groupId)).toBe(0);
+  });
+
+  it('detects a restore between pull and push and rebuilds instead of sending stale outbox data', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Restore during sync',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    await engineA.syncGroup(created.group.groupId);
+    await engineA.enqueueGroupEvent(
+      created.group.groupId,
+      {
+        type: 'group.meta.update',
+        data: { name: 'Must not be pushed' },
+      },
+      0,
+    );
+
+    const serverGroup = server.groups.get(created.group.groupId);
+    const priorEvent = serverGroup?.events[2];
+    expect(priorEvent).toBeDefined();
+    if (!serverGroup || !priorEvent) throw new Error('Expected server history to exist.');
+    let reissuedSeqMark = '';
+    const baseApi = new FetchApiClient({
+      fetchFn: server.fetchFn,
+      baseUrl: 'https://fsplit.test',
+    });
+    let restored = false;
+    const racingApi: FsplitApiClient = {
+      createGroup: (groupId, token, events) => baseApi.createGroup(groupId, token, events),
+      async listEvents(groupId, token, afterSeq, limit, knownPosition) {
+        const response = await baseApi.listEvents(groupId, token, afterSeq, limit, knownPosition);
+        if (!restored) {
+          restored = true;
+          reissuedSeqMark = mockSeqMark(priorEvent.seq, 1_001);
+          serverGroup.events[2] = { ...priorEvent, seqMark: reissuedSeqMark };
+        }
+        return response;
+      },
+      appendEvents: (groupId, token, events, knownPosition) =>
+        baseApi.appendEvents(groupId, token, events, knownPosition),
+      fetchMeta: () => baseApi.fetchMeta(),
+    };
+    const racingEngine = new SyncEngine({ storage: storageA, api: racingApi });
+
+    const outcome = await racingEngine.syncGroup(created.group.groupId);
+    expect(outcome).toMatchObject({
+      status: 'synced',
+      historyRebuilt: true,
+      discardedOutboxCount: 1,
+      lastSyncedSeq: 3,
+    });
+    expect(await storageA.countOutboxEvents(created.group.groupId)).toBe(0);
+    expect((await storageA.getKnownPosition(created.group.groupId))?.seqMark).toBe(reissuedSeqMark);
+    expect((await racingEngine.loadGroupState(created.group.groupId))?.state.name).toBe(
+      'Restore during sync',
+    );
+  });
+
+  it('keeps a failed rebuild durable and completes it on a later sync attempt', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Retry rebuild',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    await engineA.syncGroup(created.group.groupId);
+    await engineA.enqueueGroupEvent(
+      created.group.groupId,
+      {
+        type: 'group.meta.update',
+        data: { name: 'Unsynced before retry' },
+      },
+      0,
+    );
+
+    const baseApi = new FetchApiClient({
+      fetchFn: server.fetchFn,
+      baseUrl: 'https://fsplit.test',
+    });
+    let listCalls = 0;
+    const interruptedApi: FsplitApiClient = {
+      createGroup: (groupId, token, events) => baseApi.createGroup(groupId, token, events),
+      async listEvents() {
+        listCalls += 1;
+        if (listCalls === 1) {
+          throw new ApiError('http', 409, 'history_conflict', 'History changed.');
+        }
+        throw new ApiError('network', null, 'network_error', 'Network unavailable.');
+      },
+      appendEvents: (groupId, token, events, knownPosition) =>
+        baseApi.appendEvents(groupId, token, events, knownPosition),
+      fetchMeta: () => baseApi.fetchMeta(),
+    };
+    const interruptedEngine = new SyncEngine({ storage: storageA, api: interruptedApi });
+
+    const interrupted = await interruptedEngine.syncGroup(created.group.groupId);
+    expect(interrupted.status).toBe('offline_or_error');
+    expect((await storageA.getGroup(created.group.groupId))?.rebuildRequired).toBe(true);
+    expect(await storageA.listConfirmedEvents(created.group.groupId)).toEqual([]);
+    expect(await storageA.countOutboxEvents(created.group.groupId)).toBe(0);
+
+    const retried = await engineA.syncGroup(created.group.groupId);
+    expect(retried).toMatchObject({
+      status: 'synced',
+      historyRebuilt: true,
+      discardedOutboxCount: 1,
+      lastSyncedSeq: 3,
+    });
+    expect((await storageA.getGroup(created.group.groupId))?.rebuildRequired).toBe(false);
+    expect((await engineA.loadGroupState(created.group.groupId))?.state.name).toBe('Retry rebuild');
+  });
+
+  it('ignores a delayed pull from another tab after a rebuild generation changes', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Cross-tab history',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    await engineA.syncGroup(created.group.groupId);
+    const openedB = await engineB.openGroupFromSecret(created.keys.secret);
+    expect(openedB.status).toBe('opened');
+    await engineB.enqueueGroupEvent(
+      created.group.groupId,
+      {
+        type: 'group.meta.update',
+        data: { name: 'Remote tab edit' },
+      },
+      0,
+    );
+    await engineB.syncGroup(created.group.groupId);
+
+    const sharedTabStorage = await openFsplitStorage(storageNameA);
+    try {
+      const baseApi = new FetchApiClient({
+        fetchFn: server.fetchFn,
+        baseUrl: 'https://fsplit.test',
+      });
+      let releasePage: (() => void) | undefined;
+      let signalPageFetched: (() => void) | undefined;
+      const pageFetched = new Promise<void>((resolve) => {
+        signalPageFetched = resolve;
+      });
+      const pageGate = new Promise<void>((resolve) => {
+        releasePage = resolve;
+      });
+      let delayed = false;
+      const delayedApi: FsplitApiClient = {
+        createGroup: (groupId, token, events) => baseApi.createGroup(groupId, token, events),
+        async listEvents(groupId, token, afterSeq, limit, knownPosition) {
+          const page = await baseApi.listEvents(groupId, token, afterSeq, limit, knownPosition);
+          if (!delayed) {
+            delayed = true;
+            signalPageFetched?.();
+            await pageGate;
+          }
+          return page;
+        },
+        appendEvents: (groupId, token, events, knownPosition) =>
+          baseApi.appendEvents(groupId, token, events, knownPosition),
+        fetchMeta: () => baseApi.fetchMeta(),
+      };
+      const delayedEngine = new SyncEngine({ storage: storageA, api: delayedApi });
+      const rebuildingEngine = new SyncEngine({ storage: sharedTabStorage, api: baseApi });
+
+      const delayedSync = delayedEngine.syncGroup(created.group.groupId);
+      await pageFetched;
+
+      const serverGroup = server.groups.get(created.group.groupId);
+      const lastEvent = serverGroup?.events[3];
+      expect(lastEvent).toBeDefined();
+      if (!serverGroup || !lastEvent) throw new Error('Expected the remote edit on the server.');
+      const restoredSeqMark = mockSeqMark(lastEvent.seq, 2_001);
+      serverGroup.events[3] = { ...lastEvent, seqMark: restoredSeqMark };
+
+      const rebuildState = await sharedTabStorage.beginHistoryRebuild(created.group.groupId, 0);
+      expect(rebuildState).toBeDefined();
+      const rebuildOutcome = await rebuildingEngine.syncGroup(created.group.groupId);
+      expect(rebuildOutcome).toMatchObject({ status: 'synced', historyRebuilt: true });
+
+      releasePage?.();
+      await delayedSync;
+
+      expect((await storageA.getKnownPosition(created.group.groupId))?.seqMark).toBe(
+        restoredSeqMark,
+      );
+      expect((await delayedEngine.loadGroupState(created.group.groupId))?.state.name).toBe(
+        'Remote tab edit',
+      );
+    } finally {
+      sharedTabStorage.close();
+    }
+  });
+
+  it('does not discard a new edit when a stale rebuild starts after another tab completed one', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Delayed rebuild',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    await engineA.syncGroup(created.group.groupId);
+    await engineA.enqueueGroupEvent(
+      created.group.groupId,
+      {
+        type: 'group.meta.update',
+        data: { name: 'Old pending edit' },
+      },
+      0,
+    );
+    const serverGroup = server.groups.get(created.group.groupId);
+    const lastEvent = serverGroup?.events[2];
+    if (!serverGroup || !lastEvent) throw new Error('Expected the server history.');
+    serverGroup.events[2] = { ...lastEvent, seqMark: mockSeqMark(3, 4_000) };
+
+    const sharedTabStorage = await openFsplitStorage(storageNameA);
+    try {
+      const baseApi = new FetchApiClient({
+        fetchFn: server.fetchFn,
+        baseUrl: 'https://fsplit.test',
+      });
+      const otherTab = new SyncEngine({ storage: sharedTabStorage, api: baseApi });
+      let releaseStart: (() => void) | undefined;
+      let signalStart: (() => void) | undefined;
+      const waiting = new Promise<void>((resolve) => {
+        signalStart = resolve;
+      });
+      const gate = new Promise<void>((resolve) => {
+        releaseStart = resolve;
+      });
+      const begin = storageA.beginHistoryRebuild.bind(storageA);
+      vi.spyOn(storageA, 'beginHistoryRebuild').mockImplementation(async (...args) => {
+        signalStart?.();
+        await gate;
+        return begin(...args);
+      });
+
+      const delayedSync = engineA.syncGroup(created.group.groupId);
+      await waiting;
+      expect(await otherTab.syncGroup(created.group.groupId)).toMatchObject({
+        status: 'synced',
+        historyRebuilt: true,
+        discardedOutboxCount: 1,
+      });
+      await otherTab.enqueueGroupEvent(
+        created.group.groupId,
+        {
+          type: 'group.meta.update',
+          data: { name: 'New pending edit' },
+        },
+        1,
+      );
+      const pending = await sharedTabStorage.listOutboxEvents(created.group.groupId);
+      server.offline = true;
+      releaseStart?.();
+      expect((await delayedSync).status).toBe('offline_or_error');
+      expect(await storageA.listOutboxEvents(created.group.groupId)).toEqual(pending);
+      expect((await storageA.getGroup(created.group.groupId))?.historyGeneration).toBe(1);
+
+      server.offline = false;
+      expect((await engineA.syncGroup(created.group.groupId)).status).toBe('synced');
+      expect((await engineA.loadGroupState(created.group.groupId))?.state.name).toBe(
+        'New pending edit',
+      );
+    } finally {
+      sharedTabStorage.close();
+    }
+  });
+
+  it('rejects edits tied to the previous generation before and during enqueue', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Edit generation',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    await engineA.syncGroup(created.group.groupId);
+    const sharedTabStorage = await openFsplitStorage(storageNameA);
+    try {
+      const baseApi = new FetchApiClient({
+        fetchFn: server.fetchFn,
+        baseUrl: 'https://fsplit.test',
+      });
+      const otherTab = new SyncEngine({ storage: sharedTabStorage, api: baseApi });
+      let releaseWrite: (() => void) | undefined;
+      let signalWrite: (() => void) | undefined;
+      const waiting = new Promise<void>((resolve) => {
+        signalWrite = resolve;
+      });
+      const gate = new Promise<void>((resolve) => {
+        releaseWrite = resolve;
+      });
+      const enqueue = storageA.enqueueOutboxEvents.bind(storageA);
+      const spy = vi.spyOn(storageA, 'enqueueOutboxEvents').mockImplementation(async (...args) => {
+        signalWrite?.();
+        await gate;
+        return enqueue(...args);
+      });
+
+      const oldEdit = engineA.enqueueGroupEvent(
+        created.group.groupId,
+        {
+          type: 'group.meta.update',
+          data: { name: 'Old in-flight edit' },
+        },
+        0,
+      );
+      await waiting;
+      await sharedTabStorage.beginHistoryRebuild(created.group.groupId, 0);
+      expect((await otherTab.syncGroup(created.group.groupId)).status).toBe('synced');
+      releaseWrite?.();
+      await expect(oldEdit).rejects.toBeInstanceOf(StaleSyncError);
+      spy.mockRestore();
+
+      await expect(
+        engineA.enqueueGroupEvent(
+          created.group.groupId,
+          {
+            type: 'group.meta.update',
+            data: { name: 'Old UI edit' },
+          },
+          0,
+        ),
+      ).rejects.toBeInstanceOf(StaleSyncError);
+      expect(await storageA.countOutboxEvents(created.group.groupId)).toBe(0);
+      expect(server.groups.get(created.group.groupId)?.events).toHaveLength(3);
+
+      await engineA.enqueueGroupEvent(
+        created.group.groupId,
+        {
+          type: 'group.meta.update',
+          data: { name: 'Fresh edit' },
+        },
+        1,
+      );
+      expect((await engineA.syncGroup(created.group.groupId)).status).toBe('synced');
+      expect((await otherTab.loadGroupState(created.group.groupId))?.state.name).toBe('Fresh edit');
+      expect(server.groups.get(created.group.groupId)?.events).toHaveLength(4);
+    } finally {
+      sharedTabStorage.close();
+    }
+  });
+
+  it('retries a delayed pull after another tab adopts a different history from a common prefix', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Common prefix',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    await engineA.syncGroup(created.group.groupId);
+    await engineB.openGroupFromSecret(created.keys.secret);
+    await engineB.enqueueGroupEvent(
+      created.group.groupId,
+      {
+        type: 'group.meta.update',
+        data: { name: 'Old history' },
+      },
+      0,
+    );
+    await engineB.syncGroup(created.group.groupId);
+
+    const sharedTabStorage = await openFsplitStorage(storageNameA);
+    try {
+      const baseApi = new FetchApiClient({
+        fetchFn: server.fetchFn,
+        baseUrl: 'https://fsplit.test',
+      });
+      let releasePage: (() => void) | undefined;
+      let signalFetched: (() => void) | undefined;
+      const fetched = new Promise<void>((resolve) => {
+        signalFetched = resolve;
+      });
+      const gate = new Promise<void>((resolve) => {
+        releasePage = resolve;
+      });
+      let delayed = false;
+      const delayedApi: FsplitApiClient = {
+        createGroup: (groupId, token, events) => baseApi.createGroup(groupId, token, events),
+        async listEvents(groupId, token, afterSeq, limit, knownPosition) {
+          const page = await baseApi.listEvents(groupId, token, afterSeq, limit, knownPosition);
+          if (!delayed) {
+            delayed = true;
+            signalFetched?.();
+            await gate;
+          }
+          return page;
+        },
+        appendEvents: (groupId, token, events, knownPosition) =>
+          baseApi.appendEvents(groupId, token, events, knownPosition),
+        fetchMeta: () => baseApi.fetchMeta(),
+      };
+      const delayedEngine = new SyncEngine({ storage: storageA, api: delayedApi });
+      const otherTab = new SyncEngine({ storage: sharedTabStorage, api: baseApi });
+      const delayedSync = delayedEngine.syncGroup(created.group.groupId);
+      await fetched;
+
+      const serverGroup = server.groups.get(created.group.groupId);
+      if (!serverGroup) throw new Error('Expected the server group.');
+      serverGroup.events.splice(3);
+      for (const [seq, name] of [
+        [4, 'Restored history'],
+        [5, 'Latest server state'],
+      ] as const) {
+        const envelope = await encryptEvent(created.keys, crypto.randomUUID(), {
+          type: 'group.meta.update',
+          data: { name },
+        });
+        serverGroup.events.push({ ...envelope, seq, seqMark: mockSeqMark(seq, 3_000) });
+      }
+      expect((await otherTab.syncGroup(created.group.groupId)).status).toBe('synced');
+      await otherTab.enqueueGroupEvent(
+        created.group.groupId,
+        {
+          type: 'group.meta.update',
+          data: { name: 'Pending edit' },
+        },
+        0,
+      );
+
+      releasePage?.();
+      expect((await delayedSync).status).toBe('synced');
+      expect((await storageA.getGroup(created.group.groupId))?.historyGeneration ?? 0).toBe(0);
+      expect(await storageA.countOutboxEvents(created.group.groupId)).toBe(0);
+      expect(await storageA.listConfirmedEvents(created.group.groupId)).toEqual(
+        serverGroup.events.map((event) => ({ ...event, groupId: created.group.groupId })),
+      );
+      expect((await delayedEngine.loadGroupState(created.group.groupId))?.state.name).toBe(
+        'Pending edit',
+      );
+      expect((await delayedEngine.syncGroup(created.group.groupId)).status).toBe('synced');
+      expect(await storageA.listConfirmedEvents(created.group.groupId)).toEqual(
+        serverGroup.events.map((event) => ({ ...event, groupId: created.group.groupId })),
+      );
+    } finally {
+      sharedTabStorage.close();
+    }
   });
 
   it('enforces the 32 active participant boundary', async () => {
@@ -281,7 +910,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
       type: 'group.meta.update',
       data: { name: `Batch Rename ${idx + 1}` },
     }));
-    await engineA.enqueueGroupEvents(created.group.groupId, fortyOneRenames);
+    await engineA.enqueueGroupEvents(created.group.groupId, fortyOneRenames, 0);
 
     const pushOutcome = await engineA.syncGroup(created.group.groupId);
     expect(pushOutcome).toEqual({
@@ -301,7 +930,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
       type: 'group.meta.update',
       data: { name: `Final Rename ${idx + 1}` },
     }));
-    await engineA.enqueueGroupEvents(created.group.groupId, remainingRenames);
+    await engineA.enqueueGroupEvents(created.group.groupId, remainingRenames, 0);
     const secondSync = await engineA.syncGroup(created.group.groupId);
     expect(secondSync).toEqual({
       status: 'synced',
@@ -332,6 +961,351 @@ describe('SyncEngine lifecycle & synchronization', () => {
     expect(decryptSpy).toHaveBeenCalledTimes(0);
     expect(coldLoadedB?.state.name).toBe('Final Rename 157');
   });
+
+  it.each(['open', 'sync'] as const)(
+    'keeps an imported group uninitialized when its %s is interrupted after one page',
+    async (operation) => {
+      const created = await engineA.createLocalGroup({
+        name: 'Interrupted import',
+        currencyCode: 'EUR',
+        minorUnitDigits: 2,
+        participantNames: ['Alex', 'Sam'],
+        selfParticipantIndex: 0,
+      });
+      await engineA.syncGroup(created.group.groupId);
+      await importLinksIntoStorage(
+        storageB,
+        JSON.stringify({
+          format: LINKS_EXPORT_FORMAT,
+          version: LINKS_EXPORT_VERSION,
+          origin: 'https://fsplit.test',
+          exportedAt: '2026-08-03T10:00:00Z',
+          groups: [
+            {
+              name: created.group.cachedName,
+              v: LINKS_EXPORT_VERSION,
+              secret: created.keys.secret,
+              selfParticipantId: created.group.selfParticipantId,
+            },
+          ],
+        }),
+        'https://fsplit.test',
+      );
+
+      const baseApi = new FetchApiClient({
+        fetchFn: server.fetchFn,
+        baseUrl: 'https://fsplit.test',
+      });
+      let interrupted = false;
+      const api: FsplitApiClient = {
+        createGroup: (groupId, token, events) => baseApi.createGroup(groupId, token, events),
+        async listEvents(groupId, token, afterSeq, limit, knownPosition) {
+          if (afterSeq > 0 && !interrupted) {
+            interrupted = true;
+            throw new ApiError('network', null, 'network_error', 'Connection interrupted.');
+          }
+          return baseApi.listEvents(groupId, token, afterSeq, limit, knownPosition);
+        },
+        appendEvents: (groupId, token, events, knownPosition) =>
+          baseApi.appendEvents(groupId, token, events, knownPosition),
+        fetchMeta: () => baseApi.fetchMeta(),
+      };
+      const engine = new SyncEngine({ storage: storageB, api, pullLimit: 2 });
+      const stage = vi.spyOn(storageB, 'stageConfirmedEvents');
+      const discard = vi.spyOn(storageB, 'discardStagedEvents');
+      const failed =
+        operation === 'open'
+          ? await engine.openGroupFromSecret(created.keys.secret)
+          : await engine.syncGroup(created.group.groupId);
+      expect(failed.status).toBe('offline_or_error');
+      expect(stage).toHaveBeenCalledTimes(1);
+      expect(stage.mock.calls[0]?.[2]).toHaveLength(2);
+      expect(discard).toHaveBeenCalledTimes(1);
+      expect((await storageB.getGroup(created.group.groupId))?.lastSyncedSeq).toBe(0);
+      expect(await storageB.listConfirmedEvents(created.group.groupId)).toEqual([]);
+      expect(await storageB.getProjection(created.group.groupId)).toBeUndefined();
+      await expect(
+        engine.enqueueGroupEvent(
+          created.group.groupId,
+          {
+            type: 'group.meta.update',
+            data: { name: 'Not initialized' },
+          },
+          0,
+        ),
+      ).rejects.toMatchObject({ code: 'group_read_only' });
+
+      expect(await engine.syncGroup(created.group.groupId)).toMatchObject({
+        status: 'synced',
+        pulledCount: 3,
+        lastSyncedSeq: 3,
+      });
+      const loaded = await engine.loadGroupState(created.group.groupId);
+      expect(loaded?.state).toEqual(created.state);
+      expect(loaded?.group.selfParticipantId).toBe(created.group.selfParticipantId);
+      expect(await storageB.listConfirmedEvents(created.group.groupId)).toHaveLength(3);
+    },
+  );
+
+  it('refuses to initialize an imported group without a valid group.init', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Invalid imported history',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    await engineA.syncGroup(created.group.groupId);
+    await importLinksIntoStorage(
+      storageB,
+      JSON.stringify({
+        format: LINKS_EXPORT_FORMAT,
+        version: LINKS_EXPORT_VERSION,
+        origin: 'https://fsplit.test',
+        exportedAt: '2026-08-03T10:00:00Z',
+        groups: [
+          { name: created.group.cachedName, v: LINKS_EXPORT_VERSION, secret: created.keys.secret },
+        ],
+      }),
+      'https://fsplit.test',
+    );
+    const serverGroup = server.groups.get(created.group.groupId);
+    const first = serverGroup?.events[0];
+    if (!serverGroup || !first) throw new Error('Expected the server history.');
+    const invalidInit = await encryptEvent(created.keys, crypto.randomUUID(), {
+      type: 'participant.upsert',
+      data: { participantId: crypto.randomUUID(), name: 'No initialization' },
+    });
+    serverGroup.events[0] = { ...invalidInit, seq: first.seq, seqMark: first.seqMark };
+
+    expect((await engineB.openGroupFromSecret(created.keys.secret)).status).toBe('corrupted');
+    await expect(engineB.syncGroup(created.group.groupId)).rejects.toThrow(/initialization/i);
+    expect((await storageB.getGroup(created.group.groupId))?.lastSyncedSeq).toBe(0);
+    expect(await storageB.listConfirmedEvents(created.group.groupId)).toEqual([]);
+  });
+
+  it('preserves an existing cursor-zero outbox while initializing the confirmed history', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Pending imported edit',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    await engineA.syncGroup(created.group.groupId);
+    const pending = await encryptEvent(created.keys, crypto.randomUUID(), {
+      type: 'group.meta.update',
+      data: { name: 'Preserved edit' },
+    });
+    await storageB.createLocalGroup(
+      {
+        ...created.group,
+        status: 'active',
+        lastSyncedSeq: 0,
+      },
+      [pending],
+    );
+
+    expect(await engineB.syncGroup(created.group.groupId)).toMatchObject({
+      status: 'synced',
+      pulledCount: 3,
+      pushedCount: 1,
+      lastSyncedSeq: 4,
+    });
+    expect((await engineB.loadGroupState(created.group.groupId))?.state.name).toBe(
+      'Preserved edit',
+    );
+    expect(server.groups.get(created.group.groupId)?.events.at(-1)?.eventId).toBe(pending.eventId);
+  });
+
+  it('does not recreate an imported group deleted while its initial download is in progress', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Deleted during import',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    await engineA.syncGroup(created.group.groupId);
+    await importLinksIntoStorage(
+      storageB,
+      JSON.stringify({
+        format: LINKS_EXPORT_FORMAT,
+        version: LINKS_EXPORT_VERSION,
+        origin: 'https://fsplit.test',
+        exportedAt: '2026-08-03T10:00:00Z',
+        groups: [
+          { name: created.group.cachedName, v: LINKS_EXPORT_VERSION, secret: created.keys.secret },
+        ],
+      }),
+      'https://fsplit.test',
+    );
+
+    let releaseSave: (() => void) | undefined;
+    let signalSave: (() => void) | undefined;
+    const waiting = new Promise<void>((resolve) => {
+      signalSave = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      releaseSave = resolve;
+    });
+    const save = storageB.saveOpenedRemoteGroup.bind(storageB);
+    vi.spyOn(storageB, 'saveOpenedRemoteGroup').mockImplementation(async (...args) => {
+      signalSave?.();
+      await gate;
+      return save(...args);
+    });
+    const opening = engineB.openGroupFromSecret(created.keys.secret);
+    await waiting;
+    await storageB.deleteGroup(created.group.groupId);
+    releaseSave?.();
+    await expect(opening).rejects.toBeInstanceOf(StaleSyncError);
+    expect(await storageB.getGroup(created.group.groupId)).toBeUndefined();
+    expect(await storageB.listConfirmedEvents(created.group.groupId)).toEqual([]);
+  });
+
+  it('uses the committed projection when another tab completes a different rebuild first', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Before restore',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    await engineA.syncGroup(created.group.groupId);
+    await engineA.enqueueGroupEvent(
+      created.group.groupId,
+      { type: 'group.meta.update', data: { name: 'Old rebuild' } },
+      0,
+    );
+    await engineA.syncGroup(created.group.groupId);
+    await storageA.beginHistoryRebuild(created.group.groupId, 0);
+
+    const otherStorage = await openFsplitStorage(storageNameA);
+    const otherEngine = new SyncEngine({
+      storage: otherStorage,
+      api: new FetchApiClient({ fetchFn: server.fetchFn, baseUrl: 'https://fsplit.test' }),
+    });
+    let releaseFirst!: () => void;
+    let signalFirst!: () => void;
+    const firstReady = new Promise<void>((resolve) => {
+      signalFirst = resolve;
+    });
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const complete = storageA.completeHistoryRebuild.bind(storageA);
+    vi.spyOn(storageA, 'completeHistoryRebuild').mockImplementation(async (...args) => {
+      signalFirst();
+      await firstGate;
+      return complete(...args);
+    });
+    const firstSync = engineA.syncGroup(created.group.groupId);
+    try {
+      await firstReady;
+      const serverGroup = server.groups.get(created.group.groupId);
+      if (!serverGroup) throw new Error('Expected the server history.');
+      const replacement = await encryptEvent(created.keys, crypto.randomUUID(), {
+        type: 'group.meta.update',
+        data: { name: 'New rebuild' },
+      });
+      serverGroup.events[3] = { ...replacement, seq: 4, seqMark: mockSeqMark(4, 100_000) };
+
+      expect(await otherEngine.syncGroup(created.group.groupId)).toMatchObject({
+        status: 'synced',
+        historyRebuilt: true,
+      });
+      releaseFirst();
+      expect(await firstSync).toMatchObject({ status: 'synced', lastSyncedSeq: 4 });
+      expect((await engineA.loadGroupState(created.group.groupId))?.state.name).toBe('New rebuild');
+      expect((await storageA.listConfirmedEvents(created.group.groupId)).at(-1)?.eventId).toBe(
+        replacement.eventId,
+      );
+    } finally {
+      releaseFirst();
+      await firstSync;
+      otherStorage.close();
+    }
+  });
+
+  it('opens an imported 5,000-event history pagewise and rebuilds an equivalent projection', async () => {
+    const created = await engineA.createLocalGroup({
+      name: 'Large paged history',
+      currencyCode: 'EUR',
+      minorUnitDigits: 2,
+      participantNames: ['Alex', 'Sam'],
+      selfParticipantIndex: 0,
+    });
+    await engineA.enqueueGroupEvents(
+      created.group.groupId,
+      Array.from({ length: 4_997 }, (_, index) => ({
+        type: 'group.meta.update' as const,
+        data: { name: `Rename ${index + 1}` },
+      })),
+      0,
+    );
+    const pushed = await engineA.syncGroup(created.group.groupId);
+    expect(pushed).toMatchObject({ status: 'synced', lastSyncedSeq: 5_000 });
+
+    await importLinksIntoStorage(
+      storageB,
+      JSON.stringify({
+        format: LINKS_EXPORT_FORMAT,
+        version: LINKS_EXPORT_VERSION,
+        origin: 'https://fsplit.test',
+        exportedAt: '2026-08-03T10:00:00Z',
+        groups: [
+          { name: created.group.cachedName, v: LINKS_EXPORT_VERSION, secret: created.keys.secret },
+        ],
+      }),
+      'https://fsplit.test',
+    );
+    const stage = vi.spyOn(storageB, 'stageConfirmedEvents');
+    const fullHistoryRead = vi.spyOn(storageB, 'listConfirmedEvents');
+    const openProgress: { processedEvents: number; totalEvents?: number }[] = [];
+    const opened = await engineB.openGroupFromSecret(created.keys.secret, (progress) => {
+      openProgress.push(progress);
+    });
+    expect(opened.status).toBe('existing');
+    expect(openProgress.at(-1)).toEqual({ processedEvents: 5_000, totalEvents: 5_000 });
+    expect(stage).toHaveBeenCalledTimes(25);
+    expect(stage.mock.calls.every(([, , events]) => events.length <= 200)).toBe(true);
+
+    const originalProjection = await engineA.loadGroupState(created.group.groupId);
+    expect((await engineB.loadGroupState(created.group.groupId))?.state).toEqual(
+      originalProjection?.state,
+    );
+    expect(fullHistoryRead).not.toHaveBeenCalled();
+
+    const serverGroup = server.groups.get(created.group.groupId);
+    const lastEvent = serverGroup?.events.at(-1);
+    expect(lastEvent).toBeDefined();
+    if (!serverGroup || !lastEvent) return;
+    serverGroup.events[serverGroup.events.length - 1] = {
+      ...lastEvent,
+      seqMark: mockSeqMark(lastEvent.seq, 100_000),
+    };
+
+    const rebuildProgress: number[] = [];
+    const unsubscribe = engineB.subscribeHistoryProgress((groupId, progress) => {
+      if (groupId === created.group.groupId && progress) {
+        rebuildProgress.push(progress.processedEvents);
+      }
+    });
+    const rebuilt = await engineB.syncGroup(created.group.groupId);
+    unsubscribe();
+
+    expect(rebuilt).toMatchObject({
+      status: 'synced',
+      historyRebuilt: true,
+      pulledCount: 5_000,
+      lastSyncedSeq: 5_000,
+    });
+    expect(rebuildProgress.at(-1)).toBe(5_000);
+    expect((await engineB.loadGroupState(created.group.groupId))?.state).toEqual(
+      originalProjection?.state,
+    );
+  }, 30_000);
 
   it('splits push batches below the 128 KiB body limit', async () => {
     const participantNames = Array.from({ length: 32 }, (_, idx) => `Participant ${idx + 1}`);
@@ -367,7 +1341,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
       },
     }));
 
-    const outbox = await engineA.enqueueGroupEvents(created.group.groupId, largePayloads);
+    const outbox = await engineA.enqueueGroupEvents(created.group.groupId, largePayloads, 0);
     // Sanity check: all 25 events fit under the 40-event cap but exceed the 128 KiB HTTP body limit if sent unsplit.
     expect(outbox).toHaveLength(25);
     expect(measurePushBodyBytes(outbox)).toBeGreaterThan(SERVER_MAX_BODY_BYTES);
@@ -437,6 +1411,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
       events: [
         {
           seq: 1,
+          seqMark: mockSeqMark(1),
           eventId: crypto.randomUUID(),
           v: 1,
           iv: 'AAAAAAAAAAAAAAAA',
@@ -494,10 +1469,14 @@ describe('SyncEngine lifecycle & synchronization', () => {
     }
 
     // Client creates a late offline edit, then tries to sync.
-    await engineA.enqueueGroupEvent(created.group.groupId, {
-      type: 'group.meta.update',
-      data: { name: 'Late Offline Rename' },
-    });
+    await engineA.enqueueGroupEvent(
+      created.group.groupId,
+      {
+        type: 'group.meta.update',
+        data: { name: 'Late Offline Rename' },
+      },
+      0,
+    );
 
     const expiredOutcome = await engineA.syncGroup(created.group.groupId);
     expect(expiredOutcome).toEqual({ status: 'expired', groupStatus: 'expired' });
@@ -513,10 +1492,14 @@ describe('SyncEngine lifecycle & synchronization', () => {
     const loaded = await engineA.loadGroupState(created.group.groupId);
     expect(loaded?.state.initialized).toBe(true);
     await expect(
-      engineA.enqueueGroupEvent(created.group.groupId, {
-        type: 'group.meta.update',
-        data: { name: 'Should Fail' },
-      }),
+      engineA.enqueueGroupEvent(
+        created.group.groupId,
+        {
+          type: 'group.meta.update',
+          data: { name: 'Should Fail' },
+        },
+        0,
+      ),
     ).rejects.toThrow();
   });
 
@@ -626,14 +1609,22 @@ describe('SyncEngine lifecycle & synchronization', () => {
     await engineA.syncGroup(created.group.groupId);
     await engineB.openGroupFromSecret(created.keys.secret);
 
-    await engineA.enqueueGroupEvent(created.group.groupId, {
-      type: 'group.meta.update',
-      data: { name: 'Renamed By A' },
-    });
-    await engineB.enqueueGroupEvent(created.group.groupId, {
-      type: 'group.meta.update',
-      data: { name: 'Renamed By B' },
-    });
+    await engineA.enqueueGroupEvent(
+      created.group.groupId,
+      {
+        type: 'group.meta.update',
+        data: { name: 'Renamed By A' },
+      },
+      0,
+    );
+    await engineB.enqueueGroupEvent(
+      created.group.groupId,
+      {
+        type: 'group.meta.update',
+        data: { name: 'Renamed By B' },
+      },
+      0,
+    );
 
     // Intercept Device B's first GET so Device A sneaks a push in right after B's pull completes.
     let injected = false;

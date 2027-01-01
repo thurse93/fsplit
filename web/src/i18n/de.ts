@@ -33,6 +33,11 @@ export const de: Messages = {
   'home.statusLocalPendingCount': 'Nur lokal · {{count}} ausstehend',
   'home.statusPendingCount': '{{count}} ausstehend',
   'home.statusExpired': 'Abgelaufen · Nur Lesen',
+  'home.statusEventLimit': 'Event-Limit · Nur Lesen',
+  'home.statusEventLimitPending': 'Event-Limit · {{count}} unbestätigt',
+  'home.eventLimitPendingNotice': 'Lokale Salden können von anderen Geräten abweichen.',
+  'home.statusBatchBlocked': 'Sync blockiert · {{count}} unbestätigt',
+  'home.statusRebuilding': 'Historie wird neu aufgebaut…',
   'home.lifecycleWarningLabel': 'Benötigt deine Aufmerksamkeit',
 
   'openLink.title': 'Gruppe per Link öffnen',
@@ -103,9 +108,38 @@ export const de: Messages = {
   'group.statusOfflinePendingCount': 'Offline · {{count}} ausstehend',
   'group.statusConflict': 'Sync-Konflikt · Nur lokal',
   'group.statusExpired': 'Nur Lesen',
+  'group.statusEventLimit': 'Event-Limit · Nur Lesen',
+  'group.statusEventLimitPending': 'Event-Limit · {{count}} unbestätigt',
+  'group.statusBatchBlocked': 'Sync blockiert · {{count}} unbestätigt',
+  'group.batchBlockedTitle': 'Ausstehende Änderungen können nicht synchronisiert werden',
+  'group.batchBlockedBody':
+    'Die verbleibende Event-Kapazität reicht für diesen Batch nicht aus. Die unbestätigten Änderungen bleiben auf diesem Gerät und werden gemeinsam gesendet, sobald genügend Platz verfügbar ist. Lokale Salden können von anderen Geräten abweichen.',
   'group.expiredBannerTitle': 'Gruppe im Nur-Lesen-Modus',
   'group.expiredBannerBody':
-    'Diese Gruppe ist schreibgeschützt, weil sie auf dem Server abgelaufen ist oder das Event-Limit erreicht hat. Lokale Einträge bleiben lesbar.',
+    'Diese Gruppe ist auf dem Server nicht mehr vorhanden. Lokale Einträge bleiben lesbar.',
+  'group.eventLimitBannerTitle': 'Gruppe vorübergehend schreibgeschützt',
+  'group.eventLimitBannerBody':
+    'Das Event-Limit des Servers ist erreicht. Die Gruppe bleibt synchronisierbar und wird wieder editierbar, wenn ein späterer Abgleich meldet, dass das Limit nicht mehr gilt.',
+  'group.eventLimitPendingNotice':
+    'Unbestätigte lokale Änderungen: {{count}}. Die angezeigten Salden können von denen auf anderen Geräten abweichen.',
+  'group.historyRebuildTitle': 'Gruppenhistorie wird neu aufgebaut',
+  'group.historyRebuildBody':
+    'Die Server-Historie hat sich geändert. Sie wird erneut geladen und die Gruppe neu aufgebaut. Bis zum Abschluss sind Änderungen pausiert.',
+  'group.historyRebuildProgress': '{{processed}} von {{total}} Events verarbeitet.',
+  'group.historyRebuildProgressUnknown': '{{processed}} Events verarbeitet.',
+  'group.historyRebuildRetryHint':
+    'Die Historie konnte noch nicht neu aufgebaut werden. Die bestätigte lokale Historie bleibt bis zu einem erfolgreichen erneuten Versuch verborgen.',
+  'group.historyRebuildRetry': 'Historie erneut aufbauen',
+  'group.historyRebuildRetrying': 'Wird neu aufgebaut…',
+  'group.historyResetNoticeTitle': 'Server-Historie geändert',
+  'group.historyResetNoticeBody':
+    'Beim Neuaufbau wurden {{count}} nicht synchronisierte lokale Änderungen verworfen. Auch zuvor bestätigte Events können fehlen. Ein Restore ist nicht zwingend die Ursache.',
+  'group.historyResetNoticeBodyNone':
+    'Die Gruppe wurde anhand der aktuellen Server-Historie neu aufgebaut. Zuvor bestätigte Events können fehlen. Ein Restore ist nicht zwingend die Ursache.',
+  'group.historyResetNoticeDismissAriaLabel': 'Hinweis zur geänderten Historie schließen',
+  'group.staleEditNotice':
+    'Die Gruppenhistorie hat sich geändert. Deine Bearbeitung wurde nicht gespeichert. Prüfe den aktuellen Gruppenstand, bevor du es erneut versuchst.',
+  'group.staleEditDismissAriaLabel': 'Hinweis zur nicht gespeicherten Bearbeitung schließen',
   'group.lifecycleBannerTitle': 'Brauchst du diese Gruppe noch?',
   'group.lifecycleBannerInactivity':
     'Sie wird wegen Inaktivität bald vom Server entfernt. Wenn du sie nicht mehr brauchst, entferne sie von diesem Gerät. Andernfalls nimm eine Änderung vor und synchronisiere sie – Öffnen allein genügt nicht.',
@@ -157,6 +191,8 @@ export const de: Messages = {
   'identity.addingSelfButton': 'Wird hinzugefügt…',
   'identity.limitReached':
     'Maximal {{max}} aktive Teilnehmer erreicht. Bitte wähle oben einen bestehenden Namen.',
+  'identity.readOnlyCreateDisabled':
+    'Diese Gruppe ist momentan schreibgeschützt. Bitte wähle stattdessen einen bestehenden Teilnehmer.',
   'identity.nameErrorRequired': 'Bitte gib deinen Namen ein.',
   'identity.nameErrorTooLong': 'Der Name darf maximal {{max}} Zeichen lang sein.',
   'identity.saveError': 'Auswahl konnte nicht gespeichert werden. Bitte versuche es erneut.',
@@ -272,6 +308,8 @@ export const de: Messages = {
 
   'linkStatus.loadingTitle': 'Gruppe wird geöffnet…',
   'linkStatus.loadingBody': 'Verschlüsselte Gruppendaten werden vom Server abgerufen.',
+  'linkStatus.loadingProgress': '{{processed}} von {{total}} Events geladen.',
+  'linkStatus.loadingProgressUnknown': '{{processed}} Events geladen.',
   'linkStatus.notFoundTitle': 'Gruppe nicht gefunden',
   'linkStatus.notFoundBody': 'Diese Gruppe existiert nicht auf dem Server. Mögliche Ursachen:',
   'linkStatus.notFoundReasonInvalid': 'Der Link ist unvollständig oder fehlerhaft.',
@@ -290,6 +328,9 @@ export const de: Messages = {
   'linkStatus.corruptedTitle': 'Gruppe nicht entschlüsselbar',
   'linkStatus.corruptedBody':
     'Die verschlüsselten Gruppendaten konnten mit diesem Link-Schlüssel nicht verifiziert werden.',
+  'linkStatus.unsupportedBrowserTitle': 'Browser nicht unterstützt',
+  'linkStatus.unsupportedBrowserBody':
+    'Für das Synchronisieren von Änderungen und den Aufbau der Gruppenhistorie sind Web Locks erforderlich. Verwende einen aktuellen Browser über HTTPS oder localhost.',
 
   'expense.createTitle': 'Ausgabe erfassen',
   'expense.editTitle': 'Ausgabe bearbeiten',

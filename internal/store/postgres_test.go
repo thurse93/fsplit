@@ -99,6 +99,24 @@ func TestPostgresStoreContract(t *testing.T) {
 				}
 				return count
 			},
+			resetGroup: func(t *testing.T, groupID string) {
+				t.Helper()
+				tx, err := st.pool.Begin(context.Background())
+				if err != nil {
+					t.Fatalf("begin group reset: %v", err)
+				}
+				if _, err := tx.Exec(context.Background(), `DELETE FROM events WHERE group_id = $1`, groupID); err != nil {
+					_ = tx.Rollback(context.Background())
+					t.Fatalf("delete events for group reset: %v", err)
+				}
+				if _, err := tx.Exec(context.Background(), `UPDATE groups SET last_seq = 0 WHERE group_id = $1`, groupID); err != nil {
+					_ = tx.Rollback(context.Background())
+					t.Fatalf("reset group sequence: %v", err)
+				}
+				if err := tx.Commit(context.Background()); err != nil {
+					t.Fatalf("commit group reset: %v", err)
+				}
+			},
 		}
 	})
 }
@@ -201,6 +219,9 @@ func TestPostgresSchemaHardening(t *testing.T) {
 	if eventCols["event_id"].dataType != "text" || eventCols["event_id"].collation != "C" {
 		t.Fatalf("events.event_id = %+v, want text COLLATE \"C\"", eventCols["event_id"])
 	}
+	if eventCols["seq_mark"].dataType != "bytea" {
+		t.Fatalf("events.seq_mark = %+v, want bytea", eventCols["seq_mark"])
+	}
 	if eventCols["iv"].dataType != "bytea" {
 		t.Fatalf("events.iv = %+v, want bytea", eventCols["iv"])
 	}
@@ -210,6 +231,19 @@ func TestPostgresSchemaHardening(t *testing.T) {
 	if !(eventCols["seq"].attNum < eventCols["group_id"].attNum &&
 		eventCols["protocol_version"].attNum < eventCols["group_id"].attNum) {
 		t.Fatalf("events fixed-width columns should precede variable-width columns: %+v", eventCols)
+	}
+	var hasSeqMarkLengthConstraint bool
+	if err := st.pool.QueryRow(ctx,
+		`SELECT EXISTS (
+			SELECT 1 FROM pg_constraint
+			WHERE conrelid = 'events'::regclass
+			  AND conname = 'events_seq_mark_size'
+		)`,
+	).Scan(&hasSeqMarkLengthConstraint); err != nil {
+		t.Fatalf("query seqMark constraint: %v", err)
+	}
+	if !hasSeqMarkLengthConstraint {
+		t.Fatal("events table is missing the 16-byte seqMark constraint")
 	}
 
 	// Verify covering unique index UNIQUE (group_id, event_id) INCLUDE (seq).

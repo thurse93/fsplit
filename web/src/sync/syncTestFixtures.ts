@@ -15,6 +15,17 @@ export function nextDbName(): string {
   return `fsplit_test_sync_${Date.now()}_${dbCounter}`;
 }
 
+export function mockSeqMark(seq: number, nonce = 0): string {
+  const bytes = new Uint8Array(16);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(8, nonce);
+  view.setUint32(12, seq);
+  return btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+}
+
 interface MockServerGroup {
   accessToken: string;
   events: ServerEventEnvelope[];
@@ -45,6 +56,8 @@ export class MockServer {
   lastActivityAt = 1_800_000_000;
 
   maxBodyBytes = SERVER_MAX_BODY_BYTES;
+  groupMaxEvents: number | null = null;
+  private seqMarkNonce = 0;
   readonly recordedPushRequests: RecordedPushRequest[] = [];
   readonly recordedPullLimits: number[] = [];
 
@@ -140,6 +153,19 @@ export class MockServer {
       }
 
       const group: MockServerGroup = { accessToken: token, events: [], expired: false };
+      if (this.groupMaxEvents !== null && body.events.length > this.groupMaxEvents) {
+        this.recordedPushRequests.push({
+          path: url.pathname,
+          bytes: bodyBytes,
+          eventCount: body.events.length,
+          status: 409,
+        });
+        return this.errorResponse(
+          409,
+          'group_event_limit_reached',
+          'Group has reached the maximum number of events.',
+        );
+      }
       this.groups.set(body.groupId, group);
       const accepted = this.appendIdempotent(group, body.events);
 
@@ -175,6 +201,11 @@ export class MockServer {
       }
 
       if (method === 'GET') {
+        const knownSeq = Number.parseInt(url.searchParams.get('knownSeq') ?? '0', 10);
+        const knownMark = url.searchParams.get('knownSeqMark');
+        if (knownSeq > 0 && group.events[knownSeq - 1]?.seqMark !== knownMark) {
+          return this.errorResponse(409, 'history_conflict', 'History changed.');
+        }
         const after = Number.parseInt(url.searchParams.get('after') ?? '0', 10);
         const rawLimit = url.searchParams.get('limit');
         const limit = rawLimit === null ? DEFAULT_PULL_LIMIT : Number.parseInt(rawLimit, 10);
@@ -189,6 +220,7 @@ export class MockServer {
           lastSeq: group.events.length,
           lastActivityAt: this.lastActivityAt,
           hasMore: remaining.length > limit,
+          limitReached: this.groupMaxEvents !== null && group.events.length >= this.groupMaxEvents,
         });
       }
 
@@ -197,6 +229,7 @@ export class MockServer {
         const bodyBytes = utf8Encoder.encode(rawBody).byteLength;
         const body = JSON.parse(rawBody) as {
           events: EncryptedEventEnvelope[];
+          knownPosition?: { seq: number; seqMark?: string };
         };
         if (bodyBytes > this.maxBodyBytes) {
           this.recordedPushRequests.push({
@@ -215,6 +248,26 @@ export class MockServer {
             status: 400,
           });
           return this.errorResponse(400, 'invalid_request', 'Too many events.');
+        }
+        const knownPosition = body.knownPosition ?? { seq: 0 };
+        if (
+          knownPosition.seq > 0 &&
+          group.events[knownPosition.seq - 1]?.seqMark !== knownPosition.seqMark
+        ) {
+          return this.errorResponse(409, 'history_conflict', 'History changed.');
+        }
+        const unseenEvents = body.events.filter(
+          (event) => !group.events.some((stored) => stored.eventId === event.eventId),
+        );
+        if (
+          this.groupMaxEvents !== null &&
+          group.events.length + unseenEvents.length > this.groupMaxEvents
+        ) {
+          return this.errorResponse(
+            409,
+            'group_event_limit_reached',
+            'Group has reached the maximum number of events.',
+          );
         }
         const accepted = this.appendIdempotent(group, body.events);
 
@@ -243,17 +296,23 @@ export class MockServer {
   private appendIdempotent(
     group: MockServerGroup,
     incoming: readonly EncryptedEventEnvelope[],
-  ): { eventId: string; seq: number }[] {
-    const accepted: { eventId: string; seq: number }[] = [];
+  ): { eventId: string; seq: number; seqMark: string }[] {
+    const accepted: { eventId: string; seq: number; seqMark: string }[] = [];
     for (const ev of incoming) {
       const existing = group.events.find((stored) => stored.eventId === ev.eventId);
       if (existing) {
-        accepted.push({ eventId: existing.eventId, seq: existing.seq });
+        accepted.push({
+          eventId: existing.eventId,
+          seq: existing.seq,
+          seqMark: existing.seqMark,
+        });
         continue;
       }
       const nextSeq = group.events.length + 1;
-      group.events.push({ ...ev, seq: nextSeq });
-      accepted.push({ eventId: ev.eventId, seq: nextSeq });
+      this.seqMarkNonce += 1;
+      const seqMark = mockSeqMark(nextSeq, this.seqMarkNonce);
+      group.events.push({ ...ev, seq: nextSeq, seqMark });
+      accepted.push({ eventId: ev.eventId, seq: nextSeq, seqMark });
     }
     return accepted;
   }

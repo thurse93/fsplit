@@ -48,11 +48,11 @@ func (f *failingStore) CreateGroup(context.Context, string, []byte, []store.NewE
 	return store.CreateGroupResult{}, f.err
 }
 
-func (f *failingStore) ListEvents(context.Context, string, []byte, int64, int) (store.ListEventsResult, error) {
+func (f *failingStore) ListEvents(context.Context, string, []byte, int64, int, store.KnownPosition) (store.ListEventsResult, error) {
 	return store.ListEventsResult{}, f.err
 }
 
-func (f *failingStore) AppendEvents(context.Context, string, []byte, []store.NewEvent) (store.AppendEventsResult, error) {
+func (f *failingStore) AppendEvents(context.Context, string, []byte, []store.NewEvent, store.KnownPosition) (store.AppendEventsResult, error) {
 	return store.AppendEventsResult{}, f.err
 }
 
@@ -252,6 +252,138 @@ func TestCreateGroupIdempotencyAndConflict(t *testing.T) {
 	}
 	if code, _ := decodeAPIError(t, conflictEventRec); code != "group_conflict" {
 		t.Fatalf("error code = %q, want group_conflict", code)
+	}
+}
+
+func TestHistoryPositionContract(t *testing.T) {
+	clk := newFakeClock(time.Unix(1_700_000_000, 0))
+	h := newTestServerWithSQLite(t, 24*time.Hour, clk)
+	groupID := makeGroupID(0x31)
+	token := makeAccessToken(0x32)
+	firstEvent := makeEventMap(31, 32)
+
+	createRec := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups", token, map[string]any{
+		"groupId": groupID,
+		"events":  []any{firstEvent},
+	})
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("create status = %d, want 201; body = %s", createRec.Code, createRec.Body.String())
+	}
+	var createBody struct {
+		Accepted []struct {
+			Seq     int64  `json:"seq"`
+			SeqMark string `json:"seqMark"`
+		} `json:"accepted"`
+	}
+	if err := json.Unmarshal(createRec.Body.Bytes(), &createBody); err != nil {
+		t.Fatalf("decode create response: %v", err)
+	}
+	if len(createBody.Accepted) != 1 || createBody.Accepted[0].Seq != 1 {
+		t.Fatalf("create accepted = %+v, want one event at seq 1", createBody.Accepted)
+	}
+	mark, err := base64.RawURLEncoding.Strict().DecodeString(createBody.Accepted[0].SeqMark)
+	if err != nil || len(mark) != store.SeqMarkBytes {
+		t.Fatalf("create seqMark %q is not 16-byte Base64URL", createBody.Accepted[0].SeqMark)
+	}
+
+	omittedList := doJSONRequest(t, h, http.MethodGet,
+		"/api/v1/groups/"+groupID+"/events?after=0", token, nil)
+	zeroList := doJSONRequest(t, h, http.MethodGet,
+		"/api/v1/groups/"+groupID+"/events?after=0&knownSeq=0", token, nil)
+	if omittedList.Code != http.StatusOK || zeroList.Code != http.StatusOK ||
+		!bytes.Equal(omittedList.Body.Bytes(), zeroList.Body.Bytes()) {
+		t.Fatalf("unanchored pulls differ: omitted = %d %s, zero = %d %s",
+			omittedList.Code, omittedList.Body.String(), zeroList.Code, zeroList.Body.String())
+	}
+
+	omittedPush := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups/"+groupID+"/events", token,
+		map[string]any{"events": []any{firstEvent}})
+	zeroPush := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups/"+groupID+"/events", token,
+		map[string]any{"events": []any{firstEvent}, "knownPosition": map[string]any{"seq": 0}})
+	if omittedPush.Code != http.StatusOK || zeroPush.Code != http.StatusOK ||
+		!bytes.Equal(omittedPush.Body.Bytes(), zeroPush.Body.Bytes()) {
+		t.Fatalf("unanchored pushes differ: omitted = %d %s, zero = %d %s",
+			omittedPush.Code, omittedPush.Body.String(), zeroPush.Code, zeroPush.Body.String())
+	}
+
+	listTarget := "/api/v1/groups/" + groupID + "/events?after=0&knownSeq=1&knownSeqMark=" + createBody.Accepted[0].SeqMark
+	listRec := doJSONRequest(t, h, http.MethodGet, listTarget, token, nil)
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("list status = %d, want 200; body = %s", listRec.Code, listRec.Body.String())
+	}
+	var listBody struct {
+		Events []struct {
+			Seq     int64  `json:"seq"`
+			SeqMark string `json:"seqMark"`
+		} `json:"events"`
+	}
+	if err := json.Unmarshal(listRec.Body.Bytes(), &listBody); err != nil {
+		t.Fatalf("decode list response: %v", err)
+	}
+	if len(listBody.Events) != 1 || listBody.Events[0].SeqMark != createBody.Accepted[0].SeqMark {
+		t.Fatalf("list seqMarks = %+v, want create seqMark %q", listBody.Events, createBody.Accepted[0].SeqMark)
+	}
+
+	wrongSeqMark := append([]byte(nil), mark...)
+	wrongSeqMark[0] ^= 0xff
+	encodedWrongMark := base64.RawURLEncoding.EncodeToString(wrongSeqMark)
+	conflictList := doJSONRequest(t, h, http.MethodGet,
+		"/api/v1/groups/"+groupID+"/events?after=0&knownSeq=1&knownSeqMark="+encodedWrongMark,
+		token, nil)
+	if conflictList.Code != http.StatusConflict {
+		t.Fatalf("wrong-mark pull status = %d, want 409", conflictList.Code)
+	}
+	if code, _ := decodeAPIError(t, conflictList); code != "history_conflict" {
+		t.Fatalf("wrong-mark pull code = %q, want history_conflict", code)
+	}
+
+	secondEvent := makeEventMap(32, 32)
+	pushBody := map[string]any{
+		"events": []any{secondEvent},
+		"knownPosition": map[string]any{
+			"seq":     1,
+			"seqMark": encodedWrongMark,
+		},
+	}
+	conflictPush := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups/"+groupID+"/events", token, pushBody)
+	if conflictPush.Code != http.StatusConflict {
+		t.Fatalf("wrong-mark push status = %d, want 409", conflictPush.Code)
+	}
+	if code, _ := decodeAPIError(t, conflictPush); code != "history_conflict" {
+		t.Fatalf("wrong-mark push code = %q, want history_conflict", code)
+	}
+
+	pushBody["knownPosition"] = map[string]any{
+		"seq":     1,
+		"seqMark": createBody.Accepted[0].SeqMark,
+	}
+	pushRec := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups/"+groupID+"/events", token, pushBody)
+	if pushRec.Code != http.StatusOK {
+		t.Fatalf("valid push status = %d, want 200; body = %s", pushRec.Code, pushRec.Body.String())
+	}
+	var pushResponse struct {
+		Accepted []struct {
+			Seq     int64  `json:"seq"`
+			SeqMark string `json:"seqMark"`
+		} `json:"accepted"`
+	}
+	if err := json.Unmarshal(pushRec.Body.Bytes(), &pushResponse); err != nil {
+		t.Fatalf("decode push response: %v", err)
+	}
+	if len(pushResponse.Accepted) != 1 || pushResponse.Accepted[0].Seq != 2 {
+		t.Fatalf("push accepted = %+v, want one event at seq 2", pushResponse.Accepted)
+	}
+	decoded, err := base64.RawURLEncoding.Strict().DecodeString(pushResponse.Accepted[0].SeqMark)
+	if err != nil || len(decoded) != store.SeqMarkBytes {
+		t.Fatalf("push seqMark %q is not 16-byte Base64URL", pushResponse.Accepted[0].SeqMark)
+	}
+
+	invalidKnownPosition := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups/"+groupID+"/events", token, map[string]any{
+		"events":        []any{makeEventMap(33, 32)},
+		"knownPosition": map[string]any{"seq": 0, "seqMark": createBody.Accepted[0].SeqMark},
+	})
+	if invalidKnownPosition.Code != http.StatusBadRequest {
+		t.Fatalf("position-zero-with-mark status = %d, want 400", invalidKnownPosition.Code)
 	}
 }
 
@@ -540,6 +672,10 @@ func TestGroupEventLimitEnforcement(t *testing.T) {
 		HasMore      bool  `json:"hasMore"`
 		LimitReached bool  `json:"limitReached"`
 	}
+	type appendResp struct {
+		LastSeq      int64 `json:"lastSeq"`
+		LimitReached bool  `json:"limitReached"`
+	}
 
 	// Creating a group with more events than the limit fails atomically with 409 group_event_limit_reached.
 	overCreateRec := doJSONRequest(t, h, http.MethodPost, "/api/v1/groups", token, map[string]any{
@@ -590,6 +726,13 @@ func TestGroupEventLimitEnforcement(t *testing.T) {
 	})
 	if exactRec.Code != http.StatusOK {
 		t.Fatalf("exact-limit append status = %d, want %d; body = %s", exactRec.Code, http.StatusOK, exactRec.Body.String())
+	}
+	var exactResp appendResp
+	if err := json.Unmarshal(exactRec.Body.Bytes(), &exactResp); err != nil {
+		t.Fatalf("decode exact-limit append response: %v", err)
+	}
+	if !exactResp.LimitReached || exactResp.LastSeq != 3 {
+		t.Fatalf("exact-limit append response = %+v, want LimitReached=true LastSeq=3", exactResp)
 	}
 
 	// At limit: GET remains readable and reports limitReached: true.

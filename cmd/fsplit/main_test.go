@@ -40,7 +40,7 @@ func TestOpenStorePassesGroupMaxEvents(t *testing.T) {
 		t.Fatalf("CreateGroup() error = %v", err)
 	}
 
-	listed, err := st.ListEvents(ctx, "grp-limit", tokenHash, 0, 10)
+	listed, err := st.ListEvents(ctx, "grp-limit", tokenHash, 0, 10, store.KnownPosition{})
 	if err != nil {
 		t.Fatalf("ListEvents() error = %v", err)
 	}
@@ -50,7 +50,7 @@ func TestOpenStorePassesGroupMaxEvents(t *testing.T) {
 
 	if _, err := st.AppendEvents(ctx, "grp-limit", tokenHash, []store.NewEvent{
 		{EventID: "e3", ProtocolVersion: 1, IV: []byte("iv3"), Payload: []byte("p3")},
-	}); !errors.Is(err, store.ErrGroupEventLimitReached) {
+	}, store.KnownPosition{}); !errors.Is(err, store.ErrGroupEventLimitReached) {
 		t.Fatalf("AppendEvents(over limit) err = %v, want ErrGroupEventLimitReached", err)
 	}
 }

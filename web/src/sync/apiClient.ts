@@ -47,18 +47,33 @@ export class ApiError extends Error {
   get isEventLimitReached(): boolean {
     return this.kind === 'http' && this.status === 409 && this.code === 'group_event_limit_reached';
   }
+
+  get isHistoryConflict(): boolean {
+    return this.kind === 'http' && this.status === 409 && this.code === 'history_conflict';
+  }
 }
 
 export interface ServerEventEnvelope extends EncryptedEventEnvelope {
   readonly seq: number;
+  readonly seqMark: string;
+}
+
+export interface KnownPosition {
+  readonly seq: number;
+  readonly seqMark?: string;
+}
+
+export interface PositionedAcceptedServerEvent extends AcceptedServerEvent {
+  readonly seqMark: string;
 }
 
 export interface CreateGroupApiResponse {
   readonly created: boolean;
   readonly groupId: string;
-  readonly accepted: readonly AcceptedServerEvent[];
+  readonly accepted: readonly PositionedAcceptedServerEvent[];
   readonly lastSeq: number;
   readonly lastActivityAt: number;
+  readonly limitReached?: boolean;
 }
 
 export interface ListEventsApiResponse {
@@ -75,9 +90,10 @@ export interface MetaLimitsResponse {
 }
 
 export interface AppendEventsApiResponse {
-  readonly accepted: readonly AcceptedServerEvent[];
+  readonly accepted: readonly PositionedAcceptedServerEvent[];
   readonly lastSeq: number;
   readonly lastActivityAt: number;
+  readonly limitReached?: boolean;
 }
 
 export interface ServerAnnouncement {
@@ -109,11 +125,13 @@ export interface FsplitApiClient {
     accessToken: string,
     afterSeq: number,
     limit?: number,
+    knownPosition?: KnownPosition,
   ): Promise<ListEventsApiResponse>;
   appendEvents(
     groupId: string,
     accessToken: string,
     events: readonly EncryptedEventEnvelope[],
+    knownPosition?: KnownPosition,
   ): Promise<AppendEventsApiResponse>;
   fetchMeta(): Promise<MetaApiResponse>;
 }
@@ -152,8 +170,11 @@ export function serializeCreateGroupBody(
 /**
  * Serializes the JSON request body for `POST /api/v1/groups/{groupId}/events`.
  */
-export function serializeAppendEventsBody(events: readonly EncryptedEventEnvelope[]): string {
-  return JSON.stringify({ events: events.map(toWireEnvelope) });
+export function serializeAppendEventsBody(
+  events: readonly EncryptedEventEnvelope[],
+  knownPosition: KnownPosition = { seq: 0 },
+): string {
+  return JSON.stringify({ events: events.map(toWireEnvelope), knownPosition });
 }
 
 /**
@@ -163,11 +184,12 @@ export function serializeAppendEventsBody(events: readonly EncryptedEventEnvelop
 export function measurePushBodyBytes(
   events: readonly EncryptedEventEnvelope[],
   groupId?: string,
+  knownPosition: KnownPosition = { seq: 0 },
 ): number {
   const body =
     groupId !== undefined
       ? serializeCreateGroupBody(groupId, events)
-      : serializeAppendEventsBody(events);
+      : serializeAppendEventsBody(events, knownPosition);
   return utf8ByteLength(body);
 }
 
@@ -181,6 +203,7 @@ export function selectPushEventBatch<T extends EncryptedEventEnvelope>(
   maxEvents: number = MAX_EVENTS_PER_PUSH,
   maxBodyBytes: number = MAX_PUSH_BODY_BYTES,
   groupId?: string,
+  knownPosition: KnownPosition = { seq: 0 },
 ): T[] {
   if (events.length === 0) {
     return [];
@@ -188,7 +211,7 @@ export function selectPushEventBatch<T extends EncryptedEventEnvelope>(
 
   const eventCap = Math.max(1, Math.floor(maxEvents));
   const limit = Math.min(events.length, eventCap);
-  const baseBytes = measurePushBodyBytes([], groupId);
+  const baseBytes = measurePushBodyBytes([], groupId, knownPosition);
 
   const batch: T[] = [];
   let currentBytes = baseBytes;
@@ -326,9 +349,10 @@ export class FetchApiClient implements FsplitApiClient {
 
     const data = (await response.json()) as {
       groupId: string;
-      accepted: AcceptedServerEvent[];
+      accepted: PositionedAcceptedServerEvent[];
       lastSeq: number;
       lastActivityAt: number;
+      limitReached?: boolean;
     };
 
     return {
@@ -337,6 +361,7 @@ export class FetchApiClient implements FsplitApiClient {
       accepted: data.accepted,
       lastSeq: data.lastSeq,
       lastActivityAt: data.lastActivityAt,
+      limitReached: data.limitReached,
     };
   }
 
@@ -345,10 +370,15 @@ export class FetchApiClient implements FsplitApiClient {
     accessToken: string,
     afterSeq: number,
     limit: number = DEFAULT_PULL_LIMIT,
+    knownPosition: KnownPosition = { seq: 0 },
   ): Promise<ListEventsApiResponse> {
     const encodedId = encodeURIComponent(groupId);
+    const knownSeqMark =
+      knownPosition.seq > 0 && knownPosition.seqMark
+        ? `&knownSeqMark=${encodeURIComponent(knownPosition.seqMark)}`
+        : '';
     const response = await this.request(
-      `/api/v1/groups/${encodedId}/events?after=${afterSeq}&limit=${limit}`,
+      `/api/v1/groups/${encodedId}/events?after=${afterSeq}&limit=${limit}&knownSeq=${knownPosition.seq}${knownSeqMark}`,
       {
         method: 'GET',
         headers: {
@@ -364,6 +394,7 @@ export class FetchApiClient implements FsplitApiClient {
     groupId: string,
     accessToken: string,
     events: readonly EncryptedEventEnvelope[],
+    knownPosition: KnownPosition = { seq: 0 },
   ): Promise<AppendEventsApiResponse> {
     const encodedId = encodeURIComponent(groupId);
     const response = await this.request(`/api/v1/groups/${encodedId}/events`, {
@@ -372,7 +403,7 @@ export class FetchApiClient implements FsplitApiClient {
         Authorization: `Bearer ${accessToken}`,
         'Content-Type': 'application/json',
       },
-      body: serializeAppendEventsBody(events),
+      body: serializeAppendEventsBody(events, knownPosition),
     });
 
     return (await response.json()) as AppendEventsApiResponse;

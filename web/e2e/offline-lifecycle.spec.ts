@@ -9,79 +9,83 @@ import {
   waitForHeaderStatus,
 } from './helpers';
 
-test('handles offline group creation (local_pending), share warning, and not_found recovery', async ({
-  browser,
-  context: contextA,
-  page: pageA,
-}, testInfo) => {
-  const errorsA = attachErrorCollectors(pageA);
+test.describe(() => {
+  test.use({ serviceWorkers: 'allow' });
 
-  await pageA.goto('/');
-  await waitForControllingServiceWorker(pageA);
+  test('handles offline group creation (local_pending), share warning, and not_found recovery', async ({
+    browser,
+    context: contextA,
+    page: pageA,
+  }, testInfo) => {
+    const errorsA = attachErrorCollectors(pageA);
 
-  // Create a group and an expense completely offline.
-  await contextA.setOffline(true);
-  const groupUrl = await createGroup(pageA, {
-    name: 'Offline Created Group',
-    selfName: 'Alex',
-    otherParticipants: ['Sam'],
-  });
-  await waitForHeaderStatus(pageA, /Local only/);
+    await pageA.goto('/');
+    await waitForControllingServiceWorker(pageA);
 
-  await addExpense(pageA, { amount: '12.00', description: 'Offline Coffee' });
+    // Create a group and an expense completely offline.
+    await contextA.setOffline(true);
+    const groupUrl = await createGroup(pageA, {
+      name: 'Offline Created Group',
+      selfName: 'Alex',
+      otherParticipants: ['Sam'],
+    });
+    await waitForHeaderStatus(pageA, /Local only/);
 
-  // Open Share dialog while still local_pending and verify warning + offline retry feedback.
-  await pageA.getByRole('button', { name: 'Share group' }).click();
-  const shareDialog = pageA.getByRole('dialog', { name: 'Share group' });
-  await expect(shareDialog).toBeVisible();
-  await expect(shareDialog.getByRole('alert')).toContainText('Not synced yet');
-  await expect(shareDialog.getByLabel('Group link')).toHaveValue(groupUrl);
-  await expect(
-    shareDialog.getByRole('img', { name: 'QR code for group Offline Created Group' }),
-  ).toBeVisible();
+    await addExpense(pageA, { amount: '12.00', description: 'Offline Coffee' });
 
-  await shareDialog.getByRole('button', { name: 'Sync now' }).click();
-  await expect(shareDialog.getByText(/Still unable to reach the server/)).toBeVisible();
-
-  // Device B opens the link before Device A has ever synced -> must see not_found screen.
-  const contextB = await createDeviceContext(browser, testInfo);
-  try {
-    const pageB = await contextB.newPage();
-    const errorsB = attachErrorCollectors(pageB);
-
-    await pageB.goto(groupUrl);
-    await expect(pageB.getByRole('heading', { name: 'Group not found' })).toBeVisible();
+    // Open Share dialog while still local_pending and verify warning + offline retry feedback.
+    await pageA.getByRole('button', { name: 'Share group' }).click();
+    const shareDialog = pageA.getByRole('dialog', { name: 'Share group' });
+    await expect(shareDialog).toBeVisible();
+    await expect(shareDialog.getByRole('alert')).toContainText('Not synced yet');
+    await expect(shareDialog.getByLabel('Group link')).toHaveValue(groupUrl);
     await expect(
-      pageB.getByText('The person who created the group has not synced online yet.'),
+      shareDialog.getByRole('img', { name: 'QR code for group Offline Created Group' }),
     ).toBeVisible();
 
-    // Device A reconnects; Share dialog should clear the warning and show the synced notice.
-    await contextA.setOffline(false);
-    await expect(
-      shareDialog.getByText('Group synchronized. The link is now active for others.'),
-    ).toBeVisible({ timeout: 10_000 });
-    await expect(shareDialog.getByRole('alert')).toHaveCount(0);
+    await shareDialog.getByRole('button', { name: 'Sync now' }).click();
+    await expect(shareDialog.getByText(/Still unable to reach the server/)).toBeVisible();
 
-    await shareDialog.getByRole('button', { name: 'Close' }).click();
-    await expect(shareDialog).toBeHidden();
-    await waitForHeaderStatus(pageA, 'Synced');
+    // Device B opens the link before Device A has ever synced -> must see not_found screen.
+    const contextB = await createDeviceContext(browser, testInfo);
+    try {
+      const pageB = await contextB.newPage();
+      const errorsB = attachErrorCollectors(pageB);
 
-    // Device B clicks "Try again" and now receives the group including the offline expense.
-    await pageB.getByRole('button', { name: 'Try again' }).click();
-    const identityDialog = pageB.getByRole('dialog', { name: 'Who are you?' });
-    await expect(identityDialog).toBeVisible();
-    await identityDialog.getByRole('button', { name: 'Sam' }).click();
-    await expect(identityDialog).toBeHidden();
+      await pageB.goto(groupUrl);
+      await expect(pageB.getByRole('heading', { name: 'Group not found' })).toBeVisible();
+      await expect(
+        pageB.getByText('The person who created the group has not synced online yet.'),
+      ).toBeVisible();
 
-    await expect(pageB.getByRole('heading', { name: 'Offline Created Group' })).toBeVisible();
-    await expect(pageB.getByText('Offline Coffee')).toBeVisible();
+      // Device A reconnects; Share dialog should clear the warning and show the synced notice.
+      await contextA.setOffline(false);
+      await expect(
+        shareDialog.getByText('Group synchronized. The link is now active for others.'),
+      ).toBeVisible({ timeout: 10_000 });
+      await expect(shareDialog.getByRole('alert')).toHaveCount(0);
 
-    errorsB.expectNoPageErrors();
-  } finally {
-    await contextB.close();
-  }
+      await shareDialog.getByRole('button', { name: 'Close' }).click();
+      await expect(shareDialog).toBeHidden();
+      await waitForHeaderStatus(pageA, 'Synced');
 
-  errorsA.expectNoPageErrors();
+      // Device B clicks "Try again" and now receives the group including the offline expense.
+      await pageB.getByRole('button', { name: 'Try again' }).click();
+      const identityDialog = pageB.getByRole('dialog', { name: 'Who are you?' });
+      await expect(identityDialog).toBeVisible();
+      await identityDialog.getByRole('button', { name: 'Sam' }).click();
+      await expect(identityDialog).toBeHidden();
+
+      await expect(pageB.getByRole('heading', { name: 'Offline Created Group' })).toBeVisible();
+      await expect(pageB.getByText('Offline Coffee')).toBeVisible();
+
+      errorsB.expectNoPageErrors();
+    } finally {
+      await contextB.close();
+    }
+
+    errorsA.expectNoPageErrors();
+  });
 });
 
 test('transitions expired groups to read-only, prevents zombie recreation, and allows local removal', async ({
@@ -115,7 +119,7 @@ test('transitions expired groups to read-only, prevents zombie recreation, and a
   await expect(pageA.getByText('Group is read-only', { exact: true })).toBeVisible();
   await expect(
     pageA.getByText(
-      'This group is read-only because it expired on the server or reached its event limit. Local entries remain available to view.',
+      'This group no longer exists on the server. Local entries remain available to view.',
     ),
   ).toBeVisible();
 

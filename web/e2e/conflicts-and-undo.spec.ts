@@ -238,7 +238,7 @@ test('supports undo after deleting an expense and persists permanent deletes aft
   errorsA.expectNoErrors();
 });
 
-test('deleted participant selection leaves modal usable', async ({
+test('deleted participant is removed from the open modal without blocking selection', async ({
   browser,
   page: pageA,
 }, testInfo) => {
@@ -291,10 +291,7 @@ test('deleted participant selection leaves modal usable', async ({
     await expect(identityDialogB2.getByRole('button', { name: 'Charlie' })).toHaveCount(0);
     await waitForHeaderStatus(pageB2, 'Synced');
 
-    // Page 1 now clicks the stale, concurrently deleted Charlie button.
-    await identityDialogB1.getByRole('button', { name: 'Charlie' }).click();
-
-    // The modal must refresh to drop Charlie and keep all controls usable (not stuck in submitting).
+    // The cross-tab sync notification refreshes the open modal and removes Charlie.
     await expect(identityDialogB1).toBeVisible();
     await expect(identityDialogB1.getByRole('button', { name: 'Charlie' })).toHaveCount(0);
     await expect(identityDialogB1.getByRole('button', { name: 'Alex' })).toBeEnabled();

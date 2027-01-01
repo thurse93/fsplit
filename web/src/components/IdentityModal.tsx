@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'preact/hooks';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { MAX_ACTIVE_PARTICIPANTS, MAX_PARTICIPANT_NAME_LENGTH, type Participant } from '../domain';
 import { useI18n } from '../i18n';
 import {
@@ -11,8 +11,11 @@ export interface IdentityModalProps {
   readonly open: boolean;
   readonly groupName: string;
   readonly participants: readonly Participant[];
-  readonly onSelectParticipant: (participantId: string) => Promise<void>;
-  readonly onCreateAndSelectSelf: (name: string) => Promise<void>;
+  readonly readOnly?: boolean;
+  readonly historyGeneration: number;
+  readonly staleEdit: boolean;
+  readonly onSelectParticipant: (participantId: string, generation: number) => Promise<void>;
+  readonly onCreateAndSelectSelf: (name: string, generation: number) => Promise<void>;
   readonly onBackToOverview: () => void;
 }
 
@@ -36,6 +39,9 @@ export function IdentityModal({
   open,
   groupName,
   participants,
+  readOnly = false,
+  historyGeneration,
+  staleEdit,
   onSelectParticipant,
   onCreateAndSelectSelf,
   onBackToOverview,
@@ -49,6 +55,7 @@ export function IdentityModal({
   const dialogRef = useRef<HTMLDivElement>(null);
   const newNameInputRef = useRef<HTMLInputElement>(null);
   const mountedRef = useRef(true);
+  const sessionGenerationRef = useRef(historyGeneration);
 
   const [newName, setNewName] = useState('');
   const [nameError, setNameError] = useState<AddParticipantValidationError | null>(null);
@@ -56,6 +63,10 @@ export function IdentityModal({
   const [submitting, setSubmitting] = useState(false);
 
   const atLimit = participants.length >= MAX_ACTIVE_PARTICIPANTS;
+
+  useLayoutEffect(() => {
+    if (open) sessionGenerationRef.current = historyGeneration;
+  }, [open]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -140,7 +151,7 @@ export function IdentityModal({
     setSubmitting(true);
     setActionError(null);
     try {
-      await onSelectParticipant(participantId);
+      await onSelectParticipant(participantId, sessionGenerationRef.current);
     } catch {
       if (mountedRef.current) {
         setActionError(t('identity.saveError'));
@@ -164,7 +175,7 @@ export function IdentityModal({
 
   const handleCreateSelf = async (event: Event) => {
     event.preventDefault();
-    if (submitting) return;
+    if (submitting || readOnly) return;
 
     const validationError = validateAddParticipant(newName, participants.length);
     if (validationError) {
@@ -176,7 +187,7 @@ export function IdentityModal({
     setSubmitting(true);
     setActionError(null);
     try {
-      await onCreateAndSelectSelf(newName.trim());
+      await onCreateAndSelectSelf(newName.trim(), sessionGenerationRef.current);
     } catch {
       if (mountedRef.current) {
         setActionError(t('identity.saveError'));
@@ -224,6 +235,14 @@ export function IdentityModal({
         </div>
 
         <div class="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+          {staleEdit ? (
+            <p
+              role="alert"
+              class="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-start text-xs text-amber-950 dark:border-amber-700 dark:bg-amber-950/35 dark:text-amber-200"
+            >
+              {t('group.staleEditNotice')}
+            </p>
+          ) : null}
           {actionError ? (
             <div
               role="alert"
@@ -256,7 +275,11 @@ export function IdentityModal({
               {t('identity.notListedHeading')}
             </h3>
 
-            {atLimit ? (
+            {readOnly ? (
+              <p class="mt-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950/50 dark:text-zinc-400">
+                {t('identity.readOnlyCreateDisabled')}
+              </p>
+            ) : atLimit ? (
               <p class="mt-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950/50 dark:text-zinc-400">
                 {t('identity.limitReached', { max: MAX_ACTIVE_PARTICIPANTS })}
               </p>
