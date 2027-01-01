@@ -28,7 +28,6 @@ export default defineConfig({
   globalTeardown: './e2e/globalTeardown.ts',
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
-  retries: process.env.CI ? 2 : 0,
   workers: process.env.CI ? 1 : undefined,
   timeout: process.env.CI ? 60_000 : 30_000,
   expect: {
@@ -52,6 +51,7 @@ export default defineConfig({
         // Verify the mobile-first layout on a compact phone viewport (390x844).
         viewport: { width: 390, height: 844 },
       },
+      retries: 0,
     },
     {
       name: 'webkit',
@@ -60,6 +60,7 @@ export default defineConfig({
         // Verify WebCrypto, IndexedDB, and core flows on WebKit with a compact phone viewport.
         viewport: { width: 390, height: 844 },
       },
+      retries: 2,
     },
   ],
   webServer: {
