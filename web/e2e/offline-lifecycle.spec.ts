@@ -115,7 +115,7 @@ test('transitions expired groups to read-only, prevents zombie recreation, and a
   await expect(pageA.getByText('Group is read-only', { exact: true })).toBeVisible();
   await expect(
     pageA.getByText(
-      'This group is read-only because it expired on the server or reached its event limit. Local entries remain available to view.',
+      'This group no longer exists on the server. Local entries remain available to view.',
     ),
   ).toBeVisible();
 

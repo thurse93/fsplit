@@ -190,7 +190,7 @@ export function GroupScreen({
       if (syncRunRef.current === runId && outcome && !reloadFailed) {
         if (outcome.status === 'synced' && (outcome.skippedCorruptCount ?? 0) > 0) {
           const skipped = outcome.skippedCorruptCount ?? 0;
-          setCorruptWarningCount((prev) => prev + skipped);
+          setCorruptWarningCount((prev) => Math.max(prev, skipped));
         }
         setOperationFailed(false);
         setLastOutcome(outcome);
