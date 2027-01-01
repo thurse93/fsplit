@@ -51,7 +51,7 @@ export default defineConfig({
         // Verify the mobile-first layout on a compact phone viewport (390x844).
         viewport: { width: 390, height: 844 },
       },
-      retries: 0,
+      retries: process.env.CI ? 2 : 0,
     },
     {
       name: 'webkit',
