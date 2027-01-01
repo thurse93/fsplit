@@ -50,6 +50,7 @@ type storeTestEnv struct {
 	store             Store
 	queryLastActivity func(t *testing.T, groupID string) int64
 	countEvents       func(t *testing.T, groupID string) int
+	resetGroup        func(t *testing.T, groupID string)
 }
 
 type storeFactoryOptions struct {
@@ -92,6 +93,9 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		if !res.Created || res.LastSeq != 1 || len(res.Accepted) != 1 || res.Accepted[0].Seq != 1 {
 			t.Fatalf("CreateGroup() = %+v, want Created=true LastSeq=1", res)
 		}
+		if len(res.Accepted[0].SeqMark) != SeqMarkBytes {
+			t.Fatalf("CreateGroup() mark length = %d, want %d", len(res.Accepted[0].SeqMark), SeqMarkBytes)
+		}
 		if res.LastActivityAt != start.Unix() {
 			t.Fatalf("CreateGroup() LastActivityAt = %d, want %d", res.LastActivityAt, start.Unix())
 		}
@@ -104,6 +108,9 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		}
 		if dupRetry.Created || dupRetry.LastSeq != 1 || len(dupRetry.Accepted) != 1 || dupRetry.Accepted[0].Seq != 1 {
 			t.Fatalf("CreateGroup(dup retry) = %+v, want Created=false LastSeq=1", dupRetry)
+		}
+		if !bytes.Equal(dupRetry.Accepted[0].SeqMark, res.Accepted[0].SeqMark) {
+			t.Fatalf("CreateGroup(dup retry) mark = %x, want original %x", dupRetry.Accepted[0].SeqMark, res.Accepted[0].SeqMark)
 		}
 		if got := env.queryLastActivity(t, "grp-1"); got != start.Unix() {
 			t.Fatalf("last_activity_at after pure duplicate CreateGroup = %d, want %d", got, start.Unix())
@@ -127,6 +134,12 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		}
 		if len(retryRes.Accepted) != 2 || retryRes.Accepted[0].Seq != 1 || retryRes.Accepted[1].Seq != 2 {
 			t.Fatalf("retry Accepted = %+v, want seq 1 and 2", retryRes.Accepted)
+		}
+		if !bytes.Equal(retryRes.Accepted[0].SeqMark, res.Accepted[0].SeqMark) {
+			t.Fatalf("CreateGroup(retry) initial mark = %x, want original %x", retryRes.Accepted[0].SeqMark, res.Accepted[0].SeqMark)
+		}
+		if len(retryRes.Accepted[1].SeqMark) != SeqMarkBytes {
+			t.Fatalf("CreateGroup(retry) added mark length = %d, want %d", len(retryRes.Accepted[1].SeqMark), SeqMarkBytes)
 		}
 		if got := env.queryLastActivity(t, "grp-1"); got != wantRetryActivity {
 			t.Fatalf("last_activity_at after retry with new event = %d, want %d", got, wantRetryActivity)
@@ -201,6 +214,9 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		if len(p1.Events) != 2 || !p1.HasMore || p1.LastSeq != 3 {
 			t.Fatalf("page 1 = %+v, want 2 events, HasMore=true, LastSeq=3", p1)
 		}
+		if len(p1.Events[0].SeqMark) != SeqMarkBytes || len(p1.Events[1].SeqMark) != SeqMarkBytes {
+			t.Fatalf("page 1 marks have invalid lengths: [%d %d]", len(p1.Events[0].SeqMark), len(p1.Events[1].SeqMark))
+		}
 		wantE1 := Event{Seq: 1, EventID: "e1", ProtocolVersion: 1, IV: iv1, Payload: payload1}
 		wantE2 := Event{Seq: 2, EventID: "e2", ProtocolVersion: 1, IV: iv2, Payload: payload2}
 		if !eventEqual(p1.Events[0], wantE1) || !eventEqual(p1.Events[1], wantE2) {
@@ -216,6 +232,9 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		if len(p2.Events) != 1 || p2.HasMore || p2.LastSeq != 3 || !eventEqual(p2.Events[0], wantE3) {
 			t.Fatalf("page 2 = %+v, want 1 event (e3, seq=3), HasMore=false, LastSeq=3", p2)
 		}
+		if len(p2.Events[0].SeqMark) != SeqMarkBytes {
+			t.Fatalf("page 2 mark length = %d, want %d", len(p2.Events[0].SeqMark), SeqMarkBytes)
+		}
 
 		// Empty page after lastSeq returns a non-nil empty slice.
 		p3, err := st.ListEvents(ctx, "grp-page", token, 3, 2)
@@ -224,6 +243,75 @@ func runStoreContractTests(t *testing.T, open storeFactory) {
 		}
 		if p3.Events == nil || len(p3.Events) != 0 || p3.HasMore || p3.LastSeq != 3 {
 			t.Fatalf("page 3 = %+v, want empty non-nil slice, HasMore=false, LastSeq=3", p3)
+		}
+	})
+
+	t.Run("KnownPositionConflictAndReissuedSequence", func(t *testing.T) {
+		ctx := context.Background()
+		clk := newFakeClock(time.Unix(1_700_000_000, 0))
+		env := open(t, storeFactoryOptions{Clock: clk})
+		st := env.store
+		token := testTokenHash("position-token")
+		original := NewEvent{EventID: "position-event", ProtocolVersion: 1, IV: []byte("iv"), Payload: []byte("payload")}
+
+		created, err := st.CreateGroup(ctx, "grp-position", token, []NewEvent{original})
+		if err != nil {
+			t.Fatalf("CreateGroup() error = %v", err)
+		}
+		known := KnownPosition{Seq: 1, SeqMark: created.Accepted[0].SeqMark}
+		if _, err := st.ListEvents(ctx, "grp-position", token, 0, 10, known); err != nil {
+			t.Fatalf("ListEvents(valid position) error = %v", err)
+		}
+
+		wrongSeqMark := append([]byte(nil), known.SeqMark...)
+		wrongSeqMark[0] ^= 0xff
+		wrong := KnownPosition{Seq: known.Seq, SeqMark: wrongSeqMark}
+		if _, err := st.ListEvents(ctx, "grp-position", token, 0, 10, wrong); !errors.Is(err, ErrHistoryConflict) {
+			t.Fatalf("ListEvents(wrong mark) err = %v, want ErrHistoryConflict", err)
+		}
+		if _, err := st.ListEvents(ctx, "grp-position", token, 0, 10, KnownPosition{Seq: 2, SeqMark: known.SeqMark}); !errors.Is(err, ErrHistoryConflict) {
+			t.Fatalf("ListEvents(missing position) err = %v, want ErrHistoryConflict", err)
+		}
+
+		next := NewEvent{EventID: "position-event-2", ProtocolVersion: 1, IV: []byte("iv2"), Payload: []byte("payload2")}
+		appended, err := st.AppendEvents(ctx, "grp-position", token, []NewEvent{next}, known)
+		if err != nil {
+			t.Fatalf("AppendEvents(valid position) error = %v", err)
+		}
+		if len(appended.Accepted) != 1 || len(appended.Accepted[0].SeqMark) != SeqMarkBytes {
+			t.Fatalf("AppendEvents(valid position) accepted = %+v, want a 16-byte mark", appended.Accepted)
+		}
+
+		staleHigher := KnownPosition{Seq: appended.Accepted[0].Seq, SeqMark: append([]byte(nil), appended.Accepted[0].SeqMark...)}
+		staleHigher.SeqMark[SeqMarkBytes-1] ^= 0xff
+		rejected := NewEvent{EventID: "must-not-append", ProtocolVersion: 1, IV: []byte("iv3"), Payload: []byte("payload3")}
+		if _, err := st.AppendEvents(ctx, "grp-position", token, []NewEvent{rejected}, staleHigher); !errors.Is(err, ErrHistoryConflict) {
+			t.Fatalf("AppendEvents(wrong higher mark) err = %v, want ErrHistoryConflict", err)
+		}
+		if got := env.countEvents(t, "grp-position"); got != 2 {
+			t.Fatalf("event count after rejected append = %d, want 2", got)
+		}
+
+		if env.resetGroup == nil {
+			t.Fatal("store test environment does not provide resetGroup")
+		}
+		env.resetGroup(t, "grp-position")
+		reissued, err := st.AppendEvents(ctx, "grp-position", token, []NewEvent{original})
+		if err != nil {
+			t.Fatalf("AppendEvents(reissued event) error = %v", err)
+		}
+		if len(reissued.Accepted) != 1 || reissued.Accepted[0].Seq != 1 {
+			t.Fatalf("AppendEvents(reissued event) = %+v, want seq 1", reissued.Accepted)
+		}
+		if bytes.Equal(reissued.Accepted[0].SeqMark, known.SeqMark) {
+			t.Fatalf("reissued sequence reused old seqMark %x", known.SeqMark)
+		}
+		retried, err := st.AppendEvents(ctx, "grp-position", token, []NewEvent{original}, KnownPosition{})
+		if err != nil {
+			t.Fatalf("AppendEvents(idempotent reissue retry) error = %v", err)
+		}
+		if !bytes.Equal(retried.Accepted[0].SeqMark, reissued.Accepted[0].SeqMark) {
+			t.Fatalf("idempotent retry mark = %x, want %x", retried.Accepted[0].SeqMark, reissued.Accepted[0].SeqMark)
 		}
 	})
 

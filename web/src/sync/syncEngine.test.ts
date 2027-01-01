@@ -16,7 +16,7 @@ import {
   measurePushBodyBytes,
   SyncEngine,
 } from './index';
-import { MockServer, nextDbName, SERVER_MAX_BODY_BYTES } from './syncTestFixtures';
+import { MockServer, mockSeqMark, nextDbName, SERVER_MAX_BODY_BYTES } from './syncTestFixtures';
 describe('SyncEngine lifecycle & synchronization', () => {
   let server: MockServer;
   let storageA: FsplitStorage;
@@ -437,6 +437,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
       events: [
         {
           seq: 1,
+          seqMark: mockSeqMark(1),
           eventId: crypto.randomUUID(),
           v: 1,
           iv: 'AAAAAAAAAAAAAAAA',

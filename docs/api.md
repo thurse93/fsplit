@@ -41,6 +41,7 @@ Machine-readable codes include:
 | `payload_too_large` | `413` |
 | `group_conflict` | `409` |
 | `group_event_limit_reached` | `409` |
+| `history_conflict` | `409` |
 | `service_unavailable` | `503` |
 | `internal_error` | `500` |
 
@@ -86,7 +87,13 @@ The request identifies the group and contains the initial encrypted events:
   initial event.
 - `409 group_event_limit_reached` if the batch would exceed the configured limit.
 
-The response contains accepted event IDs and server-assigned sequences:
+Each stored event receives a random, immutable 16-byte `seqMark`. It is encoded
+as unpadded Base64URL and is independent of `eventId`. A `seqMark` stays the
+same for an idempotent retry; if a restore loses an event and the sequence is
+later reused, the new event receives a different mark.
+
+The response contains accepted event IDs, server-assigned sequences, and
+sequence marks:
 
 ```json
 {
@@ -94,7 +101,8 @@ The response contains accepted event IDs and server-assigned sequences:
   "accepted": [
     {
       "eventId": "<UUID>",
-      "seq": 1
+      "seq": 1,
+      "seqMark": "<16-byte Base64URL>"
     }
   ],
   "lastSeq": 1,
@@ -107,7 +115,7 @@ The response contains accepted event IDs and server-assigned sequences:
 ## Pull events
 
 ```http
-GET /api/v1/groups/{groupId}/events?after=0&limit=200
+GET /api/v1/groups/{groupId}/events?after=0&limit=200&knownSeq=0
 Authorization: Bearer <accessToken>
 ```
 
@@ -115,8 +123,14 @@ Query parameters:
 
 - `after`: sequence number after which to return events; default `0`;
 - `limit`: page size from `1` through `200`; default `200`.
+- `knownSeq` and `knownSeqMark`: optional known server position to check. For a
+  positive sequence, `knownSeqMark` must be the 16-byte Base64URL `seqMark`
+  returned by create, pull, or push. Sequence `0` has no mark. An omitted known
+  position means sequence `0`, for a newly opened or imported group.
 
-Reading does not update the group's inactivity timestamp.
+The known position check and returned page observe the same database snapshot.
+Reading does not update the group's inactivity timestamp. A missing position
+or a seqMark mismatch returns `409 history_conflict`.
 
 Response:
 
@@ -126,6 +140,7 @@ Response:
     {
       "seq": 12,
       "eventId": "<UUID>",
+      "seqMark": "<16-byte Base64URL>",
       "v": 1,
       "iv": "<Base64URL>",
       "payload": "<Base64URL>"
@@ -158,18 +173,26 @@ Request:
       "iv": "<Base64URL>",
       "payload": "<Base64URL>"
     }
-  ]
+  ],
+  "knownPosition": {
+    "seq": 12,
+    "seqMark": "<16-byte Base64URL>"
+  }
 }
 ```
 
 - `200 OK` for appended or idempotently retried events;
 - `404 Not Found` for missing, expired, or incorrectly authenticated groups;
 - `409 group_event_limit_reached` if a batch would exceed the event limit;
+- `409 history_conflict` if `knownPosition` is missing from the current history
+  or its mark differs;
 - `400 Bad Request` for malformed events or too many events.
 
 A push updates write inactivity only when at least one new event is stored.
 Already stored event IDs are acknowledged with their existing sequence numbers.
-Successful responses include `lastActivityAt`.
+Accepted events include their seqMarks, including idempotent retries.
+The known position check and append are atomic. Successful responses include
+`lastActivityAt`.
 
 ## Instance metadata
 

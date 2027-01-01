@@ -15,6 +15,15 @@ export function nextDbName(): string {
   return `fsplit_test_sync_${Date.now()}_${dbCounter}`;
 }
 
+export function mockSeqMark(seq: number): string {
+  const bytes = new Uint8Array(16);
+  new DataView(bytes.buffer).setUint32(12, seq);
+  return btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+}
+
 interface MockServerGroup {
   accessToken: string;
   events: ServerEventEnvelope[];
@@ -243,17 +252,22 @@ export class MockServer {
   private appendIdempotent(
     group: MockServerGroup,
     incoming: readonly EncryptedEventEnvelope[],
-  ): { eventId: string; seq: number }[] {
-    const accepted: { eventId: string; seq: number }[] = [];
+  ): { eventId: string; seq: number; seqMark: string }[] {
+    const accepted: { eventId: string; seq: number; seqMark: string }[] = [];
     for (const ev of incoming) {
       const existing = group.events.find((stored) => stored.eventId === ev.eventId);
       if (existing) {
-        accepted.push({ eventId: existing.eventId, seq: existing.seq });
+        accepted.push({
+          eventId: existing.eventId,
+          seq: existing.seq,
+          seqMark: existing.seqMark,
+        });
         continue;
       }
       const nextSeq = group.events.length + 1;
-      group.events.push({ ...ev, seq: nextSeq });
-      accepted.push({ eventId: ev.eventId, seq: nextSeq });
+      const seqMark = mockSeqMark(nextSeq);
+      group.events.push({ ...ev, seq: nextSeq, seqMark });
+      accepted.push({ eventId: ev.eventId, seq: nextSeq, seqMark });
     }
     return accepted;
   }

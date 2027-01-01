@@ -4,6 +4,7 @@ import { encryptEvent } from '../crypto';
 import type { DomainEventPayload } from '../domain';
 import { openFsplitStorage } from '../storage';
 import { ApiError, FsplitApiClient, SyncEngine, type ServerEventEnvelope } from './index';
+import { mockSeqMark } from './syncTestFixtures';
 
 describe('Event limit & expired outbox cleanup lifecycle', () => {
   it('runs a best-effort final pull, clears outbox, reconciles cachedName, and marks expired on 409 group_event_limit_reached during push', async () => {
@@ -17,8 +18,9 @@ describe('Event limit & expired outbox cleanup lifecycle', () => {
         async createGroup(groupId, _token, events) {
           const accepted = events.map((ev, idx) => {
             const seq = idx + 1;
-            serverEvents.push({ seq, ...ev });
-            return { eventId: ev.eventId, seq };
+            const seqMark = mockSeqMark(seq);
+            serverEvents.push({ seq, seqMark, ...ev });
+            return { eventId: ev.eventId, seq, seqMark };
           });
           return {
             created: true,
@@ -111,7 +113,8 @@ describe('Event limit & expired outbox cleanup lifecycle', () => {
       const origList = api.listEvents.bind(api);
       api.listEvents = async (groupId, token, afterSeq, limit) => {
         if (listCalls === 1) {
-          serverEvents.push({ seq: serverEvents.length + 1, ...remoteEnvelope });
+          const seq = serverEvents.length + 1;
+          serverEvents.push({ seq, seqMark: mockSeqMark(seq), ...remoteEnvelope });
         }
         return origList(groupId, token, afterSeq, limit);
       };
@@ -145,8 +148,9 @@ describe('Event limit & expired outbox cleanup lifecycle', () => {
         async createGroup(groupId, _token, events) {
           const accepted = events.map((ev, idx) => {
             const seq = idx + 1;
-            serverEvents.push({ seq, ...ev });
-            return { eventId: ev.eventId, seq };
+            const seqMark = mockSeqMark(seq);
+            serverEvents.push({ seq, seqMark, ...ev });
+            return { eventId: ev.eventId, seq, seqMark };
           });
           return {
             created: true,
@@ -212,8 +216,9 @@ describe('Event limit & expired outbox cleanup lifecycle', () => {
         async createGroup(groupId, _token, events) {
           const accepted = events.map((ev, idx) => {
             const seq = idx + 1;
-            serverEvents.push({ seq, ...ev });
-            return { eventId: ev.eventId, seq };
+            const seqMark = mockSeqMark(seq);
+            serverEvents.push({ seq, seqMark, ...ev });
+            return { eventId: ev.eventId, seq, seqMark };
           });
           return {
             created: true,
@@ -275,7 +280,11 @@ describe('Event limit & expired outbox cleanup lifecycle', () => {
           return {
             created: true,
             groupId,
-            accepted: events.map((ev, idx) => ({ eventId: ev.eventId, seq: idx + 1 })),
+            accepted: events.map((ev, idx) => ({
+              eventId: ev.eventId,
+              seq: idx + 1,
+              seqMark: mockSeqMark(idx + 1),
+            })),
             lastSeq: events.length,
             lastActivityAt: 1_800_000_000,
           };

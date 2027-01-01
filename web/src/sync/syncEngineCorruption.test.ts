@@ -9,7 +9,7 @@ import {
 } from '../domain';
 import { FsplitStorage, openFsplitStorage } from '../storage';
 import { FetchApiClient, SyncEngine } from './index';
-import { MockServer, nextDbName } from './syncTestFixtures';
+import { MockServer, mockSeqMark, nextDbName } from './syncTestFixtures';
 describe('SyncEngine lifecycle & synchronization', () => {
   let server: MockServer;
   let storageA: FsplitStorage;
@@ -51,6 +51,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
     expect(serverGroup).toBeDefined();
     serverGroup?.events.push({
       seq: 4,
+      seqMark: mockSeqMark(4),
       eventId: crypto.randomUUID(),
       v: 1,
       iv: 'AAAAAAAAAAAAAAAA',
@@ -123,6 +124,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
     serverGroup?.events.push(
       {
         seq: 4,
+        seqMark: mockSeqMark(4),
         eventId: crypto.randomUUID(),
         v: 1,
         iv: 'AAAAAAAAAAAAAAAA',
@@ -130,6 +132,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
       },
       {
         seq: 5,
+        seqMark: mockSeqMark(5),
         eventId: crypto.randomUUID(),
         v: 1,
         iv: 'AAAAAAAAAAAAAAAA',
@@ -173,6 +176,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
     const serverGroup = server.groups.get(created.group.groupId);
     serverGroup?.events.push({
       seq: 4,
+      seqMark: mockSeqMark(4),
       eventId: crypto.randomUUID(),
       v: 1,
       iv: 'AAAAAAAAAAAAAAAA',
@@ -464,6 +468,7 @@ describe('SyncEngine lifecycle & synchronization', () => {
     // A future protocol version envelope (v=2) advances projectedSeq silently without warning.
     server.groups.get(groupId)?.events.push({
       seq: 4,
+      seqMark: mockSeqMark(4),
       eventId: crypto.randomUUID(),
       v: 2,
       iv: 'AAAAAAAAAAAAAAAA',

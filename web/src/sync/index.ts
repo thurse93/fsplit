@@ -16,12 +16,14 @@ export {
   type CreateGroupApiResponse,
   type FetchApiClientOptions,
   type FsplitApiClient,
+  type KnownPosition,
   type ListEventsApiResponse,
   type MetaApiResponse,
   type MetaLegalResponse,
   type MetaLimitsResponse,
   type ServerAnnouncement,
   type ServerEventEnvelope,
+  type PositionedAcceptedServerEvent,
 } from './apiClient';
 export {
   MIN_INITIAL_PARTICIPANTS,

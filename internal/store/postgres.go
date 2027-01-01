@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"errors"
@@ -28,11 +29,13 @@ var postgresSchemaStatements = []string{
 		protocol_version SMALLINT         NOT NULL,
 		group_id         TEXT COLLATE "C" NOT NULL,
 		event_id         TEXT COLLATE "C" NOT NULL,
+		seq_mark    BYTEA            NOT NULL,
 		iv               BYTEA            NOT NULL,
 		payload          BYTEA            NOT NULL,
 		PRIMARY KEY (group_id, seq),
 		UNIQUE (group_id, event_id) INCLUDE (seq),
-		FOREIGN KEY (group_id) REFERENCES groups (group_id) ON DELETE CASCADE
+		FOREIGN KEY (group_id) REFERENCES groups (group_id) ON DELETE CASCADE,
+		CONSTRAINT events_seq_mark_size CHECK (octet_length(seq_mark) = 16)
 	)`,
 	// Avoid wasted TOAST compression attempts on incompressible AES-GCM ciphertext.
 	`ALTER TABLE events ALTER COLUMN payload SET STORAGE EXTERNAL`,
@@ -105,7 +108,6 @@ func OpenPostgres(ctx context.Context, opts PostgresOptions) (*PostgresStore, er
 			return nil, fmt.Errorf("initialize postgres schema: %w", err)
 		}
 	}
-
 	return &PostgresStore{
 		pool:      pool,
 		ttl:       opts.TTL,
@@ -263,12 +265,16 @@ func (s *PostgresStore) CreateGroup(ctx context.Context, groupID string, accessT
 
 // ListEvents returns up to limit persisted events with seq > afterSeq in a single snapshot query
 // without modifying last_activity_at.
-func (s *PostgresStore) ListEvents(ctx context.Context, groupID string, accessTokenHash []byte, afterSeq int64, limit int) (ListEventsResult, error) {
+func (s *PostgresStore) ListEvents(ctx context.Context, groupID string, accessTokenHash []byte, afterSeq int64, limit int, known ...KnownPosition) (ListEventsResult, error) {
 	if afterSeq < 0 {
 		return ListEventsResult{}, errors.New("afterSeq must be >= 0")
 	}
 	if limit <= 0 {
 		return ListEventsResult{}, errors.New("limit must be > 0")
+	}
+	knownPosition, err := validateKnownPosition(known)
+	if err != nil {
+		return ListEventsResult{}, err
 	}
 
 	nowUnix := s.now().UTC().Unix()
@@ -283,21 +289,28 @@ func (s *PostgresStore) ListEvents(ctx context.Context, groupID string, accessTo
 			g.access_token_hash,
 			g.last_seq,
 			g.last_activity_at,
+			CASE WHEN $3 = 0 THEN TRUE ELSE EXISTS (
+				SELECT 1 FROM events
+				WHERE group_id = g.group_id AND seq = $3
+			) END,
+			(SELECT seq_mark FROM events
+			 WHERE group_id = g.group_id AND seq = $3),
 			e.seq,
 			e.event_id,
 			e.protocol_version,
+			e.seq_mark,
 			e.iv,
 			e.payload
 		FROM g
 		LEFT JOIN LATERAL (
-			SELECT seq, event_id, protocol_version, iv, payload
+			SELECT seq, event_id, protocol_version, seq_mark, iv, payload
 			FROM events
 			WHERE group_id = g.group_id AND seq > $2
 			ORDER BY seq ASC
-			LIMIT $3
+			LIMIT $4
 		) e ON TRUE
 		ORDER BY e.seq ASC`,
-		groupID, afterSeq, limit+1,
+		groupID, afterSeq, knownPosition.Seq, limit+1,
 	)
 	if err != nil {
 		return ListEventsResult{}, fmt.Errorf("query group events: %w", err)
@@ -317,9 +330,12 @@ func (s *PostgresStore) ListEvents(ctx context.Context, groupID string, accessTo
 			rowHash           []byte
 			rowLastSeq        int64
 			rowLastActivityAt int64
+			knownFound        bool
+			knownSeqMark      []byte
 			evSeq             *int64
 			evID              *string
 			evVersion         *int16
+			evSeqMark         []byte
 			evIV              []byte
 			evPayload         []byte
 		)
@@ -327,9 +343,12 @@ func (s *PostgresStore) ListEvents(ctx context.Context, groupID string, accessTo
 			&rowHash,
 			&rowLastSeq,
 			&rowLastActivityAt,
+			&knownFound,
+			&knownSeqMark,
 			&evSeq,
 			&evID,
 			&evVersion,
+			&evSeqMark,
 			&evIV,
 			&evPayload,
 		); err != nil {
@@ -340,6 +359,11 @@ func (s *PostgresStore) ListEvents(ctx context.Context, groupID string, accessTo
 			found = true
 			if s.isExpired(rowLastActivityAt, nowUnix) || subtle.ConstantTimeCompare(rowHash, accessTokenHash) != 1 {
 				return ListEventsResult{}, ErrGroupNotFound
+			}
+			if knownPosition.Seq > 0 && (!knownFound ||
+				len(knownSeqMark) != SeqMarkBytes ||
+				!bytes.Equal(knownSeqMark, knownPosition.SeqMark)) {
+				return ListEventsResult{}, ErrHistoryConflict
 			}
 			lastSeq = rowLastSeq
 			lastActivityAt = rowLastActivityAt
@@ -352,10 +376,14 @@ func (s *PostgresStore) ListEvents(ctx context.Context, groupID string, accessTo
 			hasMore = true
 			break
 		}
+		if len(evSeqMark) != SeqMarkBytes {
+			return ListEventsResult{}, fmt.Errorf("event %d has invalid seqMark", *evSeq)
+		}
 		events = append(events, Event{
 			Seq:             *evSeq,
 			EventID:         *evID,
 			ProtocolVersion: int(*evVersion),
+			SeqMark:         evSeqMark,
 			IV:              evIV,
 			Payload:         evPayload,
 		})
@@ -377,9 +405,13 @@ func (s *PostgresStore) ListEvents(ctx context.Context, groupID string, accessTo
 }
 
 // AppendEvents atomically appends new events to an existing, non-expired group.
-func (s *PostgresStore) AppendEvents(ctx context.Context, groupID string, accessTokenHash []byte, events []NewEvent) (AppendEventsResult, error) {
+func (s *PostgresStore) AppendEvents(ctx context.Context, groupID string, accessTokenHash []byte, events []NewEvent, known ...KnownPosition) (AppendEventsResult, error) {
 	if len(events) == 0 {
 		return AppendEventsResult{}, errors.New("events must not be empty")
+	}
+	knownPosition, err := validateKnownPosition(known)
+	if err != nil {
+		return AppendEventsResult{}, err
 	}
 
 	nowUnix := s.now().UTC().Unix()
@@ -413,6 +445,10 @@ func (s *PostgresStore) AppendEvents(ctx context.Context, groupID string, access
 		return AppendEventsResult{}, ErrGroupNotFound
 	}
 
+	if err := verifyPositionPostgres(ctx, tx, groupID, knownPosition); err != nil {
+		return AppendEventsResult{}, err
+	}
+
 	accepted, newLastSeq, insertedAny, err := insertEventsIdempotentPG(ctx, tx, groupID, lastSeq, s.maxEvents, events)
 	if err != nil {
 		return AppendEventsResult{}, err
@@ -437,6 +473,28 @@ func (s *PostgresStore) AppendEvents(ctx context.Context, groupID string, access
 		LastSeq:        newLastSeq,
 		LastActivityAt: lastActivityAt,
 	}, nil
+}
+
+func verifyPositionPostgres(ctx context.Context, tx pgx.Tx, groupID string, known KnownPosition) error {
+	if known.Seq == 0 {
+		return nil
+	}
+
+	var storedSeqMark []byte
+	err := tx.QueryRow(ctx,
+		`SELECT seq_mark FROM events WHERE group_id = $1 AND seq = $2`,
+		groupID, known.Seq,
+	).Scan(&storedSeqMark)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrHistoryConflict
+	}
+	if err != nil {
+		return fmt.Errorf("query known event position: %w", err)
+	}
+	if len(storedSeqMark) != SeqMarkBytes || !bytes.Equal(storedSeqMark, known.SeqMark) {
+		return ErrHistoryConflict
+	}
+	return nil
 }
 
 // DeleteExpiredGroups deletes all groups past the inactivity TTL (cascading to their events).
@@ -472,6 +530,7 @@ func (s *PostgresStore) Close() error {
 func insertEventsIdempotentPG(ctx context.Context, tx pgx.Tx, groupID string, lastSeq int64, maxEvents int64, events []NewEvent) ([]AcceptedEvent, int64, bool, error) {
 	startLastSeq := lastSeq
 	seqByEventID := make(map[string]int64, len(events))
+	seqMarkByEventID := make(map[string][]byte, len(events))
 
 	if startLastSeq > 0 {
 		uniqueIDs := make([]string, 0, len(events))
@@ -484,7 +543,7 @@ func insertEventsIdempotentPG(ctx context.Context, tx pgx.Tx, groupID string, la
 		}
 
 		rows, err := tx.Query(ctx,
-			`SELECT event_id, seq
+			`SELECT event_id, seq, seq_mark
 			 FROM events
 			 WHERE group_id = $1 AND event_id = ANY($2)`,
 			groupID, uniqueIDs,
@@ -496,12 +555,18 @@ func insertEventsIdempotentPG(ctx context.Context, tx pgx.Tx, groupID string, la
 			var (
 				eventID string
 				seq     int64
+				seqMark []byte
 			)
-			if err := rows.Scan(&eventID, &seq); err != nil {
+			if err := rows.Scan(&eventID, &seq, &seqMark); err != nil {
 				rows.Close()
 				return nil, 0, false, fmt.Errorf("scan existing event: %w", err)
 			}
+			if len(seqMark) != SeqMarkBytes {
+				rows.Close()
+				return nil, 0, false, fmt.Errorf("event %q has invalid seqMark", eventID)
+			}
 			seqByEventID[eventID] = seq
+			seqMarkByEventID[eventID] = append([]byte(nil), seqMark...)
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()
@@ -516,12 +581,14 @@ func insertEventsIdempotentPG(ctx context.Context, tx pgx.Tx, groupID string, la
 	versions := make([]int16, 0, len(events))
 	ivs := make([][]byte, 0, len(events))
 	payloads := make([][]byte, 0, len(events))
+	seqMarks := make([][]byte, 0, len(events))
 
 	for _, ev := range events {
 		if existingSeq, exists := seqByEventID[ev.EventID]; exists {
 			accepted = append(accepted, AcceptedEvent{
 				EventID: ev.EventID,
 				Seq:     existingSeq,
+				SeqMark: seqMarkByEventID[ev.EventID],
 			})
 			continue
 		}
@@ -531,14 +598,21 @@ func insertEventsIdempotentPG(ctx context.Context, tx pgx.Tx, groupID string, la
 
 		lastSeq++
 		seqByEventID[ev.EventID] = lastSeq
+		seqMark, err := newSeqMark()
+		if err != nil {
+			return nil, 0, false, err
+		}
+		seqMarkByEventID[ev.EventID] = seqMark
 		seqs = append(seqs, lastSeq)
 		eventIDs = append(eventIDs, ev.EventID)
 		versions = append(versions, int16(ev.ProtocolVersion))
 		ivs = append(ivs, ev.IV)
 		payloads = append(payloads, ev.Payload)
+		seqMarks = append(seqMarks, seqMark)
 		accepted = append(accepted, AcceptedEvent{
 			EventID: ev.EventID,
 			Seq:     lastSeq,
+			SeqMark: seqMark,
 		})
 	}
 
@@ -548,11 +622,11 @@ func insertEventsIdempotentPG(ctx context.Context, tx pgx.Tx, groupID string, la
 
 	if len(seqs) > 0 {
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO events (group_id, seq, event_id, protocol_version, iv, payload)
-			 SELECT $1, u.seq, u.event_id, u.protocol_version, u.iv, u.payload
-			 FROM UNNEST($2::bigint[], $3::text[], $4::smallint[], $5::bytea[], $6::bytea[])
-			   AS u(seq, event_id, protocol_version, iv, payload)`,
-			groupID, seqs, eventIDs, versions, ivs, payloads,
+			`INSERT INTO events (group_id, seq, event_id, protocol_version, seq_mark, iv, payload)
+			 SELECT $1, u.seq, u.event_id, u.protocol_version, u.seq_mark, u.iv, u.payload
+			 FROM UNNEST($2::bigint[], $3::text[], $4::smallint[], $5::bytea[], $6::bytea[], $7::bytea[])
+			   AS u(seq, event_id, protocol_version, seq_mark, iv, payload)`,
+			groupID, seqs, eventIDs, versions, seqMarks, ivs, payloads,
 		); err != nil {
 			return nil, 0, false, fmt.Errorf("bulk insert events: %w", err)
 		}
